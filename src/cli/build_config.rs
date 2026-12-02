@@ -916,8 +916,14 @@ mod tests {
 
     /// Stamp `path`'s mtime to `epoch_secs` so freshness tests are deterministic
     /// regardless of filesystem timestamp resolution.
-    fn set_mtime(path: &Path, epoch_secs: i64) {
-        filetime::set_file_mtime(path, filetime::FileTime::from_unix_time(epoch_secs, 0)).unwrap();
+    fn set_mtime(path: &Path, epoch_secs: u64) {
+        let t = std::time::UNIX_EPOCH + std::time::Duration::from_secs(epoch_secs);
+        std::fs::File::options()
+            .write(true)
+            .open(path)
+            .unwrap()
+            .set_modified(t)
+            .unwrap();
     }
 
     #[test]

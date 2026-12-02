@@ -3282,7 +3282,12 @@ fn stale_auto_discovered_coverage_is_noted_after_the_summary() {
         .unwrap()
         .execute("CREATE TABLE coverage_schema (version integer)", [])
         .unwrap();
-    filetime::set_file_mtime(&db, filetime::FileTime::from_unix_time(1000, 0)).unwrap();
+    std::fs::File::options()
+        .write(true)
+        .open(&db)
+        .unwrap()
+        .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000))
+        .unwrap();
     Command::cargo_bin("fermut")
         .unwrap()
         .current_dir(&sample)

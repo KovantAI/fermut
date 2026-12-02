@@ -916,8 +916,14 @@ mod tests {
 
     /// Stamp `path`'s mtime to `epoch_secs` so freshness tests are deterministic
     /// regardless of filesystem timestamp resolution.
-    fn set_mtime(path: &Path, epoch_secs: i64) {
-        filetime::set_file_mtime(path, filetime::FileTime::from_unix_time(epoch_secs, 0)).unwrap();
+    fn set_mtime(path: &Path, epoch_secs: u64) {
+        let t = std::time::UNIX_EPOCH + std::time::Duration::from_secs(epoch_secs);
+        std::fs::File::options()
+            .write(true)
+            .open(path)
+            .unwrap()
+            .set_modified(t)
+            .unwrap();
     }
 
     #[test]
@@ -1522,28 +1528,7 @@ mod tests {
     }
 
     /// What `f` logged on this thread.
-    fn logged(f: impl FnOnce()) -> String {
-        #[derive(Clone, Default)]
-        struct Buf(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
-        impl std::io::Write for Buf {
-            fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
-                self.0.lock().unwrap().extend_from_slice(b);
-                Ok(b.len())
-            }
-            fn flush(&mut self) -> std::io::Result<()> {
-                Ok(())
-            }
-        }
-        let buf = Buf::default();
-        let w = buf.clone();
-        let sub = tracing_subscriber::fmt()
-            .with_writer(move || w.clone())
-            .with_ansi(false)
-            .finish();
-        tracing::subscriber::with_default(sub, f);
-        let bytes = buf.0.lock().unwrap().clone();
-        String::from_utf8(bytes).unwrap()
-    }
+    use crate::util::logged;
 
     #[test]
     fn max_memory_flag_beats_config_and_zero_is_off() {

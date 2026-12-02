@@ -8,6 +8,28 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
 
 ## [Unreleased]
 
+### Fixed
+- `--schemata`: when the template refuses to start (e.g. `pytest exited 4
+  before the test loop`), the warning now includes the tail of pytest's
+  stderr — the usage error or conftest import failure that stopped it.
+- `--schemata`: a test that leaves files behind in the project tree under a
+  mutant no longer stops schemata for the rest of the run. fermut waits for
+  running forks, puts the tree back, and keeps serving; it still stops when a
+  schematized file changed or after three restores in one run.
+- `--schemata`: the log line for tests that fail in a forked run with no
+  mutant active now says why, grouped by the first line of each error
+  (`failures: MemoryError (95), AssertionError: … (2)`).
+- `--schemata` on Linux: fermut logs how much of `--max-memory` the template
+  already uses. Each fork inherits the template's memory, and the cap counts
+  it, so a mutant gets only what's left; under 1 GiB left is a warning.
+- `--schemata`: the end-of-run summary says why mutants ran the normal way
+  (`307 run normally (kill or hang not confirmed 210, outside the schema 60, …)`).
+- `--schemata`: when the template dies mid-run, the warning includes its
+  exit status (an OOM kill shows as SIGKILL) and the tail of its stderr.
+- `--schemata`: a kill that also fails with no mutant active now names the
+  tests that failed and why, instead of every test the fork ran; long test
+  lists in schemata log lines stop at ten and give a count.
+
 ## [0.9.0] - 2026-11-26
 
 ### Added

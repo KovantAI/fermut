@@ -1155,6 +1155,79 @@ fn dirs_the_app_creates_on_every_run_dont_stop_schemata() {
 }
 
 #[test]
+#[cfg(unix)]
+#[ignore = "requires pytest on PATH; enable once env is set up"]
+fn a_test_leaving_files_behind_under_a_mutant_doesnt_stop_schemata() {
+    // agent-library trend shard 4: a mutant dropping an "output_dir must be
+    // absolute" guard made a test write into cwd, and the shared mirror's
+    // drift sent every later mutant in the shard down the spawn path (~1h).
+    // The drift is put back once no fork is running, and serving goes on.
+    let tmp = tempfile::tempdir().unwrap();
+    let proj = tmp.path();
+    let write = |rel: &str, body: &str| {
+        let p = proj.join(rel);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, body).unwrap();
+    };
+    write("pytest.ini", "[pytest]\npythonpath = src\n");
+    write("src/pkg/__init__.py", "");
+    write(
+        "src/pkg/calc.py",
+        "def double(x):\n    return x * 2\n\n\n\
+         def is_big(x):\n    return x > 10\n\n\n\
+         def clamp(x, lo, hi):\n    if x < lo:\n        return lo\n    if x > hi:\n        \
+         return hi\n    return x\n",
+    );
+    write(
+        "tests/test_calc.py",
+        "from pkg.calc import clamp, double, is_big\n\n\n\
+         def test_double():\n    assert double(3) == 6\n\n\n\
+         def test_is_big():\n    assert is_big(11)\n    if is_big(10):\n        \
+         open(\"leftover.txt\", \"w\").write(\"x\")\n    assert not is_big(10)\n\n\n\
+         def test_clamp():\n    assert clamp(-1, 0, 5) == 0\n    assert clamp(9, 0, 5) == 5\n    \
+         assert clamp(3, 0, 5) == 3\n",
+    );
+    let run = |mode: &str| {
+        let out = Command::cargo_bin("fermut")
+            .unwrap()
+            .args(["run", "--no-coverage", "--no-ty-filter", "--no-cache"])
+            .args(["--no-history", "--fail-under", "0", "--jobs", "1", mode])
+            .arg(proj.join("src"))
+            .arg("--tests")
+            .arg(proj.join("tests"))
+            .env("RUST_LOG", "info")
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let score = stdout.lines().find(|l| l.contains("score:")).unwrap();
+        (
+            score.to_string(),
+            String::from_utf8_lossy(&out.stderr).to_string(),
+        )
+    };
+    let (normal, _) = run("--no-schemata");
+    let (schemata, log) = run("--schemata");
+    assert_eq!(schemata, normal);
+    assert!(log.contains("fermut put them back"), "{log}");
+    assert!(
+        !proj.join("leftover.txt").exists(),
+        "the project stays clean"
+    );
+    let summary = log
+        .lines()
+        .find(|l| l.contains("mutants run from the schema"))
+        .unwrap_or_else(|| panic!("no schemata summary in:\n{log}"));
+    let served: u32 = summary
+        .split("schemata: ")
+        .nth(1)
+        .and_then(|s| s.split_whitespace().next())
+        .and_then(|n| n.parse().ok())
+        .unwrap();
+    assert!(served > 1, "serving went on past the first drift:\n{log}");
+}
+
+#[test]
 #[ignore = "requires pytest on PATH; enable once env is set up"]
 fn pytest_ini_marks_the_project_root_under_an_outer_pyproject() {
     // #76: an app with only `pytest.ini` nested under a dir that has a

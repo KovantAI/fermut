@@ -51,12 +51,14 @@ serve, serve-unittest
     stdin/stdout (fds 0/1 are redirected to /dev/null for pytest's output),
     one JSON object per line:
 
-        -> {"ready": true, "unsafe": [[lo, hi], ...]}   once, after collection
+        -> {"ready": true, "unsafe": [[lo, hi], ...], "data": bytes | null}
+                                                        once, after collection
         <- {"id": r, "idx": n, "ids": [nodeid, ...] | null, "all": false,
             "timeout": secs | null, "db_suffix": s (optional)}
         -> {"id": r, "pid": p}
         -> {"id": r, "status": <raw waitpid status>, "timed_out": bool,
-            "failed": [nodeid, ...], "test_secs": s, "unfinished": nodeid | null,
+            "failed": [nodeid, ...], "why": {nodeid: first line of its error},
+            "test_secs": s, "unfinished": nodeid | null,
             "ran": [nodeid, ...],
             "error": traceback (only when the child itself broke: exit 3)}
 
@@ -751,6 +753,8 @@ class Template:
         )
 
     def refuse(self, error):
+        # fermut shows stderr's tail with the refusal: pytest's reason is there.
+        sys.stderr.flush()
         self.send({"ready": False, "error": error})
         os._exit(0)
 
@@ -775,7 +779,12 @@ class Template:
         # collected suite isn't rescanned on every one of those passes.
         gc.freeze()
         self.send(
-            {"ready": True, "unsafe": sorted(self.ran), "threads": self.allowed_threads}
+            {
+                "ready": True,
+                "unsafe": sorted(self.ran),
+                "threads": self.allowed_threads,
+                "data": data_size(),
+            }
         )
         # One template serves every worker: each request forks at once and its
         # result goes back, tagged with the request's id, when its child ends.
@@ -1105,7 +1114,9 @@ class PytestDriver:
             def pytest_runtest_logreport(self, report):  # pluggy matches by name
                 if report.failed:
                     failed.append(report.nodeid)
-                    emit(ev="fail", nodeid=report.nodeid)
+                    crash = getattr(report.longrepr, "reprcrash", None)
+                    why = crash.message if crash else str(report.longrepr or "")
+                    emit(ev="fail", nodeid=report.nodeid, why=first_line(why))
                 if report.when == "call" or report.failed:
                     emit(ev="dur", dur=report.duration)
 
@@ -1171,21 +1182,26 @@ class UnittestDriver:
                 super().addDuration(test, elapsed)
                 emit(ev="dur", dur=elapsed)
 
-            def failed_in(self, test):
+            def failed_in(self, test, err=None):
                 if not isinstance(test, unittest.TestCase):
                     # A class or module fixture failed (`_ErrorHolder`): no
                     # test began. Naming it among the tests run makes a
                     # kill's confirmation ask for an id that wasn't collected,
                     # so the kill goes to the spawn path.
                     emit(ev="begin", nodeid=test.id())
-                emit(ev="fail", nodeid=test.id())
+                why = (
+                    traceback.format_exception_only(err[0], err[1])[-1]
+                    if err
+                    else "unexpected success"
+                )
+                emit(ev="fail", nodeid=test.id(), why=first_line(why))
 
             def addError(self, test, err):
-                self.failed_in(test)
+                self.failed_in(test, err)
                 super().addError(test, err)
 
             def addFailure(self, test, err):
-                self.failed_in(test)
+                self.failed_in(test, err)
                 super().addFailure(test, err)
 
             def addUnexpectedSuccess(self, test):
@@ -1338,9 +1354,30 @@ def freeze_macos_proxies():
     ur._get_proxies = lambda: proxies
 
 
+def first_line(why):
+    """A failure's first line, kept short: enough to tell a MemoryError from
+    an assertion in fermut's log."""
+    line = why.strip().splitlines()[0] if why.strip() else ""
+    return line[:200]
+
+
+def data_size():
+    """This process's private writable memory (VmData, bytes), which each
+    fork inherits and its `RLIMIT_DATA` cap counts (see `cap_memory`). None
+    off Linux, where no such cap applies."""
+    try:
+        with open("/proc/self/status") as f:
+            for line in f:
+                if line.startswith("VmData:"):
+                    return int(line.split()[1]) * 1024
+    except OSError:
+        pass
+    return None
+
+
 def summarize(events):
     """Fold a child's event stream into one result."""
-    out = {"failed": [], "test_secs": 0.0, "unfinished": None, "ran": []}
+    out = {"failed": [], "why": {}, "test_secs": 0.0, "unfinished": None, "ran": []}
     ended = False
     for line in events.decode(errors="replace").splitlines():
         try:
@@ -1356,6 +1393,8 @@ def summarize(events):
                 )  # in run order, for a kill's confirmation
         elif ev == "fail" and e["nodeid"] not in out["failed"]:
             out["failed"].append(e["nodeid"])
+            if e.get("why"):
+                out["why"][e["nodeid"]] = e["why"]
         elif ev == "dur":
             out["test_secs"] += e["dur"]
         elif ev == "error":

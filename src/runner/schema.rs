@@ -2652,7 +2652,8 @@ done"#
             edits: vec![(0, 1, "x".into())],
         };
         let inside = schema.mirror.project_root.join("tests/m.py");
-        let outside = tmp.path().join("../elsewhere/m.py");
+        // Not `tmp/../elsewhere`: `target_for` strips the prefix lexically first.
+        let outside = tmp.path().parent().unwrap().join("elsewhere/m.py");
         let (input, schematized) = schema_input(&schema.mirror, &[entry(inside), entry(outside)]);
         assert_eq!(input.len(), 1);
         assert_eq!(input[0]["file"], "tests/m.py");

@@ -7,7 +7,8 @@
 //! mutants "killed" by `FileNotFoundError` in `test_stat`, ~130 verdicts
 //! flipping run to run). [`Pristine::restore`] puts such files back after each
 //! mutant; the schemata runner, whose one mirror every fork shares, uses
-//! [`Pristine::drift`] to stop serving instead.
+//! [`Pristine::drift`] to spot such changes and puts the tree back between
+//! forks, stopping serving only after repeated restores.
 //!
 //! "Pristine" means what a passing run leaves, not what the build copied: an
 //! app that creates its instance or upload dirs on every start (flaskbb's

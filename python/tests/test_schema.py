@@ -649,12 +649,16 @@ def test_serve_kills_survives_and_flags_pre_fork_functions(served):
     server, idx = served
     ready = server.recv()
     assert ready["ready"] is True
+    # Linux reports what each fork inherits (its memory cap counts it).
+    assert (ready["data"] is None) == (not sys.platform.startswith("linux"))
     # register() ran at import, in the template: its mutant can't be served.
     assert [idx["register"], idx["register"]] in ready["unsafe"]
     assert [idx["add"], idx["add"]] not in ready["unsafe"]
 
     killed = server.run(idx["add"], ["tests/test_core.py::test_add"])
     assert killed["exit"] == 1 and killed["failed"] == ["tests/test_core.py::test_add"]
+    # The first line of its error, for the no-mutant check's log.
+    assert killed["why"]["tests/test_core.py::test_add"].startswith("assert")
     # The tests it ran, in order: what a kill's confirmation re-runs.
     assert killed["ran"] == ["tests/test_core.py::test_add"]
     both = server.run(
@@ -1109,16 +1113,19 @@ def test_serve_unittest_runs_the_suite_like_a_cold_discover(served_unittest, tmp
     assert killed["exit"] == 1, killed
     assert killed["failed"] == ["test_core.T.test_add"]
     assert killed["ran"] == ["test_core.T.test_add"]
+    assert killed["why"]["test_core.T.test_add"].startswith("AssertionError"), killed
     assert (tmp_path / "torn-down").exists()
     assert server.run(0, None)["exit"] == 0
     assert server.run(idx["add"], ["test_core.T.test_guard"])["exit"] == 0
     assert server.run(idx["add"], ["test_core.T.nope"])["exit"] == 4
     sub = server.run(idx["add"], ["test_core.T.test_sub"])
     assert sub["exit"] == 1 and sub["failed"] == ["test_core.T.test_sub"]
+    assert sub["why"]["test_core.T.test_sub"].startswith("AssertionError"), sub
     # An expected failure that passes fails the run.
     xfail = ["test_core.T.test_xfail"]
     assert server.run(0, xfail)["exit"] == 0
-    assert server.run(idx["plus1"], xfail)["exit"] == 1
+    passed = server.run(idx["plus1"], xfail)
+    assert passed["exit"] == 1 and passed["why"] == {xfail[0]: "unexpected success"}
     # A failing setUpClass: no test began, so it is named among those run,
     # and a confirmation asking for it gets "not collected".
     fixture = server.run(idx["add"], ["test_core.WithFixture.test_uses_fixture"])
@@ -1308,4 +1315,14 @@ def test_split_pairs_sharing_an_edit_share_one_case():
     )
     assert load(out, entries["p2"]["idx"]) == load(
         spliced_all(shared, mutant("u", "i * 3", "i * 4")), 0
+    )
+
+
+@pytest.mark.skipif(sys.version_info < (3, 11), reason="__notes__ is 3.11+")
+def test_exception_line_skips_notes():
+    err = AssertionError("1 != 2")
+    err.add_note("Falsifying example: f(x=0)")
+    assert (
+        schema.exception_line((AssertionError, err, None)).strip()
+        == "AssertionError: 1 != 2"
     )

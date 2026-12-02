@@ -1210,7 +1210,7 @@ class UnittestDriver:
 
             def addSubTest(self, test, subtest, err):
                 if err is not None:
-                    self.failed_in(test)
+                    self.failed_in(test, err)
                 super().addSubTest(test, subtest, err)
 
         with open(os.devnull, "w") as out:

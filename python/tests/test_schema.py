@@ -1120,6 +1120,7 @@ def test_serve_unittest_runs_the_suite_like_a_cold_discover(served_unittest, tmp
     assert server.run(idx["add"], ["test_core.T.nope"])["exit"] == 4
     sub = server.run(idx["add"], ["test_core.T.test_sub"])
     assert sub["exit"] == 1 and sub["failed"] == ["test_core.T.test_sub"]
+    assert sub["why"]["test_core.T.test_sub"].startswith("AssertionError"), sub
     # An expected failure that passes fails the run.
     xfail = ["test_core.T.test_xfail"]
     assert server.run(0, xfail)["exit"] == 0

@@ -1026,6 +1026,12 @@ fn put_back(schema: &Schema) -> bool {
     }
     let mut pristine = lock_recover(&schema.pristine);
     let drift = pristine.drift();
+    if drift.is_empty() {
+        // Seen mid-run (another fork's temp file), gone by now: nothing to
+        // put back, so it costs no restore.
+        schema.drifted.store(false, Ordering::Release);
+        return true;
+    }
     let shown: Vec<_> = drift
         .iter()
         .take(5)
@@ -1911,6 +1917,19 @@ idof() { id=$(printf %s "$1" | sed -n 's/.*"id":\([0-9]*\).*/\1/p'); }
         std::fs::write(schema.mirror.root.join("tests/left.txt"), "x").unwrap();
         assert!(drifted(&schema) && !put_back(&schema));
         assert!(drifted(&schema) && !put_back(&schema));
+    }
+
+    #[test]
+    fn drift_gone_before_put_back_costs_no_restore() {
+        let tmp = tempfile::tempdir().unwrap();
+        let schema = fake_schema(tmp.path(), "");
+        // Another fork's temp file, seen by `drifted` and deleted since.
+        for _ in 0..=MAX_RESTORES {
+            schema.drifted.store(true, Ordering::Release);
+            assert!(put_back(&schema));
+            assert!(!drifted(&schema));
+        }
+        assert_eq!(schema.restores.load(Ordering::Relaxed), 0);
     }
 
     #[test]

@@ -497,18 +497,7 @@ impl<R: SchemaInner> SchemaRunner<R> {
         let script = mirror.plugin_dir.join("_fermut_schema.py");
         std::fs::write(&script, SCRIPT_SOURCE)
             .with_context(|| format!("writing {}", script.display()))?;
-        let mut input = Vec::with_capacity(mutants.len());
-        let mut schematized = HashSet::new();
-        for m in mutants {
-            let Ok(target) = mirror.target_for(&m.file) else {
-                continue;
-            };
-            let Ok(rel) = target.strip_prefix(&mirror.root) else {
-                continue;
-            };
-            input.push(m.to_json(rel));
-            schematized.insert(rel.to_path_buf());
-        }
+        let (input, schematized) = schema_input(&mirror, mutants);
         let python = env.python;
         let mut cmd = Command::new(&python);
         cmd.arg(&script).arg("schematize").arg(&mirror.root);
@@ -779,6 +768,28 @@ impl<R> Drop for SchemaRunner<R> {
             );
         }
     }
+}
+
+/// The schematize helper's input, and the mirror files it rewrites. A mutant
+/// in a file outside the mirrored project is left out (it runs normally).
+fn schema_input(
+    mirror: &Mirror,
+    mutants: &[SchemaEntry],
+) -> (Vec<serde_json::Value>, HashSet<PathBuf>) {
+    let mut input = Vec::with_capacity(mutants.len());
+    let mut schematized = HashSet::new();
+    for m in mutants {
+        let Some(rel) = mirror
+            .target_for(&m.file)
+            .ok()
+            .and_then(|t| t.strip_prefix(&mirror.root).ok().map(Path::to_path_buf))
+        else {
+            continue;
+        };
+        input.push(m.to_json(&rel));
+        schematized.insert(rel);
+    }
+    (input, schematized)
 }
 
 /// Run slice `chunk = (k, n)` of the suite on the schema with no mutant
@@ -2596,5 +2607,75 @@ done"#
         drop(tx);
         let err = recv(&rx, Duration::from_millis(10)).unwrap_err();
         assert!(err.to_string().contains("exited"), "{err}");
+    }
+
+    #[test]
+    fn every_normal_reason_has_its_own_label() {
+        let all = [
+            Normal::NoSchema,
+            Normal::Outside,
+            Normal::Checking,
+            Normal::CheckFailed,
+            Normal::TreeChanged,
+            Normal::NoTemplate,
+            Normal::Unsafe,
+            Normal::Unconfirmed,
+            Normal::ChildBroke,
+            Normal::Crashed,
+            Normal::NotCollected,
+            Normal::HungOutsideTest,
+            Normal::OtherExit,
+        ];
+        let labels: HashSet<_> = all.iter().map(|r| r.label()).collect();
+        assert_eq!(labels.len(), all.len(), "{labels:?}");
+    }
+
+    #[test]
+    fn an_unconfirmed_run_with_no_failures_says_how_it_ended() {
+        assert_eq!(
+            unconfirmed_cause(&Ok(served(Some(2), None))),
+            "the run exited exit status: 2"
+        );
+        assert_eq!(
+            unconfirmed_cause(&Ok(served(None, None))),
+            "the run timed out before any test"
+        );
+    }
+
+    #[test]
+    fn mutants_outside_the_mirrored_project_stay_out_of_the_schema() {
+        let tmp = tempfile::tempdir().unwrap();
+        let schema = fake_schema(tmp.path(), "");
+        let entry = |file: PathBuf| SchemaEntry {
+            id: "m".into(),
+            file,
+            edits: vec![(0, 1, "x".into())],
+        };
+        let inside = schema.mirror.project_root.join("tests/m.py");
+        let outside = tmp.path().join("../elsewhere/m.py");
+        let (input, schematized) = schema_input(&schema.mirror, &[entry(inside), entry(outside)]);
+        assert_eq!(input.len(), 1);
+        assert_eq!(input[0]["file"], "tests/m.py");
+        assert_eq!(schematized, HashSet::from([PathBuf::from("tests/m.py")]));
+    }
+
+    #[test]
+    fn a_template_with_daemon_threads_says_so() {
+        let tmp = tempfile::tempdir().unwrap();
+        let schema = fake_schema(
+            tmp.path(),
+            r#"echo '{"ready":true,"threads":["pool (lib.py:3)"]}'; read req"#,
+        );
+        let log = crate::util::logged(|| assert!(Template::start(&schema).is_ok()));
+        assert!(log.contains("daemon thread(s): pool (lib.py:3)"), "{log}");
+    }
+
+    #[test]
+    fn a_runner_that_served_everything_logs_no_reasons() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut runner = fake_runner(tmp.path());
+        *runner.served.get_mut() = 2;
+        let log = crate::util::logged(|| drop(runner));
+        assert!(log.contains("0 run normally\n"), "{log}");
     }
 }

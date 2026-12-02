@@ -1316,3 +1316,13 @@ def test_split_pairs_sharing_an_edit_share_one_case():
     assert load(out, entries["p2"]["idx"]) == load(
         spliced_all(shared, mutant("u", "i * 3", "i * 4")), 0
     )
+
+
+@pytest.mark.skipif(sys.version_info < (3, 11), reason="__notes__ is 3.11+")
+def test_exception_line_skips_notes():
+    err = AssertionError("1 != 2")
+    err.add_note("Falsifying example: f(x=0)")
+    assert (
+        schema.exception_line((AssertionError, err, None)).strip()
+        == "AssertionError: 1 != 2"
+    )

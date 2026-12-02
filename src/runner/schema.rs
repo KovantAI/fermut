@@ -279,8 +279,6 @@ pub struct SchemaRunner<R> {
     /// Set by the worker that builds the schema; the others run their
     /// mutants normally meanwhile instead of waiting on it.
     building: AtomicBool,
-    /// [`Self::confirm`]'s verdict per test list.
-    confirmed: Mutex<HashMap<Vec<String>, bool>>,
     /// Mutants run from the schema vs on the spawn path, for the end-of-run
     /// summary.
     served: AtomicU64,
@@ -404,12 +402,16 @@ struct Schema {
     /// leaves it moved for every later fork: [`put_back`] restores it once no
     /// fork is running, or, when it can't, mutants run normally from then on,
     /// in per-worker mirrors that are put back after each run.
-    pristine: Mutex<Pristine>,
+    pristine: RwLock<Pristine>,
     /// Drift seen and not yet put back.
     drifted: AtomicBool,
     /// Drift that can't be put back: no more serving.
     drift_off: AtomicBool,
     restores: AtomicU32,
+    /// [`put_back`]s that found the drift gone (see [`MAX_EMPTY_PAUSES`]).
+    empty_pauses: AtomicU32,
+    /// [`SchemaRunner::confirm`]'s verdict per test list.
+    confirmed: Mutex<HashMap<Vec<String>, bool>>,
     /// Held to read by every request in flight, to write by [`put_back`].
     serving: RwLock<()>,
     /// Mirror-relative files the schema rewrote: the project's copy isn't
@@ -422,6 +424,13 @@ struct Schema {
 /// serving: a test that keeps leaving files behind would otherwise stall
 /// every worker on each of its kills.
 const MAX_RESTORES: u32 = 3;
+
+/// How many times [`put_back`] may pause every worker to find the drift gone
+/// (another fork's temp file, deleted by the time it looked) before it gives
+/// up on serving: such pauses put nothing back, so [`MAX_RESTORES`] never
+/// counts them, and tests that keep writing scratch files into the tree would
+/// otherwise stall every worker on most kills for the whole run.
+const MAX_EMPTY_PAUSES: u32 = 10;
 
 #[derive(Deserialize)]
 struct SchematizeOutput {
@@ -443,7 +452,6 @@ impl<R: SchemaInner> SchemaRunner<R> {
             schema: OnceLock::new(),
             normal: Mutex::new(HashMap::new()),
             building: AtomicBool::new(false),
-            confirmed: Mutex::new(HashMap::new()),
             served: AtomicU64::new(0),
             spawned: AtomicU64::new(0),
             hangs: AtomicU64::new(0),
@@ -545,10 +553,12 @@ impl<R: SchemaInner> SchemaRunner<R> {
         let mut serve_args = vec![script.into()];
         serve_args.extend(self.inner.serve_args(&mirror, &schema_json));
         Ok(Schema {
-            pristine: Mutex::new(Pristine::take(&mirror.root, &mirror.project_root)),
+            pristine: RwLock::new(Pristine::take(&mirror.root, &mirror.project_root)),
             drifted: AtomicBool::new(false),
             drift_off: AtomicBool::new(false),
             restores: AtomicU32::new(0),
+            empty_pauses: AtomicU32::new(0),
+            confirmed: Mutex::new(HashMap::new()),
             serving: RwLock::new(()),
             schematized,
             isolation: env.isolation,
@@ -622,7 +632,8 @@ impl<R: SchemaInner> SchemaRunner<R> {
             let mut served = template.request(idx, ids.as_deref(), all, self.inner.timeout())?;
             // A kill or a hang must be the mutant's doing.
             if served.status.is_some_and(|s| self.inner.killed(s)) || hung_in_a_test(&served) {
-                served.unconfirmed = drifted(schema) || !self.confirm(template, &served.ran);
+                served.unconfirmed =
+                    drifted(schema) || !self.confirm(schema, template, &served.ran);
             }
             Ok(Some(Ok(served)))
         })
@@ -638,9 +649,10 @@ impl<R: SchemaInner> SchemaRunner<R> {
     /// suite (agent-library: a manifest scan at import emptied a registry that
     /// only a test's teardown restores) — a cold run never imports that
     /// module, so the kill would be false. Cached per test list: most kills
-    /// come from the first selected test.
-    fn confirm(&self, template: &Template, ran: &[String]) -> bool {
-        if let Some(&ok) = lock_recover(&self.confirmed).get(ran) {
+    /// come from the first selected test; [`put_back`] drops the failures,
+    /// which drift may have caused.
+    fn confirm(&self, schema: &Schema, template: &Template, ran: &[String]) -> bool {
+        if let Some(&ok) = lock_recover(&schema.confirmed).get(ran) {
             return ok;
         }
         let run = template.request(0, Some(ran), false, self.inner.timeout());
@@ -651,7 +663,7 @@ impl<R: SchemaInner> SchemaRunner<R> {
         if !ok {
             warn_unconfirmed(ran, &run);
         }
-        lock_recover(&self.confirmed).insert(ran.to_vec(), ok);
+        lock_recover(&schema.confirmed).insert(ran.to_vec(), ok);
         ok
     }
 
@@ -998,7 +1010,11 @@ fn drifted(schema: &Schema) -> bool {
     if schema.drifted.load(Ordering::Acquire) || schema.drift_off.load(Ordering::Acquire) {
         return true;
     }
-    if lock_recover(&schema.pristine).drift().is_empty() {
+    let pristine = schema
+        .pristine
+        .read()
+        .unwrap_or_else(PoisonError::into_inner);
+    if pristine.drift().is_empty() {
         return false;
     }
     schema.drifted.store(true, Ordering::Release);
@@ -1008,7 +1024,8 @@ fn drifted(schema: &Schema) -> bool {
 /// Put drift in the shared mirror back once no fork is running, so one test
 /// that skipped its cleanup under one mutant doesn't cost every later mutant
 /// the schema. False when it can't be (a schematized file drifted, the
-/// restore failed, or [`MAX_RESTORES`] ran out): the rest run normally.
+/// restore failed, or [`MAX_RESTORES`] or [`MAX_EMPTY_PAUSES`] ran out): the
+/// rest run normally.
 fn put_back(schema: &Schema) -> bool {
     if schema.drift_off.load(Ordering::Acquire) {
         return false;
@@ -1024,13 +1041,28 @@ fn put_back(schema: &Schema) -> bool {
     if !schema.drifted.load(Ordering::Acquire) || schema.drift_off.load(Ordering::Acquire) {
         return !schema.drift_off.load(Ordering::Acquire); // another worker got here first
     }
-    let mut pristine = lock_recover(&schema.pristine);
+    // A confirmation that failed may have failed on the drift: ask again.
+    lock_recover(&schema.confirmed).retain(|_, ok| *ok);
+    let mut pristine = schema
+        .pristine
+        .write()
+        .unwrap_or_else(PoisonError::into_inner);
     let drift = pristine.drift();
     if drift.is_empty() {
         // Seen mid-run (another fork's temp file), gone by now: nothing to
-        // put back, so it costs no restore.
-        schema.drifted.store(false, Ordering::Release);
-        return true;
+        // put back, so it costs no restore, but the pause still cost every
+        // worker its wait.
+        if schema.empty_pauses.fetch_add(1, Ordering::Relaxed) < MAX_EMPTY_PAUSES {
+            schema.drifted.store(false, Ordering::Release);
+            return true;
+        }
+        warn!(
+            "--schemata: tests keep changing files inside the project tree while they run, \
+             and each check for them waits out every fork ({MAX_EMPTY_PAUSES} times so far), \
+             so the remaining mutants run normally"
+        );
+        schema.drift_off.store(true, Ordering::Release);
+        return false;
     }
     let shown: Vec<_> = drift
         .iter()
@@ -1600,11 +1632,15 @@ fn with_template<T>(schema: &Schema, f: impl FnOnce(&Template) -> Result<Option<
     match f(template) {
         Ok(out) => out,
         Err(e) => {
-            warn_once(&format!(
-                "the template stopped answering, running the remaining mutants normally: {e:#}{}",
-                template.post_mortem()
-            ));
-            schema.template_dead.store(true, Ordering::Release);
+            // Only the first worker pays for the post-mortem (up to 1 s
+            // polling a template that may still be alive); the rest would
+            // build a warning `warn_once` drops while holding `serving`.
+            if !schema.template_dead.swap(true, Ordering::AcqRel) {
+                warn_once(&format!(
+                    "the template stopped answering, running the remaining mutants normally: {e:#}{}",
+                    template.post_mortem()
+                ));
+            }
             None
         }
     }
@@ -1873,10 +1909,12 @@ mod tests {
             super::super::build_mirror(&dir.join("tests"), crate::config::IsolationMode::Copy)
                 .unwrap();
         Schema {
-            pristine: Mutex::new(Pristine::take(&mirror.root, &mirror.project_root)),
+            pristine: RwLock::new(Pristine::take(&mirror.root, &mirror.project_root)),
             drifted: AtomicBool::new(false),
             drift_off: AtomicBool::new(false),
             restores: AtomicU32::new(0),
+            empty_pauses: AtomicU32::new(0),
+            confirmed: Mutex::new(HashMap::new()),
             serving: RwLock::new(()),
             schematized: HashSet::new(),
             isolation: crate::config::IsolationMode::Copy,
@@ -1933,12 +1971,41 @@ idof() { id=$(printf %s "$1" | sed -n 's/.*"id":\([0-9]*\).*/\1/p'); }
     }
 
     #[test]
+    fn drift_that_keeps_vanishing_stops_serving_after_max_empty_pauses() {
+        let tmp = tempfile::tempdir().unwrap();
+        let schema = fake_schema(tmp.path(), "");
+        for _ in 0..MAX_EMPTY_PAUSES {
+            schema.drifted.store(true, Ordering::Release);
+            assert!(put_back(&schema));
+        }
+        schema.drifted.store(true, Ordering::Release);
+        assert!(!put_back(&schema), "every pause stalls every worker");
+        assert!(!put_back(&schema));
+    }
+
+    #[test]
+    fn put_back_drops_failed_confirmations_drift_may_have_caused() {
+        let tmp = tempfile::tempdir().unwrap();
+        let schema = fake_schema(tmp.path(), "");
+        {
+            let mut confirmed = lock_recover(&schema.confirmed);
+            confirmed.insert(vec!["t::ok".into()], true);
+            confirmed.insert(vec!["t::broke".into()], false);
+        }
+        std::fs::write(schema.mirror.root.join("tests/left.txt"), "x").unwrap();
+        assert!(drifted(&schema) && put_back(&schema));
+        let confirmed = lock_recover(&schema.confirmed);
+        assert_eq!(confirmed.get(&vec!["t::ok".to_string()]), Some(&true));
+        assert!(!confirmed.contains_key(&vec!["t::broke".to_string()]));
+    }
+
+    #[test]
     fn drift_in_a_schematized_file_stops_serving_for_good() {
         let tmp = tempfile::tempdir().unwrap();
         let mut schema = fake_schema(tmp.path(), "");
         let rel = PathBuf::from("tests/m.py");
         std::fs::write(schema.mirror.root.join(&rel), "schema").unwrap();
-        schema.pristine = Mutex::new(Pristine::take(
+        schema.pristine = RwLock::new(Pristine::take(
             &schema.mirror.root,
             &schema.mirror.project_root,
         ));
@@ -2241,8 +2308,8 @@ done"#
             let runner = fake_runner(&tmp.path().canonicalize().unwrap());
             let t = Template::start(&schema).unwrap();
             let ran = vec!["t.py::a".to_string(), "t.py::b".to_string()];
-            assert_eq!(runner.confirm(&t, &ran), kill_stands);
-            assert_eq!(runner.confirm(&t, &ran), kill_stands, "cached");
+            assert_eq!(runner.confirm(&schema, &t, &ran), kill_stands);
+            assert_eq!(runner.confirm(&schema, &t, &ran), kill_stands, "cached");
             let requests = std::fs::read_to_string(&log).unwrap();
             assert_eq!(
                 requests.lines().count(),

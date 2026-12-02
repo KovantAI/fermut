@@ -1189,11 +1189,7 @@ class UnittestDriver:
                     # kill's confirmation ask for an id that wasn't collected,
                     # so the kill goes to the spawn path.
                     emit(ev="begin", nodeid=test.id())
-                why = (
-                    traceback.format_exception_only(err[0], err[1])[-1]
-                    if err
-                    else "unexpected success"
-                )
+                why = exception_line(err) if err else "unexpected success"
                 emit(ev="fail", nodeid=test.id(), why=first_line(why))
 
             def addError(self, test, err):
@@ -1352,6 +1348,15 @@ def freeze_macos_proxies():
         return
     ur._get_proxy_settings = lambda: settings
     ur._get_proxies = lambda: proxies
+
+
+def exception_line(err):
+    """The `Type: message` line of a unittest `(type, value, tb)`, without the
+    `__notes__` 3.11+ appends after it (Hypothesis' "Falsifying example: …"),
+    so failures group by the error as they do on the pytest path."""
+    exc = traceback.TracebackException(err[0], err[1], None)
+    exc.__notes__ = None
+    return list(exc.format_exception_only())[-1]
 
 
 def first_line(why):

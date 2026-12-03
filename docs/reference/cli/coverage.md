@@ -76,6 +76,14 @@ mtime, which would force a full re-measure every run; content hashing
 is stable across checkouts. It acts at test-**file** granularity:
 editing any test in a file re-measures that whole file.
 
+Hashes miss one change: a parametrize id built from data (a glob of YAML
+files, an enumerated list) moves while the test file stays the same. So
+every incremental refresh also runs `pytest --collect-only` once, and
+re-measures each test file that recorded an id pytest no longer collects.
+Without that, a mutant the old id covered would select it, pytest would exit
+4 (`not found`), and the mutant would score `error`. If collection fails, the
+refresh warns and goes on without the check.
+
 ## Wiring it into `fermut run`
 
 `fermut coverage` writes `.coverage` at the project root, where

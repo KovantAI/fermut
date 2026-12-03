@@ -2582,6 +2582,55 @@ fn coverage_refresh_prunes_deleted_source_file() {
 
 #[test]
 #[ignore = "requires pytest + pytest-cov + coverage on PATH; enable once env is set up"]
+fn coverage_refresh_replaces_data_driven_ids_of_an_unchanged_test() {
+    // A parametrize id built from data files changes while the test file
+    // doesn't. The fingerprints see nothing, so the old id stayed in the DB and
+    // selecting it made pytest exit 4 (`not found`): the mutant scored `error`.
+    let tmp = tempfile::tempdir().unwrap();
+    let sample = tmp.path().join("sample");
+    copy_dir(&sample_path(), &sample);
+    let cases = sample.join("tests/cases");
+    std::fs::create_dir_all(&cases).unwrap();
+    std::fs::write(cases.join("alpha.txt"), "").unwrap();
+    std::fs::write(
+        sample.join("tests/test_cases.py"),
+        "import pathlib\n\nimport pytest\n\nfrom src.calculator import add\n\n\
+         CASES = sorted(p.stem for p in (pathlib.Path(__file__).parent / 'cases').glob('*.txt'))\n\n\n\
+         @pytest.mark.parametrize('name', CASES)\n\
+         def test_case(name):\n    assert add(1, 1) == 2\n",
+    )
+    .unwrap();
+    let ids = || -> Vec<String> {
+        let conn = rusqlite::Connection::open(sample.join(".coverage")).unwrap();
+        let mut stmt = conn
+            .prepare("SELECT context FROM context WHERE context LIKE '%test_case[%'")
+            .unwrap();
+        stmt.query_map([], |r| r.get::<_, String>(0))
+            .unwrap()
+            .filter_map(|r| r.ok())
+            .collect()
+    };
+    let coverage = || {
+        Command::cargo_bin("fermut")
+            .unwrap()
+            .arg("coverage")
+            .arg(&sample)
+            .assert()
+            .success()
+    };
+
+    coverage();
+    assert_eq!(ids(), ["tests/test_cases.py::test_case[alpha]|run"]);
+
+    std::fs::rename(cases.join("alpha.txt"), cases.join("beta.txt")).unwrap();
+    coverage().stderr(contains("ids pytest no longer collects"));
+    assert_eq!(ids(), ["tests/test_cases.py::test_case[beta]|run"]);
+
+    coverage().stderr(contains("up to date"));
+}
+
+#[test]
+#[ignore = "requires pytest + pytest-cov + coverage on PATH; enable once env is set up"]
 fn coverage_refresh_rebuilds_import_time_lines_of_changed_source() {
     // Import-time lines live under `<test module>|collect` (or the shared `""`
     // context for imports outside collection), which `--cov-append` unions.

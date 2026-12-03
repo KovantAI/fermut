@@ -8,6 +8,14 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
 
 ## [Unreleased]
 
+### Fixed
+- `fermut coverage`: an incremental refresh now drops test ids pytest no
+  longer collects and re-measures their test files. A parametrize id built
+  from data (a glob of YAML files, an enumerated list) changes while the test
+  file doesn't, so the old id stayed in the database; a mutant it covered ran
+  it, pytest exited 4 (`not found`), and the mutant scored `error`. Each
+  incremental refresh now runs `pytest --collect-only` once to check.
+
 ## [0.9.1] - 2026-12-02
 
 ### Fixed

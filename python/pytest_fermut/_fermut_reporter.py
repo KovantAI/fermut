@@ -35,6 +35,10 @@ coverage context is ``<module nodeid>|collect``, so source lines that run when
 the module imports them (module-level code, decorators, class bodies, default
 arguments) are linked to that module instead of the anonymous ``""`` context.
 
+With ``FERMUT_COLLECTED`` set to a path (``fermut coverage`` sets it on its
+``--collect-only`` pass), the plugin writes every collected node id to that
+file, one per line, so fermut can drop recorded ids pytest no longer collects.
+
 With ``FERMUT_MIRROR_ROOT`` and ``FERMUT_PROJECT_ROOT`` set (fermut sets both
 for runs in its copy of the project), importing this module makes parametrize
 ids match the ones pytest gives in the real project; see
@@ -226,6 +230,13 @@ def pytest_collectreport(report):
 def pytest_deselected(items):
     for item in items:
         _emit({"ev": "deselect", "nodeid": item.nodeid})
+
+
+def pytest_collection_finish(session):
+    collected = os.environ.get("FERMUT_COLLECTED")
+    if collected:
+        with open(collected, "w", encoding="utf-8") as fh:
+            fh.writelines(item.nodeid + "\n" for item in session.items)
 
 
 def pytest_runtest_logstart(nodeid, location):

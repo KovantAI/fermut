@@ -940,20 +940,22 @@ fn evaluate(ctx: &EvalCtx, mutant: &Arc<Mutant>) -> MutantOutcome {
 /// The time budget and the filter chain: `Some(skipped)` when `mutant` must
 /// not be tested, `None` when it is admitted.
 fn precheck(ctx: &EvalCtx, mutant: &Arc<Mutant>) -> Option<MutantOutcome> {
-    // Testing-phase budget check first, before the filter chain or the runner.
-    // Past the deadline every remaining mutant is a cheap skip — including the
-    // ty pre-filter, the dominant per-mutant cost — so the wall-clock ceiling
-    // actually holds. In-flight mutants that passed this check already run to
-    // completion; only not-yet-started ones short-circuit here.
-    if let Some(deadline) = ctx.deadline {
-        if Instant::now() >= deadline {
-            return Some(MutantOutcome::skipped(mutant.clone(), TIME_BUDGET_FILTER));
-        }
-    }
+    // Testing-phase budget: past the deadline every remaining mutant is a
+    // `time-budget` skip, so the wall-clock ceiling holds. The cheap filters
+    // still run first: a mutant another shard owns, or no test covers, was
+    // never going to be tested, and calling it `time-budget` makes merge count
+    // it as untested work for a leftover wave. The costly ones (ty, the
+    // dominant per-mutant cost) are what the budget skips. In-flight mutants
+    // that passed this check already run to completion.
+    let out_of_time = ctx.deadline.is_some_and(|d| Instant::now() >= d);
+    let budget_skip = || Some(MutantOutcome::skipped(mutant.clone(), TIME_BUDGET_FILTER));
 
     // Filter chain first — skip decisions depend on current filter config,
     // so we can't satisfy them from cache.
     for f in ctx.filters {
+        if out_of_time && f.costly() {
+            return budget_skip();
+        }
         match f.admits(mutant) {
             Ok(true) => continue,
             Ok(false) => return Some(MutantOutcome::skipped(mutant.clone(), f.name())),
@@ -961,6 +963,9 @@ fn precheck(ctx: &EvalCtx, mutant: &Arc<Mutant>) -> Option<MutantOutcome> {
                 warn!(filter = f.name(), error = %e, "filter errored; admitting mutant");
             }
         }
+    }
+    if out_of_time {
+        return budget_skip();
     }
     None
 }
@@ -2575,6 +2580,50 @@ mod tests {
         match out {
             MutantOutcome::Skipped { filter, .. } => assert_eq!(filter, TIME_BUDGET_FILTER),
             other => panic!("expected time-budget skip, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn past_deadline_still_reports_cheap_filter_skips() {
+        // A mutant a cheap filter rejects (another shard's, uncovered) keeps
+        // that skip past the deadline: labelled `time-budget`, merge would
+        // count it as never tested. A costly filter is not run at all.
+        struct Reject(&'static str, bool);
+        impl Filter for Reject {
+            fn name(&self) -> &'static str {
+                self.0
+            }
+            fn admits(&self, _m: &Mutant) -> Result<bool> {
+                assert!(!self.1, "costly filter ran past the deadline");
+                Ok(false)
+            }
+            fn costly(&self) -> bool {
+                self.1
+            }
+        }
+        let cfg = base_test_config();
+        let m = Arc::new(arith_mutant("x + 0", "+", "-"));
+        let past = Instant::now() - Duration::from_secs(1);
+        for (filters, want) in [
+            (vec![Reject("shard", false)], "shard"),
+            (
+                vec![Reject("ty", true), Reject("shard", false)],
+                TIME_BUDGET_FILTER,
+            ),
+        ] {
+            let filters: Vec<Box<dyn Filter>> =
+                filters.into_iter().map(|f| Box::new(f) as _).collect();
+            with_ctx(&cfg, &PanicRunner, None, Vec::new(), |ctx| {
+                let ctx = EvalCtx {
+                    filters: &filters,
+                    deadline: Some(past),
+                    ..*ctx
+                };
+                match precheck(&ctx, &m) {
+                    Some(MutantOutcome::Skipped { filter, .. }) => assert_eq!(filter, want),
+                    other => panic!("expected {want} skip, got {other:?}"),
+                }
+            });
         }
     }
 

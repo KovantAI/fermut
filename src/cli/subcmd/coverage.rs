@@ -1014,9 +1014,8 @@ fn run_pytest(
     // Everything this command prints is progress, so pytest's output goes to
     // stderr too: stdout carries `baseline --format json` and the MCP
     // server's JSON-RPC stream, both of which run this in-process.
-    let status = cmd
-        .stdout(std::process::Stdio::from(std::io::stderr()))
-        .status()
+    cmd.stdout(std::process::Stdio::from(std::io::stderr()));
+    let status = crate::filter::retry_etxtbsy(|| cmd.status())
         .context("spawning pytest (is pytest + pytest-cov installed?)")?;
     // pytest exits non-zero when tests fail. Coverage data is still written for
     // the tests that ran, so warn rather than abort — the user wants the

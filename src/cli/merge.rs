@@ -876,8 +876,8 @@ mod tests {
 
     #[test]
     fn a_slow_shards_budget_skip_never_conflicts_with_another_shards_verdict() {
-        // Past its deadline a shard skips every remaining mutant as
-        // `time-budget` before its filters run, other shards' slices and
+        // Older reports skip every mutant past the deadline as
+        // `time-budget` before the filters run, other shards' slices and
         // filter rejects included. Those must lose to the real outcome, not
         // read as a conflicting verdict.
         let slow = vec![budget_skip("a"), budget_skip("b"), budget_skip("c")];

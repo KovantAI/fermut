@@ -29,6 +29,14 @@ rebuild. fermut reads the
 | `--python <path>`    | auto-discover                            | Interpreter or virtualenv to run pytest with (`<python> -m pytest`) — coverage generation with no `pytest` on PATH. Same discovery as [`fermut run`](run.md#python-interpreter). |
 | `--pytest-arg <arg>` | none                                     | Extra argument forwarded to pytest. Repeatable.                                                 |
 
+## Python 3.14
+
+The pytest run gets `COVERAGE_CORE=ctrace` unless you set `COVERAGE_CORE`
+yourself. From Python 3.14, coverage.py's default core (`sysmon`) can't
+record per-test contexts and credits each line to the first test that ran
+it. A `.coverage` built by an older fermut counts as stale, so the next
+`fermut coverage`, or `fermut run` with auto-discovered coverage, rebuilds it.
+
 ## Import-time lines
 
 Lines that run when a module is imported (module-level code, decorators,
@@ -68,6 +76,14 @@ mtime, which would force a full re-measure every run; content hashing
 is stable across checkouts. It acts at test-**file** granularity:
 editing any test in a file re-measures that whole file.
 
+Hashes miss one change: a parametrize id built from data (a glob of YAML
+files, an enumerated list) moves while the test file stays the same. So
+every incremental refresh also runs `pytest --collect-only` once, and
+re-measures each test file that recorded an id pytest no longer collects.
+Without that, a mutant the old id covered would select it, pytest would exit
+4 (`not found`), and the mutant would score `error`. If collection fails, the
+refresh warns and goes on without the check.
+
 ## Wiring it into `fermut run`
 
 `fermut coverage` writes `.coverage` at the project root, where
@@ -92,9 +108,15 @@ somewhere other than the project root (via `--output`).
 ## Requirements
 
 `pytest` and `pytest-cov` must be installed (`fermut doctor` checks
-both). The command runs pytest from the project root; your project's
-own pytest configuration must make the source importable, exactly as a
-normal `pytest` run would.
+both). The command runs pytest from the same project root `fermut run`
+uses: the nearest directory above the source with a `pyproject.toml`,
+`setup.cfg`, `pytest.ini`, `tox.ini`, `setup.py` or `.git`. That holds
+under a monorepo-root config too: each package's coverage runs from the
+package and lands in its `.coverage`. Like `run`, it puts `<root>/src` and
+`<root>` first on `PYTHONPATH`, so a package that isn't installed still
+imports. Relative `--source` and `--tests` are relative to your working
+directory. If pytest collects nothing (exit 5) or can't find a test path
+(exit 4), the command fails instead of writing an empty database.
 
 ## See also
 

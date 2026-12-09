@@ -86,6 +86,18 @@ pub trait Runner: Send + Sync {
         Vec::new()
     }
 
+    /// Run `mutant` against only `tests`: a cached survivor re-checked against
+    /// the covering tests that are new or changed since its verdict.
+    /// `Ok(None)` when the runner can't select tests (the default), in which
+    /// case the engine runs the mutant fully.
+    fn run_tests(
+        &self,
+        _mutant: &std::sync::Arc<Mutant>,
+        _tests: &[String],
+    ) -> Result<Option<MutantOutcome>> {
+        Ok(None)
+    }
+
     /// Re-run `mutant` against only the test `killer` that a cached verdict
     /// says killed it — the killer-keyed cache's sampled audit. `Ok(None)`
     /// when the runner can't select a single test (the default), in which case
@@ -245,6 +257,15 @@ pub(crate) fn configure_mirror_cmd(
     // a passing suite at 14 workers, each a false kill. A mirror runs one
     // pytest at a time, so its own root can't race.
     cmd.env("PYTEST_DEBUG_TEMPROOT", &mirror.pytest_temproot);
+    // rstest keeps its cache (`flakes.json`, `durations.json`) in
+    // `.rstest_cache` under the project, so every run with a failing test
+    // changed the copy and fermut restored it, warning each time. Beside the
+    // copy instead, per mirror; set over the user's own, so mutated runs never
+    // write into their real flake history.
+    cmd.env(
+        "RSTEST_CACHE",
+        mirror.pytest_temproot.with_file_name("rstest-cache"),
+    );
     // Both roots, so the reporter plugin can give a parametrize value holding
     // the copy's path the id pytest gives it in the project (pytest 9.2 ids a
     // value over 100 characters by name, so the path's length can change it).
@@ -459,12 +480,12 @@ pub(crate) fn run_baseline_with_timeout(
     }
 }
 
-/// Pick the configured runner.
-pub fn build(cfg: &Config) -> Box<dyn Runner> {
+/// The pytest runner's config for `exe` (`pytest`, or `rstest`: a
+/// pytest-CLI-compatible drop-in that reuses the pytest runner wholesale).
+fn pytest_config(cfg: &Config, exe: &'static str) -> pytest::PytestConfig {
     let tests = cfg.tests_path();
     let timeout = Duration::from_secs(cfg.timeout_secs);
     let baseline_timeout = Duration::from_secs(cfg.baseline_timeout_secs);
-    let isolation = cfg.isolation;
     // Smart ordering: load the kill-order history once (immutable, shared for
     // no-lock ordering) and a fresh sink the runner appends kills to. When off,
     // the history is empty (ordering no-ops) and no kills are recorded.
@@ -491,16 +512,14 @@ pub fn build(cfg: &Config) -> Box<dyn Runner> {
             ids.sort();
             ids
         });
-    // `rstest` is a pytest-CLI-compatible drop-in, so it reuses the pytest
-    // runner wholesale — only the framework executable name differs.
-    let pytest_config = |exe: &'static str| pytest::PytestConfig {
-        tests: tests.clone(),
+    pytest::PytestConfig {
+        tests,
         timeout,
         baseline_timeout,
         hypothesis_seed: cfg.hypothesis_seed,
         extra_args: cfg.pytest_args.clone(),
         private_home: cfg.private_home,
-        isolation,
+        isolation: cfg.isolation,
         coverage: cfg.coverage.clone(),
         python: if exe == "rstest" {
             python::rstest_interpreter(cfg.python.as_deref())
@@ -509,16 +528,38 @@ pub fn build(cfg: &Config) -> Box<dyn Runner> {
         },
         exe,
         smart_order: cfg.smart_order,
-        kill_order: kill_order.clone(),
-        kill_sink: kill_sink.clone(),
+        kill_order,
+        kill_sink,
         record_kill_sets,
-        kill_set_sink: kill_set_sink.clone(),
+        kill_set_sink,
         // Only coverage-selected runs can name a killer the cache can use.
         learn_killer: cfg.cache && cfg.coverage.is_some(),
-        key_base: key_base.clone(),
+        key_base,
         plugin: cfg.pytest_plugin,
-        baseline_ids: baseline_ids.clone(),
+        baseline_ids,
+    }
+}
+
+/// The schemata runner `fermut hom` probes higher-order mutants on, when
+/// schemata is on for a pytest-compatible runner.
+#[cfg(unix)]
+pub(crate) fn schema_runner(cfg: &Config) -> Option<schema::SchemaRunner<pytest::PytestRunner>> {
+    let exe = match cfg.runner {
+        RunnerKind::Pytest => "pytest",
+        RunnerKind::Rstest => "rstest",
+        RunnerKind::Unittest => return None,
     };
+    cfg.schemata
+        .then(|| schema::SchemaRunner::new(pytest::PytestRunner::new(pytest_config(cfg, exe))))
+}
+
+/// Pick the configured runner.
+pub fn build(cfg: &Config) -> Box<dyn Runner> {
+    let tests = cfg.tests_path();
+    let timeout = Duration::from_secs(cfg.timeout_secs);
+    let baseline_timeout = Duration::from_secs(cfg.baseline_timeout_secs);
+    let isolation = cfg.isolation;
+    let pytest_config = |exe| pytest_config(cfg, exe);
     let pytest_compatible = |exe: &'static str| -> Box<dyn Runner> {
         Box::new(pytest::PytestRunner::new(pytest_config(exe)))
     };
@@ -546,7 +587,11 @@ pub fn build(cfg: &Config) -> Box<dyn Runner> {
                 // set, else a PATH-probed `python3`/`python`. `unittest` has no
                 // console script, so it's always `<interp> -m unittest`.
                 interpreter(cfg.python.as_deref()),
-                cfg.unittest_pattern.clone(),
+                unittest::Discovery {
+                    pattern: cfg.unittest_pattern.clone(),
+                    top_level: cfg.unittest_top_level.clone(),
+                    cwd: cfg.unittest_cwd.clone(),
+                },
             );
             #[cfg(unix)]
             if cfg.schemata {
@@ -854,7 +899,7 @@ where
         if needs_build {
             *slot = None;
             let mirror = build_baseline_mirror(tests, mode, python)?;
-            let pristine = pristine::Pristine::take(&mirror.root);
+            let pristine = pristine::Pristine::take(&mirror.root, &mirror.project_root);
             *slot = Some((tests.to_path_buf(), mode, mirror, pristine));
         }
         let (_, _, mirror, pristine) = slot.as_mut().unwrap();
@@ -1493,6 +1538,12 @@ mod tests {
             "outside the project copy"
         );
         assert_ne!(a.pytest_temproot, b.pytest_temproot);
+        // rstest's cache too: out of the copy, so no run changes it.
+        let cache = std::path::Path::new(env[std::ffi::OsStr::new("RSTEST_CACHE")].unwrap());
+        assert!(
+            cache.is_absolute() && !cache.starts_with(&a.root),
+            "{cache:?}"
+        );
         let seed = env[std::ffi::OsStr::new("PYTHONHASHSEED")].unwrap();
         assert_eq!(
             seed,

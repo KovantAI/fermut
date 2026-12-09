@@ -142,7 +142,7 @@ cargo mutants --in-diff <(git diff --src-prefix=a/ --dst-prefix=b/ origin/main..
 # One module.
 cargo mutants --file 'src/mutator/**'
 
-# Whole crate: ~2200 mutants, hours. Overnight job, not an inner-loop one.
+# Whole crate: ~4300 mutants, hours. Overnight job, not an inner-loop one.
 cargo mutants
 ```
 
@@ -197,7 +197,7 @@ enforce it:
 | Workflow | Runs | Scope | Fails when |
 |---|---|---|---|
 | `Mutants` | every PR | only the lines the PR changed | the diff has **≥10 scored mutants** and scores below the floor |
-| `Mutants (weekly)` | Sunday 03:00 UTC, or on demand | the whole crate, in 8 shards | the crate scores below the floor — and it files an issue |
+| `Mutants (weekly)` | Sunday 03:00 UTC, or on demand | the whole crate, in 16 shards | the crate scores below the floor — and it files an issue |
 
 The weekly run skips itself when nothing that could move the score has changed
 since the last run — `src/`, `Cargo.toml`, `Cargo.lock`, `.cargo/mutants.toml`,

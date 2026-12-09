@@ -1067,7 +1067,12 @@ mod tests {
         write_cov_db(&db, &src, "");
         // Keep the DB fresh so the staleness guard isn't what drops it.
         for f in [&src, &tmp.path().join("pyproject.toml")] {
-            filetime::set_file_mtime(f, filetime::FileTime::from_unix_time(1_000, 0)).unwrap();
+            std::fs::File::options()
+                .write(true)
+                .open(f)
+                .unwrap()
+                .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000))
+                .unwrap();
         }
         let m = make_mutant(src, 2);
         assert!(resolve_coverage(None, None, &m).unwrap().is_none());
@@ -1086,7 +1091,12 @@ mod tests {
         let m = make_mutant(src, 2);
         // Fresh: loads. Then backdate the DB below the source: dropped.
         assert!(resolve_coverage(None, None, &m).unwrap().unwrap().covered);
-        filetime::set_file_mtime(&db, filetime::FileTime::from_unix_time(1_000, 0)).unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&db)
+            .unwrap()
+            .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000))
+            .unwrap();
         assert!(resolve_coverage(None, None, &m).unwrap().is_none());
     }
 

@@ -245,6 +245,14 @@ pub(crate) struct RunConfigArgs {
     #[arg(long, value_name = "I/N", value_parser = merge::parse_shard_spec)]
     pub shard: Option<(u32, u32)>,
 
+    /// Leftover wave: test only the mutants a (merged) JSON report left
+    /// unresolved, i.e. `skipped/time-budget` (a shard hit `--max-time`) or a
+    /// `shard` placeholder. Every other mutant is a `shard` placeholder in
+    /// this run's report, so `fermut merge` combines it with the report it
+    /// came from.
+    #[arg(long, value_name = "REPORT")]
+    pub mutants_from: Option<PathBuf>,
+
     /// Test runner. `pytest` (default), `rstest` (pytest-compatible
     /// drop-in), or `unittest`.
     #[arg(long, value_enum)]
@@ -273,13 +281,15 @@ pub(crate) struct RunConfigArgs {
     pub no_equiv_detect: bool,
 
     /// Cache-key granularity for source identity.
-    /// `file` (default) keys cache entries on the AST hash of the whole
-    /// file — any structural edit invalidates every mutant in the file.
-    /// `scope` keys on the file prelude + the enclosing top-level
-    /// def/class body, so edits inside one function leave cache hits
-    /// intact for mutants in sibling functions. `scope` is opt-in
-    /// because it can return stale verdicts when a test for one
-    /// function indirectly calls another.
+    /// `coverage` (default) keys each mutant on the top-level defs/classes
+    /// its covering tests ran, in any file, plus every file's import-time
+    /// code: editing a function re-runs only the mutants whose tests run
+    /// it. Without coverage it acts as `file`.
+    /// `file` keys on the AST hash of the mutant's whole file — any edit
+    /// there invalidates every mutant in it; edits to other files don't.
+    /// `scope` keys on the file prelude + the enclosing top-level def/class
+    /// body; it can return stale verdicts when a test for one function
+    /// indirectly calls another.
     #[arg(long, value_enum)]
     pub cache_scope: Option<CacheScopeCli>,
 
@@ -342,7 +352,7 @@ pub(crate) struct RunConfigArgs {
 
     /// Turn schemata mode off: start a fresh pytest per mutant instead of
     /// forking one that already imported and collected the suite. Schemata is
-    /// on by default with the pytest runner on Unix; it builds every
+    /// on by default with the pytest and rstest runners on Unix; it builds every
     /// function-body mutant into one schema up front, and anything it can't
     /// serve safely (module/class level, code that ran during import or
     /// collection, a test that crashes or fails in a fork) runs the normal way.
@@ -661,7 +671,7 @@ cli_enum! {
 }
 
 cli_enum! {
-    pub(crate) enum TrendGroupByCli => TrendGroupBy { File => File }
+    pub(crate) enum TrendGroupByCli => TrendGroupBy { File => File, Project => Project }
 }
 
 cli_enum! {
@@ -704,6 +714,7 @@ cli_enum! {
 
 cli_enum! {
     pub(crate) enum CacheScopeCli => crate::config::CacheScope {
+        Coverage => Coverage,
         File => File,
         Scope => Scope,
     }

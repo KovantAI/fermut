@@ -52,6 +52,10 @@ perturbation. The perturbation is the *mutant*.
   coverage. The mutant **survived**, and the surviving mutant is a
   pointer to a behavior your tests don't cover.
 
+![One mutation: the boundary-shift operator turns return age >= 18 into return age > 18. With only a test at age 25 every test passes and the mutant survived; a test at age 18 fails on it, so it is killed.](../assets/mutation-basics.svg)
+
+The worked example below runs exactly this.
+
 ## A complete worked example
 
 The smallest illustration. Source, `src/age.py`:
@@ -87,25 +91,23 @@ SURVIVED  src/age.py:2@50 [number-shift] `18` → `17`
 SURVIVED  src/age.py:2@50 [number-to-zero] `18` → `0`
 SURVIVED  src/age.py:2@50 [number-to-neg] `18` → `-18`
 
-13 mutants — killed: 1, survived: 6, timeout: 0, skipped: 6 (profile 4, experimental 1, ty 1), equivalent: 0, errored: 0  | score: 14.3%
+8 mutants — killed: 1, survived: 6, timeout: 0, skipped: 1 (ty 1), equivalent: 0, errored: 0  | score: 14.3%
 noisy operators (survivors ≥ kills): number-shift, boundary-shift, number-to-neg, number-to-zero, ror-const — add to `skip_ops` if their survivors aren't observably wrong
 ```
 
-Thirteen mutants were generated from one line; six were filtered
-before any test ran (operators the default `minimal` profile doesn't
-need, an experimental operator, plus one the ty filter proved
-type-invalid). Of the seven that ran, only `ror-equality` (`>=` → `==`)
-was killed.
+Eight mutants were generated from one line; one was filtered before
+any test ran (the ty filter proved it type-invalid). Of the seven that
+ran, only `ror-equality` (`>=` → `==`) was killed.
 
 The `noisy operators` hint is a whole-run heuristic; with one test it
 flags almost everything. Here the survivors are real gaps, so don't skip
 them — write the missing tests instead.
 
-Inspect the boundary survivor (`4` is its index in the report). The detail
+Inspect the boundary survivor (`2` is its index in the report). The detail
 view prints absolute paths; they're shortened here:
 
 ```sh
-fermut show report.json 4
+fermut show report.json 2
 ```
 
 ```
@@ -141,7 +143,7 @@ def test_boundary():
 Re-run:
 
 ```
-13 mutants — killed: 7, survived: 0, timeout: 0, skipped: 6 (profile 4, experimental 1, ty 1), equivalent: 0, errored: 0  | score: 100.0%
+8 mutants — killed: 7, survived: 0, timeout: 0, skipped: 1 (ty 1), equivalent: 0, errored: 0  | score: 100.0%
 ```
 
 The new test pins behaviour on both sides of the boundary. Each
@@ -238,7 +240,7 @@ Order is cheap → expensive:
 | Stage          | Cost        | What it does                                                       |
 |----------------|-------------|--------------------------------------------------------------------|
 | experimental   | in-memory   | Drop experimental ops unless `--experimental`                      |
-| migrations     | in-memory   | Drop mutants in Django/Alembic migration files unless `--mutate-migrations` |
+| migrations     | path match  | Drop Django `migrations/0001_*.py` and Alembic `versions/*.py` unless `--mutate-migrations` |
 | parity         | in-memory   | Drop parity-tier ops unless `--parity`                             |
 | profile        | in-memory   | Drop profile-gated ops the active profile doesn't enable           |
 | operator       | in-memory   | Apply `--ops` allowlist and `--skip-ops` denylist                  |

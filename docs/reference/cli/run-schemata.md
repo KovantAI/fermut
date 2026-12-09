@@ -1,8 +1,8 @@
 # Schemata
 
 How [`fermut run`](run.md) runs mutants in forks of one pytest process
-instead of a fresh pytest each. On by default with the pytest runner on
-Unix; `--no-schemata` turns it off.
+instead of a fresh pytest each. On by default with the pytest and rstest
+runners on Unix; `--no-schemata` turns it off.
 
 By default every mutant gets a fresh `pytest` process: start Python, import
 pytest and your package, collect the selected tests, then run them. On most
@@ -29,6 +29,9 @@ Timeouts become the main cost, since forking can't make a hanging mutant
 finish sooner. The default
 [timeout budget](run.md#timeout-budgets) of `3 × baseline + 5 s` (on for
 every run, schemata or not) keeps that cost bounded.
+
+[`fermut hom`](hom.md#schemata) runs its higher-order mutant pairs on the
+same template.
 
 ## What runs the normal way
 
@@ -60,11 +63,29 @@ the verdict is the same either way:
   forked child — on macOS, DNS lookups, Kerberos (psycopg2 connecting) and
   some native libraries crash it. (System proxy settings, which aiohttp,
   httpx and requests look up on every request, are read once before forking,
-  so those work.)
+  so those work. On macOS fermut also starts the template with
+  `OS_ACTIVITY_MODE=disable` and `PGGSSENCMODE=disable`, so unified logging
+  and libpq's Kerberos encryption, which crash a fork, stay off; a value you
+  export wins.)
 
 Before serving mutants, fermut runs the suite on the schema with no mutant
 active, split across the workers. Tests that fail, crash or hang there are
 logged, and mutants they kill run the normal way.
+
+Two common reasons a test passes in a normal run but fails in a fork with no
+mutant active:
+
+- **it reads your source files as data** (`ast.parse`, hashing, generating
+  code or docs from them). In the schema those files hold fermut's rewritten
+  functions, not your source;
+- **it snapshots global state at import** (`BASELINE = dict(REGISTRY)`) and
+  compares against it later. The template imported every test module, so the
+  snapshot already holds what the rest of the suite registered.
+
+Neither changes a verdict: the mutants those tests kill run the normal way,
+and only they lose the speed-up. Taking the snapshot in a fixture instead of at
+import wins it back for the second kind. Don't skip such a test in a fork: a
+test that can't run there can't kill a mutant there either.
 
 Confirmation guards one direction; an **audit** spot-checks the other. About
 5% of survivors and timeouts from the schema (picked by mutant id, so the same
@@ -106,15 +127,19 @@ migrations; `--reuse-db` has no effect on an in-memory DB.
 `schemata = true` require it, so an unsupported setup is an error instead of a
 silent normal run. It needs:
 
-- the **pytest runner**, or **rstest** when asked for (`--runner rstest
-  --schemata`; off by default there). Under rstest the template runs the
-  suite on rstest's own vendored pytest, as rstest does, on the `python`
-  beside the `rstest` binary. Or **unittest** when asked for (`--runner
+- the **pytest runner** or **rstest** (on by default with both). Under
+  rstest the template runs the suite on rstest's own vendored pytest, as
+  rstest does, on the `python` beside the `rstest` binary. Or **unittest** when asked for (`--runner
   unittest --schemata`; off by default there). The template runs
   `unittest discover` once, and each fork runs the whole suite, stopping at
   the first failure, as `python -m unittest discover -f` does. unittest
   never narrows to covering tests, so a survivor still runs every test: the
-  fork saves the interpreter start, imports and discovery only;
+  fork saves the interpreter start, imports and discovery only. That's why
+  it stays off by default: on every open-source unittest suite measured
+  (markdown, simplejson, idna, more-itertools, tomli, tornado, Biopython),
+  those take 0.3 s or less, and runs with and without schemata take the same
+  time. Turn it on if your test modules import something heavy at load time;
+  verdicts match either way;
 - **Unix** (it forks; on Windows every mutant runs the normal way);
 - a project interpreter of **Python 3.10 or newer**. Use `--python` /
   `python` when pytest runs under an interpreter other than the one behind

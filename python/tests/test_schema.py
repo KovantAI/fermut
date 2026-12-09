@@ -264,6 +264,89 @@ def test_unparsable_file_falls_back_without_failing(tmp_path):
     assert result["mutants"]["plain-cmp"]["fallback"].startswith("file:")
 
 
+def hom(id_, *ms):
+    """A higher-order mutant made of the edits of first-order mutants `ms`."""
+    edits = [{k: m[k] for k in ("start", "end", "replacement")} for m in ms]
+    return {"id": id_, "file": "mod.py", "edits": edits}
+
+
+def spliced_all(*ms):
+    raw = SOURCE.encode()
+    for m in sorted(ms, key=lambda m: -m["start"]):
+        raw = raw[: m["start"]] + m["replacement"].encode() + raw[m["end"] :]
+    return raw.decode()
+
+
+HOM_PARTS = {
+    "same-fn": (mutant("a", "x > 2", "x >= 2"), mutant("b", "x + 1", "x - 1")),
+    # outer + inner: lands in the outer def, whose branch holds the inner one.
+    "nested": (mutant("c", "n = 0", "n = 1"), mutant("d", "n += 2", "n += 7")),
+    # No shared def: one index, a case in each def.
+    "split": (mutant("e", "x + 1", "x - 1"), mutant("f", "x * 2", "x * 3")),
+    "split-methods": (mutant("g", '"base"', '"BASE"'), mutant("h", '"-"', '"+"')),
+    # step's edit joins make_counter's part; plain's is the other part.
+    "split-nested": (
+        mutant("i", "n = 0", "n = 1"),
+        mutant("j", "n += 2", "n += 7"),
+        mutant("k", "x > 2", "x >= 2"),
+    ),
+}
+
+
+@pytest.fixture(scope="module")
+def built_hom():
+    counter = iter(range(1, 1000))
+    homs = [hom(k, *ms) for k, ms in HOM_PARTS.items()] + [
+        hom("overlap", mutant("o1", "x > 2", "x >= 2"), mutant("o2", "2", "3")),
+        # One part can't be a case: the whole mutant falls back.
+        hom(
+            "bad-part",
+            mutant("b1", '"""Plain doc."""', '"""X"""'),
+            mutant("b2", "x * 2", "x * 3"),
+        ),
+    ]
+    return schema.schematize_file(SOURCE.encode(), homs, lambda: next(counter))
+
+
+def test_hom_fallbacks(built_hom):
+    _, entries, _ = built_hom
+    assert entries["overlap"] == {"fallback": "overlap"}
+    assert entries["bad-part"] == {"fallback": "docstring"}
+
+
+def test_split_indices_are_covered_by_each_of_their_defs(built_hom):
+    out, entries, fns = built_hom
+    idxs = {e["idx"] for e in entries.values() if "idx" in e}
+    assert {i for _, lo, hi in fns for i in range(lo, hi + 1)} == idxs
+    lines = out.splitlines()
+    holders = lambda idx: sorted(
+        lines[first - 1].split("(")[0] for first, lo, hi in fns if lo <= idx <= hi
+    )
+    assert holders(entries["split"]["idx"]) == ["async def coro", "def plain"]
+    assert holders(entries["split-nested"]["idx"]) == ["def make_counter", "def plain"]
+
+
+@pytest.mark.parametrize("key", HOM_PARTS)
+def test_a_hom_index_behaves_like_both_edits_spliced(built_hom, key):
+    out, entries, _ = built_hom
+    assert load(out, entries[key]["idx"]) == load(spliced_all(*HOM_PARTS[key]), 0)
+    assert load(out, 0) == load(SOURCE, 0)
+
+
+def test_a_nested_hom_switches_in_the_outer_def(built_hom):
+    out, entries, fns = built_hom
+    idx = entries["nested"]["idx"]
+    first = next(first for first, lo, hi in fns if lo <= idx <= hi)
+    assert out.splitlines()[first - 1].startswith("def make_counter")
+
+
+def test_single_edits_in_edits_form_build_the_same_schema():
+    as_edits = [dict(hom(m["id"], m)) for m in MUTANTS]
+    a = schema.schematize_file(SOURCE.encode(), MUTANTS, iter(range(1, 999)).__next__)
+    b = schema.schematize_file(SOURCE.encode(), as_edits, iter(range(1, 999)).__next__)
+    assert a == b
+
+
 # --- serve (end to end over the stdio protocol) ---------------------------------
 
 PROJECT = {
@@ -418,6 +501,11 @@ PROJECT = {
             check = "from pkg.core import add; assert add(2, 3) == 5"
             env = {"PYTHONPATH": os.getcwd()}  # no FM_ACTIVE
             subprocess.run([sys.executable, "-c", check], env=env, check=True)
+
+
+        def test_session_items(request):
+            with open("session-items", "w") as f:
+                f.write(str(len(request.session.items)))
         """
     ),
 }
@@ -561,12 +649,16 @@ def test_serve_kills_survives_and_flags_pre_fork_functions(served):
     server, idx = served
     ready = server.recv()
     assert ready["ready"] is True
+    # Linux reports what each fork inherits (its memory cap counts it).
+    assert (ready["data"] is None) == (not sys.platform.startswith("linux"))
     # register() ran at import, in the template: its mutant can't be served.
     assert [idx["register"], idx["register"]] in ready["unsafe"]
     assert [idx["add"], idx["add"]] not in ready["unsafe"]
 
     killed = server.run(idx["add"], ["tests/test_core.py::test_add"])
     assert killed["exit"] == 1 and killed["failed"] == ["tests/test_core.py::test_add"]
+    # The first line of its error, for the no-mutant check's log.
+    assert killed["why"]["tests/test_core.py::test_add"].startswith("assert")
     # The tests it ran, in order: what a kill's confirmation re-runs.
     assert killed["ran"] == ["tests/test_core.py::test_add"]
     both = server.run(
@@ -614,6 +706,17 @@ def test_serve_checks_one_slice_of_the_suite_per_chunk(served):
         idx["add"], None, chunk=[0, n // 2], after="tests/test_core.py::test_add"
     )
     assert after["exit"] == 0
+    server.close()
+
+
+def test_fork_session_holds_only_its_selection(served):
+    # As in a cold `pytest <id>`: fixtures that size work by the session's
+    # tests (start the containers they need) mustn't see the whole suite.
+    server, idx = served
+    assert server.recv()["ready"] is True
+    ran = server.run(idx["add"], ["tests/test_core.py::test_session_items"])
+    assert ran["exit"] == 0
+    assert (server.root / "session-items").read_text() == "1"
     server.close()
 
 
@@ -757,16 +860,21 @@ def test_startup_tracebacks_reach_stderr(tmp_path):
 
 def test_children_get_private_tmp_roots_of_cold_length(served, tmp_path):
     server, _ = served
+
+    def leftovers():
+        return {
+            os.path.join(root, d)
+            for root in (server.temproot, schema.tempfile.gettempdir())
+            for d in os.listdir(root)
+            if d.startswith("pytest-of-f")
+        }
+
+    # The system temp dir is shared: only what this run adds counts.
+    before = leftovers()
     assert server.recv()["ready"] is True
     assert server.run(0, ["tests/test_core.py::test_tmp"])["exit"] == 0
     server.close()  # the template cleans up after answering
-    leftovers = [
-        d
-        for root in (server.temproot, schema.tempfile.gettempdir())
-        for d in os.listdir(root)
-        if d.startswith("pytest-of-f")
-    ]
-    assert leftovers == []
+    assert leftovers() - before == set()
 
 
 def test_each_child_gets_a_private_home_removed_after(served):
@@ -966,7 +1074,7 @@ UNITTEST_PROJECT = {
 
 @pytest.fixture
 def served_unittest(tmp_path):
-    def start(extra=None):
+    def start(extra=None, top_cwd=None):
         for rel, text in {**UNITTEST_PROJECT, **(extra or {})}.items():
             (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
             (tmp_path / rel).write_text(text)
@@ -985,6 +1093,7 @@ def served_unittest(tmp_path):
         (tmp_path / "schema.json").write_text(json.dumps(result))
         args = ["serve-unittest", str(tmp_path), str(tmp_path / "schema.json")]
         args += [str(tmp_path / "tests"), "test*.py"]
+        args += [str(tmp_path / p) for p in top_cwd or ()]
         server = Server(tmp_path, tmp_path / "schema.json", args=args)
         servers.append(server)
         return server, {k: v["idx"] for k, v in result["mutants"].items()}
@@ -1004,16 +1113,19 @@ def test_serve_unittest_runs_the_suite_like_a_cold_discover(served_unittest, tmp
     assert killed["exit"] == 1, killed
     assert killed["failed"] == ["test_core.T.test_add"]
     assert killed["ran"] == ["test_core.T.test_add"]
+    assert killed["why"]["test_core.T.test_add"].startswith("AssertionError"), killed
     assert (tmp_path / "torn-down").exists()
     assert server.run(0, None)["exit"] == 0
     assert server.run(idx["add"], ["test_core.T.test_guard"])["exit"] == 0
     assert server.run(idx["add"], ["test_core.T.nope"])["exit"] == 4
     sub = server.run(idx["add"], ["test_core.T.test_sub"])
     assert sub["exit"] == 1 and sub["failed"] == ["test_core.T.test_sub"]
+    assert sub["why"]["test_core.T.test_sub"].startswith("AssertionError"), sub
     # An expected failure that passes fails the run.
     xfail = ["test_core.T.test_xfail"]
     assert server.run(0, xfail)["exit"] == 0
-    assert server.run(idx["plus1"], xfail)["exit"] == 1
+    passed = server.run(idx["plus1"], xfail)
+    assert passed["exit"] == 1 and passed["why"] == {xfail[0]: "unexpected success"}
     # A failing setUpClass: no test began, so it is named among those run,
     # and a confirmation asking for it gets "not collected".
     fixture = server.run(idx["add"], ["test_core.WithFixture.test_uses_fixture"])
@@ -1036,6 +1148,25 @@ def test_serve_unittest_refuses_a_suite_with_import_errors(served_unittest):
     server, _ = served_unittest({"tests/test_broken.py": "import nope\n"})
     ready = server.recv()
     assert ready == {"ready": False, "error": "1 errors during collection"}, ready
+
+
+def test_serve_unittest_takes_a_top_level_dir_and_cwd(served_unittest):
+    # A tests package using relative imports needs `-t <root>`; a test that
+    # opens a file relative to the cwd needs `cwd`.
+    rel = {
+        "tests/helper.py": "VALUE = 1\n",
+        "tests/data.txt": "ok",
+        "tests/test_rel.py": "import unittest\n\nfrom .helper import VALUE\n\n\n"
+        "class R(unittest.TestCase):\n    def test_rel(self):\n"
+        "        self.assertEqual(VALUE, 1)\n"
+        "        self.assertEqual(open('data.txt').read(), 'ok')\n",
+    }
+    server, _ = served_unittest(rel)
+    assert server.recv()["ready"] is False, "relative import without -t"
+    server, _ = served_unittest(rel, top_cwd=(".", "tests"))
+    assert server.recv()["ready"] is True
+    assert server.run(0, ["tests.test_rel.R.test_rel"])["exit"] == 0
+    server.close()
 
 
 DJANGO_PROJECT = {
@@ -1141,3 +1272,57 @@ def test_a_failing_django_db_setup_refuses_the_template(django_project):
     server.close()
     assert ready["ready"] is False
     assert "django_db_setup failed" in ready["error"] and "boom" in ready["error"]
+
+
+def test_each_fork_gets_its_own_testcontainers_session(monkeypatch):
+    # The reaper container is named after SESSION_ID, copied into the modules
+    # that import it; forks sharing it collide on the name (409 Conflict).
+    import types
+
+    old = "template-session"
+    mods = {
+        name: types.ModuleType(name)
+        for name in (
+            "testcontainers.core.labels",
+            "testcontainers.core.container",
+            "testcontainers.core.docker_client",
+        )
+    }
+    for mod in mods.values():
+        mod.SESSION_ID = old
+    other = types.ModuleType("unrelated")
+    other.SESSION_ID = old
+    for name, mod in {**mods, "unrelated": other}.items():
+        monkeypatch.setitem(sys.modules, name, mod)
+    schema.fresh_testcontainers_session()
+    new = {mod.SESSION_ID for mod in mods.values()}
+    assert len(new) == 1 and old not in new
+    assert other.SESSION_ID == old  # only testcontainers' copies
+
+
+def test_split_pairs_sharing_an_edit_share_one_case():
+    shared = mutant("s", "x + 1", "x - 1")
+    homs = [
+        hom("p1", shared, mutant("t", "x * 2", "x * 3")),
+        hom("p2", shared, mutant("u", "i * 3", "i * 4")),
+    ]
+    out, entries, _ = schema.schematize_file(
+        SOURCE.encode(), homs, iter(range(1, 99)).__next__
+    )
+    assert out.count("case _ if") == 3, "plain holds one case for both pairs"
+    assert load(out, entries["p1"]["idx"]) == load(
+        spliced_all(shared, mutant("t", "x * 2", "x * 3")), 0
+    )
+    assert load(out, entries["p2"]["idx"]) == load(
+        spliced_all(shared, mutant("u", "i * 3", "i * 4")), 0
+    )
+
+
+@pytest.mark.skipif(sys.version_info < (3, 11), reason="__notes__ is 3.11+")
+def test_exception_line_skips_notes():
+    err = AssertionError("1 != 2")
+    err.add_note("Falsifying example: f(x=0)")
+    assert (
+        schema.exception_line((AssertionError, err, None)).strip()
+        == "AssertionError: 1 != 2"
+    )

@@ -31,7 +31,7 @@ jobs:
       # Scans the locked dependency tree against the RustSec advisory DB and the
       # license allow-list in deny.toml; also flags non-crates.io sources beyond
       # the pinned astral-sh/ruff git dependency.
-      - uses: EmbarkStudios/cargo-deny-action@3c6349835b2b7b196a839186cb8b78e02f7b5f25 # v2.1.1
+      - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
         with:
           command: check advisories licenses bans sources
 
@@ -101,6 +101,24 @@ jobs:
       - name: CLI reference covers every flag
         run: scripts/check-cli-docs.sh target/debug/fermut
 
+  e2e-coverage-py314:
+    # Python 3.14 changed coverage.py's default core to sys.monitoring, which
+    # drops per-test contexts; every other job runs 3.12 and can't see that.
+    # Only the coverage e2e tests (names containing `coverage`) run here.
+    name: e2e coverage (Python 3.14)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: e2e
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+      - run: pip install --require-hashes -r .github/requirements/e2e.txt
+      - run: cargo test --all-features --locked --test e2e coverage -- --include-ignored
+
   python-plugin:
     # The pytest plugins shipped in the wheel (python/pytest_fermut): the
     # `pytest --fermut` front-end and the per-run reporter fermut injects into
@@ -135,7 +153,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: coverage
-      - uses: taiki-e/install-action@3a3daafd3b7f23b8f65d9f5ba2db203fb59b79e2 # v2.90.2
+      - uses: taiki-e/install-action@b581dad4aab2de49d9f6c9a8dfadeeef765c8960 # v2.90.13
         with:
           tool: cargo-llvm-cov@0.9.1
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0

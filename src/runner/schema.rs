@@ -20,15 +20,15 @@
 //! a run that timed out.
 //! The baseline is always the cold, spawn-path run.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, ExitStatus, Stdio};
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError, RwLock};
 use std::time::{Duration, Instant};
 
 use anyhow::{bail, Context, Result};
@@ -128,13 +128,14 @@ impl SchemaInner for PytestRunner {
 
     fn selection(&self, mutant: &Arc<Mutant>, only: Option<&str>) -> Option<Vec<String>> {
         let (key_file, key_op) = self.kill_key(mutant);
-        self.coverage_ids(mutant, only).map(|ids| {
-            if self.smart_order {
-                self.kill_order.order(&ids, &key_file, key_op)
-            } else {
-                ids
-            }
-        })
+        self.coverage_ids(mutant, only.as_ref().map(std::slice::from_ref))
+            .map(|ids| {
+                if self.smart_order {
+                    self.kill_order.order(&ids, &key_file, key_op)
+                } else {
+                    ids
+                }
+            })
     }
 
     /// A failing test (1) or one interrupting the run (2).
@@ -192,12 +193,19 @@ impl SchemaInner for UnittestRunner {
     }
 
     fn serve_args(&self, mirror: &Mirror, schema_json: &Path) -> Vec<OsString> {
+        // The baseline already ran `discover_command`, which fails on a
+        // directory outside the project, so the mapping holds here.
+        let (top, cwd) = self
+            .mirror_dirs(mirror)
+            .unwrap_or_else(|_| (None, mirror.root.clone()));
         vec![
             "serve-unittest".into(),
             mirror.root.clone().into(),
             schema_json.into(),
             mirror.tests.clone().into(),
             self.pattern.clone().into(),
+            top.unwrap_or_default().into(),
+            cwd.into(),
         ]
     }
 
@@ -222,21 +230,61 @@ impl SchemaInner for UnittestRunner {
     }
 }
 
+/// One schema case: a mutant's edits (a higher-order mutant has several).
+pub(crate) struct SchemaEntry {
+    pub(crate) id: String,
+    pub(crate) file: PathBuf,
+    /// `(start, end, replacement)` byte edits in `file`.
+    pub(crate) edits: Vec<(u32, u32, String)>,
+}
+
+impl From<&Mutant> for SchemaEntry {
+    fn from(m: &Mutant) -> Self {
+        Self {
+            id: m.id.clone(),
+            file: m.file.clone(),
+            edits: vec![(
+                u32::from(m.range.start()),
+                u32::from(m.range.end()),
+                m.replacement.clone(),
+            )],
+        }
+    }
+}
+
+impl SchemaEntry {
+    /// The helper's input: a single edit keeps the first-order shape.
+    fn to_json(&self, rel: &Path) -> serde_json::Value {
+        match self.edits.as_slice() {
+            [(start, end, replacement)] => serde_json::json!({
+                "id": self.id, "file": rel,
+                "start": start, "end": end, "replacement": replacement,
+            }),
+            edits => serde_json::json!({
+                "id": self.id, "file": rel,
+                "edits": edits.iter().map(|(start, end, replacement)| serde_json::json!({
+                    "start": start, "end": end, "replacement": replacement,
+                })).collect::<Vec<_>>(),
+            }),
+        }
+    }
+}
+
 pub struct SchemaRunner<R> {
     inner: R,
     /// Mutants handed over by [`Runner::prepare`]; the schema is built from
     /// them on the first `run`, so a fully cached run never pays for it.
-    mutants: Mutex<Vec<Arc<Mutant>>>,
+    mutants: Mutex<Vec<SchemaEntry>>,
     schema: OnceLock<Option<Schema>>,
     /// Set by the worker that builds the schema; the others run their
     /// mutants normally meanwhile instead of waiting on it.
     building: AtomicBool,
-    /// [`Self::confirm`]'s verdict per test list.
-    confirmed: Mutex<HashMap<Vec<String>, bool>>,
     /// Mutants run from the schema vs on the spawn path, for the end-of-run
     /// summary.
     served: AtomicU64,
     spawned: AtomicU64,
+    /// Of `spawned`, how many per [`Normal`] reason.
+    normal: Mutex<HashMap<Normal, u64>>,
     /// Of `served`, the timeouts: hangs the no-mutant confirmation pinned on
     /// the mutant, which no longer pay their timeout again on the spawn path.
     hangs: AtomicU64,
@@ -245,6 +293,69 @@ pub struct SchemaRunner<R> {
     audited: AtomicU64,
     disagreed: AtomicU64,
     first_audited: AtomicBool,
+}
+
+/// Why a mutant ran the normal way instead of from the schema, counted for
+/// the end-of-run summary.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+enum Normal {
+    /// No schema: still building, not worth a template, or it failed to build.
+    NoSchema,
+    /// The schema couldn't hold the mutant (module level, class body, …).
+    Outside,
+    /// This worker was checking the suite with no mutant active.
+    Checking,
+    /// The suite failed that check: no more serving.
+    CheckFailed,
+    /// The shared mirror changed and couldn't be put back.
+    TreeChanged,
+    /// No template: starting, failed to start, or stopped answering.
+    NoTemplate,
+    /// Its function already ran in the template, before the fork.
+    Unsafe,
+    /// Its kill or hang also happens with no mutant active (or the tree changed).
+    Unconfirmed,
+    /// The forked child broke itself (exit 3 with a traceback).
+    ChildBroke,
+    /// The forked child died of a crash signal.
+    Crashed,
+    /// A test id the template didn't collect (exit 4).
+    NotCollected,
+    /// Timed out before any test began.
+    HungOutsideTest,
+    /// An exit code the schema doesn't score (`probe`).
+    OtherExit,
+}
+
+impl Normal {
+    fn label(self) -> &'static str {
+        match self {
+            Self::NoSchema => "no schema",
+            Self::Outside => "outside the schema",
+            Self::Checking => "while checking the suite",
+            Self::CheckFailed => "suite check failed",
+            Self::TreeChanged => "tree changed",
+            Self::NoTemplate => "no template",
+            Self::Unsafe => "ran in the template",
+            Self::Unconfirmed => "kill or hang not confirmed",
+            Self::ChildBroke => "fork broke",
+            Self::Crashed => "fork crashed",
+            Self::NotCollected => "test id not collected",
+            Self::HungOutsideTest => "hung outside a test",
+            Self::OtherExit => "other exit code",
+        }
+    }
+}
+
+/// "a 3, b 1": counts by reason, most first.
+fn by_reason(counts: &HashMap<Normal, u64>) -> String {
+    let mut counts: Vec<_> = counts.iter().filter(|(_, n)| **n > 0).collect();
+    counts.sort_by(|a, b| b.1.cmp(a.1).then_with(|| a.0.label().cmp(b.0.label())));
+    counts
+        .iter()
+        .map(|(r, n)| format!("{} {n}", r.label()))
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 /// Fraction of survivors and timeouts from the schema re-run the normal way.
@@ -288,11 +399,38 @@ struct Schema {
     template_dead: AtomicBool,
     /// The mirror as built, and whether a run has left it changed since.
     /// Forks share it, so a test that fails midway through moving a file
-    /// leaves it moved for every later fork: from then on mutants run
-    /// normally, in per-worker mirrors that are put back after each run.
-    pristine: Pristine,
+    /// leaves it moved for every later fork: [`put_back`] restores it once no
+    /// fork is running, or, when it can't, mutants run normally from then on,
+    /// in per-worker mirrors that are put back after each run.
+    pristine: RwLock<Pristine>,
+    /// Drift seen and not yet put back.
     drifted: AtomicBool,
+    /// Drift that can't be put back: no more serving.
+    drift_off: AtomicBool,
+    restores: AtomicU32,
+    /// [`put_back`]s that found the drift gone (see [`MAX_EMPTY_PAUSES`]).
+    empty_pauses: AtomicU32,
+    /// [`SchemaRunner::confirm`]'s verdict per test list.
+    confirmed: Mutex<HashMap<Vec<String>, bool>>,
+    /// Held to read by every request in flight, to write by [`put_back`].
+    serving: RwLock<()>,
+    /// Mirror-relative files the schema rewrote: the project's copy isn't
+    /// what the build left, so drift there can't be put back.
+    schematized: HashSet<PathBuf>,
+    isolation: IsolationMode,
 }
+
+/// How many times one run puts the shared mirror back before it gives up on
+/// serving: a test that keeps leaving files behind would otherwise stall
+/// every worker on each of its kills.
+const MAX_RESTORES: u32 = 3;
+
+/// How many times [`put_back`] may pause every worker to find the drift gone
+/// (another fork's temp file, deleted by the time it looked) before it gives
+/// up on serving: such pauses put nothing back, so [`MAX_RESTORES`] never
+/// counts them, and tests that keep writing scratch files into the tree would
+/// otherwise stall every worker on most kills for the whole run.
+const MAX_EMPTY_PAUSES: u32 = 10;
 
 #[derive(Deserialize)]
 struct SchematizeOutput {
@@ -312,8 +450,8 @@ impl<R: SchemaInner> SchemaRunner<R> {
             inner,
             mutants: Mutex::new(Vec::new()),
             schema: OnceLock::new(),
+            normal: Mutex::new(HashMap::new()),
             building: AtomicBool::new(false),
-            confirmed: Mutex::new(HashMap::new()),
             served: AtomicU64::new(0),
             spawned: AtomicU64::new(0),
             hangs: AtomicU64::new(0),
@@ -356,28 +494,18 @@ impl<R: SchemaInner> SchemaRunner<R> {
         self.schema.get().and_then(Option::as_ref)
     }
 
-    fn build_schema(&self, mutants: &[Arc<Mutant>]) -> Result<Schema> {
+    /// Hand over schema entries directly (higher-order mutants, `fermut hom`).
+    pub(crate) fn prepare_entries(&self, entries: Vec<SchemaEntry>) {
+        *lock_recover(&self.mutants) = entries;
+    }
+
+    fn build_schema(&self, mutants: &[SchemaEntry]) -> Result<Schema> {
         let env = self.inner.schema_env();
         let mirror = Mirror::build(&env.tests, env.isolation)?;
         let script = mirror.plugin_dir.join("_fermut_schema.py");
         std::fs::write(&script, SCRIPT_SOURCE)
             .with_context(|| format!("writing {}", script.display()))?;
-        let mut input = Vec::with_capacity(mutants.len());
-        for m in mutants {
-            let Ok(target) = mirror.target_for(&m.file) else {
-                continue;
-            };
-            let Ok(rel) = target.strip_prefix(&mirror.root) else {
-                continue;
-            };
-            input.push(serde_json::json!({
-                "id": m.id,
-                "file": rel,
-                "start": u32::from(m.range.start()),
-                "end": u32::from(m.range.end()),
-                "replacement": m.replacement,
-            }));
-        }
+        let (input, schematized) = schema_input(&mirror, mutants);
         let python = env.python;
         let mut cmd = Command::new(&python);
         cmd.arg(&script).arg("schematize").arg(&mirror.root);
@@ -425,8 +553,15 @@ impl<R: SchemaInner> SchemaRunner<R> {
         let mut serve_args = vec![script.into()];
         serve_args.extend(self.inner.serve_args(&mirror, &schema_json));
         Ok(Schema {
-            pristine: Pristine::take(&mirror.root),
+            pristine: RwLock::new(Pristine::take(&mirror.root, &mirror.project_root)),
             drifted: AtomicBool::new(false),
+            drift_off: AtomicBool::new(false),
+            restores: AtomicU32::new(0),
+            empty_pauses: AtomicU32::new(0),
+            confirmed: Mutex::new(HashMap::new()),
+            serving: RwLock::new(()),
+            schematized,
+            isolation: env.isolation,
             mirror: Arc::new(mirror),
             index,
             serve_args,
@@ -445,13 +580,36 @@ impl<R: SchemaInner> SchemaRunner<R> {
 
     /// Run `mutant` in this worker's template. `None` → run it on the spawn
     /// path instead (not in the schema, unsafe, or no usable template).
-    fn serve(&self, mutant: &Arc<Mutant>, only: Option<&str>, all: bool) -> Option<Served> {
-        let schema = self.schema()?;
-        let idx = *schema.index.get(&mutant.id)?;
+    fn serve(&self, mutant: &Arc<Mutant>, only: Option<&str>, all: bool) -> Result<Served, Normal> {
+        let schema = self.schema().ok_or(Normal::NoSchema)?;
+        let idx = *schema.index.get(&mutant.id).ok_or(Normal::Outside)?;
         let ids = self.inner.selection(mutant, only);
-        if schema.verified.failed() || schema.drifted.load(Ordering::Relaxed) {
-            return None;
+        self.serve_idx(schema, idx, ids, all)
+    }
+
+    /// Count a mutant sent down the spawn path, and why.
+    fn ran_normally(&self, why: Normal) {
+        self.spawned.fetch_add(1, Ordering::Relaxed);
+        *lock_recover(&self.normal).entry(why).or_default() += 1;
+    }
+
+    fn serve_idx(
+        &self,
+        schema: &Schema,
+        idx: u64,
+        ids: Option<Vec<String>>,
+        all: bool,
+    ) -> Result<Served, Normal> {
+        if schema.verified.failed() {
+            return Err(Normal::CheckFailed);
         }
+        if !put_back(schema) {
+            return Err(Normal::TreeChanged);
+        }
+        let _serving = schema
+            .serving
+            .read()
+            .unwrap_or_else(PoisonError::into_inner);
         with_template(schema, |template| {
             // Until every slice of the suite has passed with no mutant active,
             // help check them, then run this mutant normally: no worker waits
@@ -465,19 +623,21 @@ impl<R: SchemaInner> SchemaRunner<R> {
                     schema.verified.finish(ok);
                 }
                 if !schema.verified.passed() {
-                    return Ok(None);
+                    return Ok(Some(Err(Normal::Checking)));
                 }
             }
             if template.is_unsafe(idx) {
-                return Ok(None);
+                return Ok(Some(Err(Normal::Unsafe)));
             }
             let mut served = template.request(idx, ids.as_deref(), all, self.inner.timeout())?;
             // A kill or a hang must be the mutant's doing.
             if served.status.is_some_and(|s| self.inner.killed(s)) || hung_in_a_test(&served) {
-                served.unconfirmed = drifted(schema) || !self.confirm(template, &served.ran);
+                served.unconfirmed =
+                    drifted(schema) || !self.confirm(schema, template, &served.ran);
             }
-            Ok(Some(served))
+            Ok(Some(Ok(served)))
         })
+        .unwrap_or(Err(Normal::NoTemplate))
     }
 
     /// Whether a kill or a hang is the mutant's: the same tests, in the same
@@ -489,20 +649,67 @@ impl<R: SchemaInner> SchemaRunner<R> {
     /// suite (agent-library: a manifest scan at import emptied a registry that
     /// only a test's teardown restores) — a cold run never imports that
     /// module, so the kill would be false. Cached per test list: most kills
-    /// come from the first selected test.
-    fn confirm(&self, template: &Template, ran: &[String]) -> bool {
-        if let Some(&ok) = lock_recover(&self.confirmed).get(ran) {
+    /// come from the first selected test; [`put_back`] drops the failures,
+    /// which drift may have caused.
+    fn confirm(&self, schema: &Schema, template: &Template, ran: &[String]) -> bool {
+        if let Some(&ok) = lock_recover(&schema.confirmed).get(ran) {
             return ok;
         }
+        let run = template.request(0, Some(ran), false, self.inner.timeout());
         let ok = matches!(
-            template.request(0, Some(ran), false, self.inner.timeout()),
+            &run,
             Ok(s) if s.error.is_none() && s.status.is_some_and(|st| st.success())
         );
         if !ok {
-            warn_unconfirmed(ran);
+            warn_unconfirmed(ran, &run);
         }
-        lock_recover(&self.confirmed).insert(ran.to_vec(), ok);
+        lock_recover(&schema.confirmed).insert(ran.to_vec(), ok);
         ok
+    }
+
+    /// Whether any of `ids` fails, under `-x`, with entry `id` active: from
+    /// the template when it can say, else from `spawn`, which runs the same
+    /// tests the normal way. A kill is pytest's exit 1|2, confirmed as in
+    /// [`Self::serve`]; a timeout is not a kill (as on the spawn path). A
+    /// sample of "not killed" answers is re-run on `spawn`, whose answer
+    /// stands, like [`Self::audit_normal`].
+    pub(crate) fn probe(
+        &self,
+        id: &str,
+        ids: &[String],
+        spawn: impl FnOnce() -> Result<bool>,
+    ) -> Result<bool> {
+        let served = self.schema().ok_or(Normal::NoSchema).and_then(|schema| {
+            let idx = *schema.index.get(id).ok_or(Normal::Outside)?;
+            self.serve_idx(schema, idx, Some(ids.to_vec()), false)
+        });
+        let scored = served.and_then(|s| match unusable(&s) {
+            Some(why) => Err(why),
+            None if s.status.is_none_or(|st| matches!(st.code(), Some(0..=2))) => Ok(s),
+            None => Err(Normal::OtherExit),
+        });
+        let killed = match scored {
+            Ok(s) => s.status.is_some_and(|st| self.inner.killed(st)),
+            Err(why) => {
+                self.ran_normally(why);
+                return spawn();
+            }
+        };
+        self.served.fetch_add(1, Ordering::Relaxed);
+        if killed || !self.audit_pick(id) {
+            return Ok(killed);
+        }
+        self.audited.fetch_add(1, Ordering::Relaxed);
+        let normal = spawn()?;
+        if normal {
+            self.disagreed.fetch_add(1, Ordering::Relaxed);
+            warn!(
+                "--schemata: {id} survives {} test(s) in a fork but not in a normal run; using \
+                 the normal run. Please report this (and compare with --no-schemata).",
+                ids.len()
+            );
+        }
+        Ok(normal)
     }
 
     fn audit_pick(&self, id: &str) -> bool {
@@ -549,8 +756,19 @@ impl<R> Drop for SchemaRunner<R> {
         let (served, spawned) = (*self.served.get_mut(), *self.spawned.get_mut());
         if served + spawned > 0 {
             let hangs = *self.hangs.get_mut();
+            let why = by_reason(
+                self.normal
+                    .get_mut()
+                    .unwrap_or_else(PoisonError::into_inner),
+            );
             info!(
-                "schemata: {served} mutants run from the schema ({hangs} timed out), {spawned} run normally"
+                "schemata: {served} mutants run from the schema ({hangs} timed out), {spawned} run \
+                 normally{}",
+                if why.is_empty() {
+                    String::new()
+                } else {
+                    format!(" ({why})")
+                }
             );
         }
         let (audited, disagreed) = (*self.audited.get_mut(), *self.disagreed.get_mut());
@@ -564,6 +782,28 @@ impl<R> Drop for SchemaRunner<R> {
     }
 }
 
+/// The schematize helper's input, and the mirror files it rewrites. A mutant
+/// in a file outside the mirrored project is left out (it runs normally).
+fn schema_input(
+    mirror: &Mirror,
+    mutants: &[SchemaEntry],
+) -> (Vec<serde_json::Value>, HashSet<PathBuf>) {
+    let mut input = Vec::with_capacity(mutants.len());
+    let mut schematized = HashSet::new();
+    for m in mutants {
+        let Some(rel) = mirror
+            .target_for(&m.file)
+            .ok()
+            .and_then(|t| t.strip_prefix(&mirror.root).ok().map(Path::to_path_buf))
+        else {
+            continue;
+        };
+        input.push(m.to_json(&rel));
+        schematized.insert(rel);
+    }
+    (input, schematized)
+}
+
 /// Run slice `chunk = (k, n)` of the suite on the schema with no mutant
 /// active (every slice, across the workers, covers the suite), every test even
 /// past a failure. Tests that fail, crash or hang here don't turn schemata
@@ -574,11 +814,12 @@ impl<R> Drop for SchemaRunner<R> {
 /// aren't fork-safe; or a hang). Only a broken helper (a traceback) fails it.
 fn verify(template: &Template, chunk: (usize, usize), timeout: Duration) -> bool {
     let mut req = serde_json::json!({"idx": 0, "chunk": chunk, "all": true});
-    let (mut failing, mut lost) = (Vec::new(), Vec::new());
+    let (mut failing, mut lost, mut why) = (Vec::new(), Vec::new(), HashMap::new());
     let result = loop {
         match template.send(&req, timeout) {
             Ok(s) if s.error.is_none() => {
                 failing.extend(s.result.failures.iter().cloned());
+                why.extend(s.why);
                 let died = s.status.is_none_or(crash_signal);
                 match s.result.unfinished {
                     // A repeat means the resume didn't skip it: stop there.
@@ -597,15 +838,11 @@ fn verify(template: &Template, chunk: (usize, usize), timeout: Duration) -> bool
     if !failing.is_empty() || !lost.is_empty() {
         info!(
             "schemata: with no mutant active, {} test(s) fail and {} crash or hang in a forked \
-             run ({}); mutants they kill run normally",
+             run ({}); mutants they kill run normally{}",
             failing.len(),
             lost.len(),
-            failing
-                .iter()
-                .chain(&lost)
-                .cloned()
-                .collect::<Vec<_>>()
-                .join(", ")
+            some_ids(&failing.iter().chain(&lost).cloned().collect::<Vec<_>>()),
+            failure_reasons(&failing, &why)
         );
     }
     match result {
@@ -672,27 +909,92 @@ impl Chunks {
     }
 }
 
+/// The distinct first lines of `failing`'s errors, most common first:
+/// "; failures: MemoryError (95), AssertionError: … (2)". Empty when none
+/// came with one.
+fn failure_reasons(failing: &[String], why: &HashMap<String, String>) -> String {
+    let mut counts: HashMap<&str, usize> = HashMap::new();
+    for test in failing {
+        if let Some(w) = why.get(test) {
+            *counts.entry(w.as_str()).or_default() += 1;
+        }
+    }
+    if counts.is_empty() {
+        return String::new();
+    }
+    let mut counts: Vec<_> = counts.into_iter().collect();
+    counts.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(b.0)));
+    let shown: Vec<String> = counts
+        .iter()
+        .take(5)
+        .map(|(w, n)| format!("{w} ({n})"))
+        .collect();
+    let more = counts.len().saturating_sub(5);
+    format!(
+        "; failures: {}{}",
+        shown.join(", "),
+        if more > 0 {
+            format!(", {more} other(s)")
+        } else {
+            String::new()
+        }
+    )
+}
+
+/// How much room `--max-memory` leaves a fork: `RLIMIT_DATA` counts what the
+/// child inherits from the template (the whole suite imported), so a test
+/// gets `cap - data`, less than a normal run of it would. `(warn, message)`;
+/// a warning under [`FORK_HEADROOM_WARN`].
+fn fork_headroom(data: u64, cap: u64) -> (bool, String) {
+    const MIB: u64 = 1 << 20;
+    let left = cap.saturating_sub(data);
+    let msg = format!(
+        "schemata: the template holds {} MiB, which each fork's --max-memory cap of {} MiB \
+         counts; {} MiB left per mutant",
+        data / MIB,
+        cap / MIB,
+        left / MIB
+    );
+    (left < FORK_HEADROOM_WARN, msg)
+}
+
+/// Below this much room under the cap (see [`fork_headroom`]), tests that
+/// allocate fail in a fork with `MemoryError` where a normal run passes.
+const FORK_HEADROOM_WARN: u64 = 1 << 30;
+
 /// Whether a served run can stand as the mutant's verdict. The schema has no
 /// say over a child that broke itself (exit 3 with a traceback) or a selection
 /// the template didn't collect (exit 4: pytest would have been asked for ids
 /// outside the tests path); the spawn path answers those.
 fn usable(served: &Served) -> bool {
+    unusable(served).is_none()
+}
+
+/// Why `served` can't stand as the verdict (see [`usable`]); `None` when it can.
+fn unusable(served: &Served) -> Option<Normal> {
     static WARNED: AtomicBool = AtomicBool::new(false);
     if let Some(tb) = &served.error {
         if !WARNED.swap(true, Ordering::Relaxed) {
             warn!("--schemata: a forked run failed internally; running such mutants normally. First failure:\n{tb}");
         }
-        return false;
+        return Some(Normal::ChildBroke);
     }
     // A crashed child (a fork-unsafe system framework, macOS) isn't the
     // mutant's verdict either: pytest scores a signal death as a kill.
     // A timeout is one only inside a test whose run confirmation reproduced
     // with no mutant active; a hang before any test began (collection, the
     // helper) has nothing to confirm, so the spawn path decides.
-    (served.status.is_some() || hung_in_a_test(served))
-        && !served.unconfirmed
-        && !served.status.is_some_and(crash_signal)
-        && served.status.and_then(|s| s.code()) != Some(4)
+    if served.status.is_none() && !hung_in_a_test(served) {
+        Some(Normal::HungOutsideTest)
+    } else if served.unconfirmed {
+        Some(Normal::Unconfirmed)
+    } else if served.status.is_some_and(crash_signal) {
+        Some(Normal::Crashed)
+    } else if served.status.and_then(|s| s.code()) == Some(4) {
+        Some(Normal::NotCollected)
+    } else {
+        None
+    }
 }
 
 /// Timed out (the child was killed) while running a test.
@@ -702,37 +1004,153 @@ fn hung_in_a_test(served: &Served) -> bool {
 
 /// Whether the shared mirror has drifted from its build (see
 /// [`Schema::pristine`]); checked after each kill or hang, since a test that
-/// fails midway is what skips its cleanup.
+/// fails midway is what skips its cleanup. Drift is put back before the next
+/// request (see [`put_back`]).
 fn drifted(schema: &Schema) -> bool {
-    if schema.drifted.load(Ordering::Relaxed) {
+    if schema.drifted.load(Ordering::Acquire) || schema.drift_off.load(Ordering::Acquire) {
         return true;
     }
-    let drift = schema.pristine.drift();
-    if drift.is_empty() {
+    let pristine = schema
+        .pristine
+        .read()
+        .unwrap_or_else(PoisonError::into_inner);
+    if pristine.drift().is_empty() {
         return false;
     }
-    if !schema.drifted.swap(true, Ordering::Relaxed) {
-        let shown: Vec<_> = drift
-            .iter()
-            .take(5)
-            .map(|p| p.display().to_string())
-            .collect();
-        warn!(
-            "--schemata: tests changed files inside the project tree and didn't put them back \
-             ({}); forks share one copy of it, so the remaining mutants run normally",
-            shown.join(", ")
-        );
-    }
+    schema.drifted.store(true, Ordering::Release);
     true
 }
 
-fn warn_unconfirmed(ran: &[String]) {
+/// Put drift in the shared mirror back once no fork is running, so one test
+/// that skipped its cleanup under one mutant doesn't cost every later mutant
+/// the schema. False when it can't be (a schematized file drifted, the
+/// restore failed, or [`MAX_RESTORES`] or [`MAX_EMPTY_PAUSES`] ran out): the
+/// rest run normally.
+fn put_back(schema: &Schema) -> bool {
+    if schema.drift_off.load(Ordering::Acquire) {
+        return false;
+    }
+    if !schema.drifted.load(Ordering::Acquire) {
+        return true;
+    }
+    // Waits out every request in flight; none starts meanwhile.
+    let _quiet = schema
+        .serving
+        .write()
+        .unwrap_or_else(PoisonError::into_inner);
+    if !schema.drifted.load(Ordering::Acquire) || schema.drift_off.load(Ordering::Acquire) {
+        return !schema.drift_off.load(Ordering::Acquire); // another worker got here first
+    }
+    // A confirmation that failed may have failed on the drift: ask again.
+    lock_recover(&schema.confirmed).retain(|_, ok| *ok);
+    let mut pristine = schema
+        .pristine
+        .write()
+        .unwrap_or_else(PoisonError::into_inner);
+    let drift = pristine.drift();
+    if drift.is_empty() {
+        // Seen mid-run (another fork's temp file), gone by now: nothing to
+        // put back, so it costs no restore, but the pause still cost every
+        // worker its wait.
+        if schema.empty_pauses.fetch_add(1, Ordering::Relaxed) < MAX_EMPTY_PAUSES {
+            schema.drifted.store(false, Ordering::Release);
+            return true;
+        }
+        warn!(
+            "--schemata: tests keep changing files inside the project tree while they run, \
+             and each check for them waits out every fork ({MAX_EMPTY_PAUSES} times so far), \
+             so the remaining mutants run normally"
+        );
+        schema.drift_off.store(true, Ordering::Release);
+        return false;
+    }
+    let shown: Vec<_> = drift
+        .iter()
+        .take(5)
+        .map(|p| p.display().to_string())
+        .collect();
+    let built = drift
+        .iter()
+        .find(|p| schema.schematized.iter().any(|s| s.starts_with(p)));
+    let why = if let Some(p) = built {
+        Some(format!("{} holds the schema", p.display()))
+    } else if schema.restores.fetch_add(1, Ordering::Relaxed) >= MAX_RESTORES {
+        Some(format!("put back {MAX_RESTORES} times already"))
+    } else {
+        pristine
+            .restore(&schema.mirror.project_root, schema.isolation)
+            .err()
+            .map(|e| format!("{e:#}"))
+    };
+    let shown = shown.join(", ");
+    match why {
+        None => {
+            warn!(
+                "--schemata: tests changed files inside the project tree and didn't put them back \
+                 ({shown}); fermut put them back, so forks keep running from the schema"
+            );
+            schema.drifted.store(false, Ordering::Release);
+            true
+        }
+        Some(why) => {
+            warn!(
+                "--schemata: tests changed files inside the project tree and didn't put them back \
+                 ({shown}); forks share one copy of it and it can't be put back ({why}), so the \
+                 remaining mutants run normally"
+            );
+            schema.drift_off.store(true, Ordering::Release);
+            false
+        }
+    }
+}
+
+fn warn_unconfirmed(ran: &[String], run: &Result<Served>) {
     static WARNED: AtomicBool = AtomicBool::new(false);
     if !WARNED.swap(true, Ordering::Relaxed) {
         warn!(
-            "--schemata: {} fails or hangs in a forked run even with no mutant active; mutants it kills or hangs run normally",
-            ran.join(", ")
+            "--schemata: {}, run after {} test(s) in a forked run with no mutant active; \
+             mutants such tests kill or hang run normally",
+            unconfirmed_cause(run),
+            ran.len()
         );
+    }
+}
+
+/// What went wrong in a no-mutant confirmation run: the tests that failed
+/// and why, the test it hung in, or how the run itself broke.
+fn unconfirmed_cause(run: &Result<Served>) -> String {
+    match run {
+        Err(e) => format!("the run got no answer ({e:#})"),
+        Ok(s) if s.error.is_some() => format!(
+            "the forked run broke ({})",
+            s.error
+                .as_deref()
+                .unwrap_or_default()
+                .trim()
+                .lines()
+                .last()
+                .unwrap_or_default()
+        ),
+        Ok(s) if !s.result.failures.is_empty() => format!(
+            "{} fail{}",
+            some_ids(&s.result.failures),
+            failure_reasons(&s.result.failures, &s.why)
+        ),
+        Ok(s) => match (&s.result.unfinished, s.status) {
+            (Some(test), _) => format!("{test} hangs"),
+            (None, Some(st)) => format!("the run exited {st}"),
+            (None, None) => "the run timed out before any test".to_string(),
+        },
+    }
+}
+
+/// `ids` for a log line: the first ten, then how many more.
+fn some_ids(ids: &[String]) -> String {
+    const SHOWN: usize = 10;
+    let head = ids[..ids.len().min(SHOWN)].join(", ");
+    match ids.len().saturating_sub(SHOWN) {
+        0 => head,
+        more => format!("{head} and {more} more"),
     }
 }
 
@@ -754,7 +1172,7 @@ fn crash_signal(status: ExitStatus) -> bool {
 
 impl<R: SchemaInner> Runner for SchemaRunner<R> {
     fn prepare(&self, mutants: &[Arc<Mutant>]) -> Result<()> {
-        *lock_recover(&self.mutants) = mutants.to_vec();
+        *lock_recover(&self.mutants) = mutants.iter().map(|m| m.as_ref().into()).collect();
         Ok(())
     }
 
@@ -768,8 +1186,11 @@ impl<R: SchemaInner> Runner for SchemaRunner<R> {
 
     fn run(&self, mutant: &Arc<Mutant>) -> Result<MutantOutcome> {
         let all = self.inner.record_all();
-        match self.serve(mutant, None, all) {
-            Some(served) if usable(&served) => {
+        match self
+            .serve(mutant, None, all)
+            .and_then(|s| unusable(&s).map_or(Ok(s), Err))
+        {
+            Ok(served) => {
                 self.served.fetch_add(1, Ordering::Relaxed);
                 let timed_out = served.status.is_none();
                 if timed_out {
@@ -781,16 +1202,21 @@ impl<R: SchemaInner> Runner for SchemaRunner<R> {
                 }
                 Ok(self.inner.served_outcome(mutant, &served, true))
             }
-            _ => {
-                self.spawned.fetch_add(1, Ordering::Relaxed);
+            Err(why) => {
+                self.ran_normally(why);
                 self.inner.run(mutant)
             }
         }
     }
 
+    fn run_tests(&self, mutant: &Arc<Mutant>, tests: &[String]) -> Result<Option<MutantOutcome>> {
+        // A delta is a handful of tests: a normal run, not worth a fork.
+        self.inner.run_tests(mutant, tests)
+    }
+
     fn audit(&self, mutant: &Arc<Mutant>, killer: &str) -> Result<Option<MutantOutcome>> {
         match self.serve(mutant, Some(killer), false) {
-            Some(served) if usable(&served) => {
+            Ok(served) if usable(&served) => {
                 Ok(Some(self.inner.served_outcome(mutant, &served, false)))
             }
             _ => self.inner.audit(mutant, killer),
@@ -853,6 +1279,8 @@ pub(crate) struct Served {
     error: Option<String>,
     /// The tests the child ran, in order.
     ran: Vec<String>,
+    /// First line of each failed test's error.
+    why: HashMap<String, String>,
     /// A kill or hang that the same tests reproduce with no mutant active:
     /// not the mutant's doing (see [`SchemaRunner::confirm`]).
     unconfirmed: bool,
@@ -868,6 +1296,10 @@ struct Ready {
     /// Third-party daemon threads the template allowed (name and code).
     #[serde(default)]
     threads: Vec<String>,
+    /// The template's private writable memory (Linux): every fork inherits
+    /// it, and its `RLIMIT_DATA` cap counts it.
+    #[serde(default)]
+    data: Option<u64>,
 }
 
 /// Read only to keep replies in step: the template does any killing.
@@ -891,6 +1323,8 @@ struct Done {
     error: Option<String>,
     #[serde(default)]
     ran: Vec<String>,
+    #[serde(default)]
+    why: HashMap<String, String>,
 }
 
 /// The template process every worker shares, and the protocol over its
@@ -911,6 +1345,29 @@ struct Template {
     unsafe_ranges: Vec<(u64, u64)>,
     /// The schema's mirror; node ids are mapped in and out of it.
     mirror: Arc<Mirror>,
+    /// The template's stderr (and its children's), for [`Self::post_mortem`].
+    log: tempfile::NamedTempFile,
+}
+
+/// Set on the macOS template, from its start, so forked children never reach
+/// system code that isn't fork-safe. A value the user exports wins.
+const MACOS_FORK_ENV: &[(&str, &str)] = &[
+    // Unified logging: a child that reads a system preference (PDFium's
+    // CoreGraphics, psycopg's Kerberos) dies in `_os_log_preferences_refresh`.
+    ("OS_ACTIVITY_MODE", "disable"),
+    // libpq negotiates GSS encryption when the user holds Kerberos tickets,
+    // and that init segfaults in a fork (`connect_start`): healthchecks on
+    // Postgres crashed 12/12 forks, 0/12 with this. Test databases don't need
+    // GSS encryption.
+    ("PGGSSENCMODE", "disable"),
+];
+
+fn set_unless_exported(cmd: &mut Command, vars: &[(&str, &str)], exported: impl Fn(&str) -> bool) {
+    for (key, value) in vars {
+        if !exported(key) {
+            cmd.env(key, value);
+        }
+    }
 }
 
 impl Template {
@@ -922,12 +1379,8 @@ impl Template {
         if schema.rstest {
             cmd.env(RSTEST_ENV, "1");
         }
-        // macOS unified logging isn't fork-safe: a forked child that reads a
-        // system preference (PDFium's CoreGraphics, psycopg's Kerberos) dies
-        // in `_os_log_preferences_refresh`. Off from the template's start, the
-        // children never reach it. A value the user exports wins.
-        if cfg!(target_os = "macos") && std::env::var_os("OS_ACTIVITY_MODE").is_none() {
-            cmd.env("OS_ACTIVITY_MODE", "disable");
+        if cfg!(target_os = "macos") {
+            set_unless_exported(&mut cmd, MACOS_FORK_ENV, |k| std::env::var_os(k).is_some());
         }
         // The template stays uncapped; each forked child caps itself.
         match schema.mem_cap {
@@ -963,17 +1416,32 @@ impl Template {
             }
             lock_recover(&routes).clear(); // every waiter sees the exit
         });
+        let stderr_tail = || tail(&std::fs::read_to_string(log.path()).unwrap_or_default(), 40);
         let line = recv(&ready_rx, schema.ready_timeout).with_context(|| {
-            let stderr = std::fs::read_to_string(log.path()).unwrap_or_default();
             format!(
                 "template never became ready; its stderr:\n{}",
-                tail(&stderr, 40)
+                stderr_tail()
             )
         })?;
         let ready: Ready =
             serde_json::from_str(&line).context("parsing the template's ready line")?;
         if !ready.ready {
-            bail!("template refused: {}", ready.error.unwrap_or_default());
+            // pytest says why it stopped (usage error, conftest import
+            // failure) on stderr; stdout went to /dev/null.
+            let error = ready.error.unwrap_or_default();
+            match stderr_tail() {
+                t if t.trim().is_empty() => bail!("template refused: {error}"),
+                t => bail!("template refused: {error}; its stderr:\n{t}"),
+            }
+        }
+        if let (Some(data), Some(cap)) = (ready.data, schema.mem_cap) {
+            match fork_headroom(data, cap) {
+                (true, msg) => warn!(
+                    "--{msg}: tests that allocate may fail in a fork with MemoryError; \
+                     raise --max-memory / max_memory"
+                ),
+                (false, msg) => info!("{msg}"),
+            }
         }
         if !ready.threads.is_empty() {
             info!(
@@ -990,7 +1458,33 @@ impl Template {
             next_id: AtomicU64::new(0),
             unsafe_ranges: ready.unsafe_ranges,
             mirror: Arc::clone(&schema.mirror),
+            log,
         })
+    }
+
+    /// How the template ended, for the warning when it stops answering: its
+    /// exit status (an OOM kill shows as SIGKILL) and its stderr's tail.
+    fn post_mortem(&self) -> String {
+        let mut status = None;
+        for _ in 0..20 {
+            status = lock_recover(&self.child).try_wait().ok().flatten();
+            if status.is_some() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let status = status.map_or("; it is still running".to_string(), |s| {
+            format!("; it exited ({s})")
+        });
+        let stderr = tail(
+            &std::fs::read_to_string(self.log.path()).unwrap_or_default(),
+            40,
+        );
+        if stderr.trim().is_empty() {
+            status
+        } else {
+            format!("{status}; its stderr:\n{stderr}")
+        }
     }
 
     fn is_unsafe(&self, idx: u64) -> bool {
@@ -1076,6 +1570,11 @@ impl Template {
             wall,
             error: done.error,
             ran: done.ran.into_iter().map(from_mirror).collect(),
+            why: done
+                .why
+                .into_iter()
+                .map(|(id, why)| (from_mirror(id), why))
+                .collect(),
             unconfirmed: false,
         })
     }
@@ -1133,10 +1632,15 @@ fn with_template<T>(schema: &Schema, f: impl FnOnce(&Template) -> Result<Option<
     match f(template) {
         Ok(out) => out,
         Err(e) => {
-            warn_once(&format!(
-                "the template stopped answering, running the remaining mutants normally: {e:#}"
-            ));
-            schema.template_dead.store(true, Ordering::Release);
+            // Only the first worker pays for the post-mortem (up to 1 s
+            // polling a template that may still be alive); the rest would
+            // build a warning `warn_once` drops while holding `serving`.
+            if !schema.template_dead.swap(true, Ordering::AcqRel) {
+                warn_once(&format!(
+                    "the template stopped answering, running the remaining mutants normally: {e:#}{}",
+                    template.post_mortem()
+                ));
+            }
             None
         }
     }
@@ -1162,6 +1666,21 @@ fn tail(text: &str, lines: usize) -> String {
 mod tests {
     use super::*;
 
+    #[test]
+    fn macos_fork_env_keeps_what_the_user_exported() {
+        let mut cmd = Command::new("python");
+        set_unless_exported(&mut cmd, MACOS_FORK_ENV, |k| k == "PGGSSENCMODE");
+        let set: Vec<_> = cmd.get_envs().collect();
+        assert_eq!(
+            set,
+            [(
+                std::ffi::OsStr::new("OS_ACTIVITY_MODE"),
+                Some(std::ffi::OsStr::new("disable"))
+            )]
+        );
+        assert!(MACOS_FORK_ENV.contains(&("PGGSSENCMODE", "disable")));
+    }
+
     fn served(code: Option<i32>, error: Option<&str>) -> Served {
         Served {
             // Raw wait status: exit code in the high byte.
@@ -1170,6 +1689,7 @@ mod tests {
             wall: Duration::ZERO,
             error: error.map(str::to_string),
             ran: Vec::new(),
+            why: HashMap::new(),
             unconfirmed: false,
         }
     }
@@ -1212,7 +1732,7 @@ mod tests {
             IsolationMode::Copy,
             true,
             "python".into(),
-            None,
+            crate::runner::unittest::Discovery::default(),
         )
     }
 
@@ -1267,6 +1787,111 @@ mod tests {
     }
 
     #[test]
+    fn a_template_that_dies_mid_run_says_how() {
+        let tmp = tempfile::tempdir().unwrap();
+        let schema = fake_schema(
+            tmp.path(),
+            r#"echo '{"ready":true}'; read req; echo 'Fatal Python error: boom' >&2; exit 7"#,
+        );
+        let t = Template::start(&schema).unwrap();
+        let e = t
+            .request(5, None, false, Duration::from_secs(10))
+            .err()
+            .unwrap();
+        assert!(format!("{e:#}").contains("the template exited"), "{e:#}");
+        let why = t.post_mortem();
+        assert!(why.contains("exit status: 7"), "{why}");
+        assert!(why.contains("Fatal Python error: boom"), "{why}");
+    }
+
+    #[test]
+    fn some_ids_shows_ten_then_a_count() {
+        let ids: Vec<String> = (0..12).map(|i| format!("t{i}")).collect();
+        assert_eq!(some_ids(&ids[..2]), "t0, t1");
+        assert!(
+            some_ids(&ids).ends_with("t9 and 2 more"),
+            "{}",
+            some_ids(&ids)
+        );
+    }
+
+    #[test]
+    fn an_unconfirmed_run_names_the_failing_tests_and_why() {
+        let mut s = served(Some(1), None);
+        s.ran = vec!["a".into(), "b".into()];
+        s.result.failures = vec!["b".into()];
+        s.why.insert("b".into(), "MemoryError".into());
+        assert_eq!(
+            unconfirmed_cause(&Ok(s)),
+            "b fail; failures: MemoryError (1)"
+        );
+        let mut hung = served(None, None);
+        hung.result.unfinished = Some("a".into());
+        assert_eq!(unconfirmed_cause(&Ok(hung)), "a hangs");
+        let broke = served(Some(3), Some("Traceback ...\nRuntimeError: boom\n"));
+        assert_eq!(
+            unconfirmed_cause(&Ok(broke)),
+            "the forked run broke (RuntimeError: boom)"
+        );
+        assert!(
+            unconfirmed_cause(&Err(anyhow::anyhow!("the template exited")))
+                .contains("the template exited")
+        );
+    }
+
+    #[test]
+    fn normal_runs_are_counted_by_reason() {
+        let counts: HashMap<Normal, u64> = [
+            (Normal::Outside, 3),
+            (Normal::Unconfirmed, 5),
+            (Normal::Unsafe, 0),
+        ]
+        .into();
+        assert_eq!(
+            by_reason(&counts),
+            "kill or hang not confirmed 5, outside the schema 3"
+        );
+        assert_eq!(unusable(&served(Some(4), None)), Some(Normal::NotCollected));
+        assert_eq!(unusable(&served(None, None)), Some(Normal::HungOutsideTest));
+        let mut s = served(Some(1), None);
+        s.unconfirmed = true;
+        assert_eq!(unusable(&s), Some(Normal::Unconfirmed));
+        assert_eq!(unusable(&served(Some(1), None)), None);
+    }
+
+    #[test]
+    fn failure_reasons_group_by_first_line() {
+        let ids: Vec<String> = ["a", "b", "c", "d"].map(String::from).to_vec();
+        let why: HashMap<String, String> = [
+            ("a", "MemoryError"),
+            ("b", "MemoryError"),
+            ("c", "AssertionError: nope"),
+        ]
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .into();
+        assert_eq!(
+            failure_reasons(&ids, &why),
+            "; failures: MemoryError (2), AssertionError: nope (1)"
+        );
+        assert_eq!(failure_reasons(&ids, &HashMap::new()), "");
+    }
+
+    #[test]
+    fn fork_headroom_warns_under_a_gib() {
+        const MIB: u64 = 1 << 20;
+        let (warn, msg) = fork_headroom(2200 * MIB, 3072 * MIB);
+        assert!(warn, "{msg}");
+        assert!(
+            msg.contains("holds 2200 MiB") && msg.contains("872 MiB left"),
+            "{msg}"
+        );
+        assert!(!fork_headroom(500 * MIB, 3072 * MIB).0);
+        assert!(fork_headroom(4000 * MIB, 3072 * MIB)
+            .1
+            .contains("0 MiB left"));
+    }
+
+    #[test]
     fn tail_keeps_the_last_lines() {
         assert_eq!(tail("a\nb\nc", 2), "b\nc");
         assert_eq!(tail("a", 5), "a");
@@ -1284,8 +1909,15 @@ mod tests {
             super::super::build_mirror(&dir.join("tests"), crate::config::IsolationMode::Copy)
                 .unwrap();
         Schema {
-            pristine: Pristine::take(&mirror.root),
+            pristine: RwLock::new(Pristine::take(&mirror.root, &mirror.project_root)),
             drifted: AtomicBool::new(false),
+            drift_off: AtomicBool::new(false),
+            restores: AtomicU32::new(0),
+            empty_pauses: AtomicU32::new(0),
+            confirmed: Mutex::new(HashMap::new()),
+            serving: RwLock::new(()),
+            schematized: HashSet::new(),
+            isolation: crate::config::IsolationMode::Copy,
             mirror: Arc::new(mirror),
             index: HashMap::new(),
             serve_args: vec!["-c".into(), format!("{FAKE}{script}").into()],
@@ -1306,16 +1938,82 @@ idof() { id=$(printf %s "$1" | sed -n 's/.*"id":\([0-9]*\).*/\1/p'); }
 "#;
 
     #[test]
-    fn drift_in_the_shared_mirror_stops_serving_for_good() {
+    fn drift_in_the_shared_mirror_is_put_back_and_serving_goes_on() {
         let tmp = tempfile::tempdir().unwrap();
         let schema = fake_schema(tmp.path(), "");
-        assert!(!drifted(&schema));
-        let left = schema.mirror.root.join("tests/left_behind.txt");
-        std::fs::write(&left, "x").unwrap();
-        assert!(drifted(&schema));
-        // Latched: putting the tree back doesn't resume serving.
-        std::fs::remove_file(&left).unwrap();
-        assert!(drifted(&schema));
+        assert!(!drifted(&schema) && put_back(&schema));
+        for _ in 0..MAX_RESTORES {
+            let left = schema.mirror.root.join("relative/output/results.csv");
+            std::fs::create_dir_all(left.parent().unwrap()).unwrap();
+            std::fs::write(&left, "x").unwrap();
+            assert!(drifted(&schema));
+            assert!(put_back(&schema), "a leftover file is put back");
+            assert!(!schema.mirror.root.join("relative").exists());
+            assert!(!drifted(&schema));
+        }
+        // A test that keeps leaving files behind: serving stops for good.
+        std::fs::write(schema.mirror.root.join("tests/left.txt"), "x").unwrap();
+        assert!(drifted(&schema) && !put_back(&schema));
+        assert!(drifted(&schema) && !put_back(&schema));
+    }
+
+    #[test]
+    fn drift_gone_before_put_back_costs_no_restore() {
+        let tmp = tempfile::tempdir().unwrap();
+        let schema = fake_schema(tmp.path(), "");
+        // Another fork's temp file, seen by `drifted` and deleted since.
+        for _ in 0..=MAX_RESTORES {
+            schema.drifted.store(true, Ordering::Release);
+            assert!(put_back(&schema));
+            assert!(!drifted(&schema));
+        }
+        assert_eq!(schema.restores.load(Ordering::Relaxed), 0);
+    }
+
+    #[test]
+    fn drift_that_keeps_vanishing_stops_serving_after_max_empty_pauses() {
+        let tmp = tempfile::tempdir().unwrap();
+        let schema = fake_schema(tmp.path(), "");
+        for _ in 0..MAX_EMPTY_PAUSES {
+            schema.drifted.store(true, Ordering::Release);
+            assert!(put_back(&schema));
+        }
+        schema.drifted.store(true, Ordering::Release);
+        assert!(!put_back(&schema), "every pause stalls every worker");
+        assert!(!put_back(&schema));
+    }
+
+    #[test]
+    fn put_back_drops_failed_confirmations_drift_may_have_caused() {
+        let tmp = tempfile::tempdir().unwrap();
+        let schema = fake_schema(tmp.path(), "");
+        {
+            let mut confirmed = lock_recover(&schema.confirmed);
+            confirmed.insert(vec!["t::ok".into()], true);
+            confirmed.insert(vec!["t::broke".into()], false);
+        }
+        std::fs::write(schema.mirror.root.join("tests/left.txt"), "x").unwrap();
+        assert!(drifted(&schema) && put_back(&schema));
+        let confirmed = lock_recover(&schema.confirmed);
+        assert_eq!(confirmed.get(&vec!["t::ok".to_string()]), Some(&true));
+        assert!(!confirmed.contains_key(&vec!["t::broke".to_string()]));
+    }
+
+    #[test]
+    fn drift_in_a_schematized_file_stops_serving_for_good() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut schema = fake_schema(tmp.path(), "");
+        let rel = PathBuf::from("tests/m.py");
+        std::fs::write(schema.mirror.root.join(&rel), "schema").unwrap();
+        schema.pristine = RwLock::new(Pristine::take(
+            &schema.mirror.root,
+            &schema.mirror.project_root,
+        ));
+        schema.schematized.insert(rel.clone());
+        // The project's copy isn't the schema: restoring it would drop it.
+        std::fs::remove_file(schema.mirror.root.join(&rel)).unwrap();
+        assert!(drifted(&schema) && !put_back(&schema));
+        assert!(!schema.mirror.root.join(&rel).exists());
     }
 
     #[test]
@@ -1417,6 +2115,18 @@ done"#,
         let refused = fake_schema(tmp.path(), r#"echo '{"ready":false,"error":"no fork"}'"#);
         let e = format!("{:#}", Template::start(&refused).err().unwrap());
         assert!(e.contains("template refused: no fork"), "{e}");
+
+        let tmp = tempfile::tempdir().unwrap();
+        let usage = fake_schema(
+            tmp.path(),
+            r#"echo "ImportError while loading conftest 'tests/conftest.py'." >&2; echo '{"ready":false,"error":"pytest exited 4 before the test loop"}'"#,
+        );
+        let e = format!("{:#}", Template::start(&usage).err().unwrap());
+        assert!(e.contains("pytest exited 4 before the test loop"), "{e}");
+        assert!(
+            e.contains("ImportError while loading conftest"),
+            "a refusal shows pytest's stderr: {e}"
+        );
 
         let tmp = tempfile::tempdir().unwrap();
         let died = fake_schema(tmp.path(), "echo 'ImportError: boom' >&2; exit 1");
@@ -1572,6 +2282,7 @@ done"#
             wall: Duration::ZERO,
             error: None,
             ran: Vec::new(),
+            why: HashMap::new(),
             unconfirmed: false,
         };
         assert!(!usable(&served(libc::SIGSEGV)));
@@ -1597,8 +2308,8 @@ done"#
             let runner = fake_runner(&tmp.path().canonicalize().unwrap());
             let t = Template::start(&schema).unwrap();
             let ran = vec!["t.py::a".to_string(), "t.py::b".to_string()];
-            assert_eq!(runner.confirm(&t, &ran), kill_stands);
-            assert_eq!(runner.confirm(&t, &ran), kill_stands, "cached");
+            assert_eq!(runner.confirm(&schema, &t, &ran), kill_stands);
+            assert_eq!(runner.confirm(&schema, &t, &ran), kill_stands, "cached");
             let requests = std::fs::read_to_string(&log).unwrap();
             assert_eq!(
                 requests.lines().count(),
@@ -1772,6 +2483,8 @@ done"#
                 json.as_os_str(),
                 mirror.tests.as_os_str(),
                 ut.pattern.as_ref(),
+                "".as_ref(),
+                mirror.root.as_os_str(),
             ])
         );
         assert_eq!(SchemaInner::timeout(&ut), Duration::from_secs(1));
@@ -1842,6 +2555,119 @@ done"#
         );
     }
 
+    /// [`SchemaRunner::probe`] on [`serving`]'s mutant: its answer, and
+    /// whether it fell back to `spawn` (which says "killed").
+    fn probe(done: &str, audit_first: bool) -> (bool, bool) {
+        let tmp = tempfile::tempdir().unwrap();
+        let (runner, m) = serving(tmp.path(), done);
+        runner.first_audited.store(!audit_first, Ordering::Relaxed);
+        let spawned = std::cell::Cell::new(false);
+        let ids = ["t.py::a".to_string()];
+        let killed = runner
+            .probe(&m.id, &ids, || {
+                spawned.set(true);
+                Ok(true)
+            })
+            .unwrap();
+        (killed, spawned.get())
+    }
+
+    #[test]
+    fn a_probe_answers_from_the_fork_or_falls_back_to_spawn() {
+        let kill = r#"{"status":256,"failed":["t.py::a"],"ran":["t.py::a"]}"#;
+        assert_eq!(probe(kill, false), (true, false), "a confirmed kill");
+        assert_eq!(probe(r#"{"status":0}"#, false), (false, false), "survived");
+        assert_eq!(
+            probe(r#"{"status":0}"#, true),
+            (true, true),
+            "an audited survivor: the normal run stands"
+        );
+        let tmp = tempfile::tempdir().unwrap();
+        let (runner, m) = serving(tmp.path(), r#"{"status":0}"#);
+        runner.first_audited.store(false, Ordering::Relaxed);
+        let ids = ["t.py::a".to_string()];
+        assert!(!runner.probe(&m.id, &ids, || Ok(false)).unwrap());
+        assert_eq!(runner.disagreed.load(Ordering::Relaxed), 0, "spawn agreed");
+        for done in [
+            r#"{"status":1024}"#,
+            r#"{"status":1280}"#,
+            r#"{"status":768,"error":"Traceback"}"#,
+            r#"{"status":11}"#,
+        ] {
+            assert_eq!(probe(done, false), (true, true), "{done}: spawn decides");
+        }
+        let hung = r#"{"status":9,"timed_out":true,"unfinished":"t.py::a","ran":["t.py::a"]}"#;
+        assert_eq!(probe(hung, false), (false, false), "a timeout is no kill");
+    }
+
+    #[test]
+    fn a_probe_of_an_entry_outside_the_schema_spawns() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (runner, _) = serving(tmp.path(), r#"{"status":0}"#);
+        assert!(runner.probe("hom:x+y", &[], || Ok(true)).unwrap());
+        assert_eq!(runner.spawned.load(Ordering::Relaxed), 1);
+    }
+
+    #[test]
+    fn a_probe_kill_the_no_mutant_run_reproduces_spawns() {
+        // Every request, the no-mutant one included, fails t.py::a.
+        let tmp = tempfile::tempdir().unwrap();
+        let m = some_mutant();
+        let mut schema = fake_schema(
+            tmp.path(),
+            &answering(
+                r#"{"status":256,"failed":["t.py::a"],"ran":["t.py::a"]}"#,
+                "0",
+            ),
+        );
+        schema.index.insert(m.id.clone(), 5);
+        let runner = fake_runner(&tmp.path().canonicalize().unwrap());
+        assert!(runner.schema.set(Some(schema)).is_ok());
+        let ids = ["t.py::a".to_string()];
+        assert!(
+            !runner.probe(&m.id, &ids, || Ok(false)).unwrap(),
+            "spawn's answer"
+        );
+        assert_eq!(runner.spawned.load(Ordering::Relaxed), 1);
+    }
+
+    #[test]
+    fn a_probe_in_a_function_that_ran_before_the_fork_spawns() {
+        // `answering` reports indices 2..=4 unsafe; this entry is 3.
+        let tmp = tempfile::tempdir().unwrap();
+        let m = some_mutant();
+        let mut schema = fake_schema(tmp.path(), &answering(r#"{"status":0}"#, "0"));
+        schema.index.insert(m.id.clone(), 3);
+        let runner = fake_runner(&tmp.path().canonicalize().unwrap());
+        assert!(runner.schema.set(Some(schema)).is_ok());
+        let ids = ["t.py::a".to_string()];
+        assert!(
+            runner.probe(&m.id, &ids, || Ok(true)).unwrap(),
+            "spawn's answer"
+        );
+        assert_eq!(runner.spawned.load(Ordering::Relaxed), 1);
+        assert_eq!(runner.served.load(Ordering::Relaxed), 0);
+    }
+
+    #[test]
+    fn a_single_edit_entry_keeps_the_first_order_shape() {
+        let mut m = (*some_mutant()).clone();
+        m.range = ruff_text_size::TextRange::new(3.into(), 4.into());
+        let entry = SchemaEntry::from(&m);
+        assert_eq!(
+            entry.to_json(Path::new("m.py")),
+            serde_json::json!({"id": m.id, "file": "m.py", "start": 3, "end": 4, "replacement": "-"})
+        );
+        let hom = SchemaEntry {
+            edits: vec![(3, 4, "-".into()), (9, 10, "0".into())],
+            ..entry
+        };
+        assert_eq!(
+            hom.to_json(Path::new("m.py"))["edits"][1],
+            serde_json::json!({"start": 9, "end": 10, "replacement": "0"})
+        );
+    }
+
     #[test]
     fn helper_failure_carries_its_exit_status_and_stderr() {
         let mut cmd = Command::new("/bin/sh");
@@ -1867,5 +2693,76 @@ done"#
         drop(tx);
         let err = recv(&rx, Duration::from_millis(10)).unwrap_err();
         assert!(err.to_string().contains("exited"), "{err}");
+    }
+
+    #[test]
+    fn every_normal_reason_has_its_own_label() {
+        let all = [
+            Normal::NoSchema,
+            Normal::Outside,
+            Normal::Checking,
+            Normal::CheckFailed,
+            Normal::TreeChanged,
+            Normal::NoTemplate,
+            Normal::Unsafe,
+            Normal::Unconfirmed,
+            Normal::ChildBroke,
+            Normal::Crashed,
+            Normal::NotCollected,
+            Normal::HungOutsideTest,
+            Normal::OtherExit,
+        ];
+        let labels: HashSet<_> = all.iter().map(|r| r.label()).collect();
+        assert_eq!(labels.len(), all.len(), "{labels:?}");
+    }
+
+    #[test]
+    fn an_unconfirmed_run_with_no_failures_says_how_it_ended() {
+        assert_eq!(
+            unconfirmed_cause(&Ok(served(Some(2), None))),
+            "the run exited exit status: 2"
+        );
+        assert_eq!(
+            unconfirmed_cause(&Ok(served(None, None))),
+            "the run timed out before any test"
+        );
+    }
+
+    #[test]
+    fn mutants_outside_the_mirrored_project_stay_out_of_the_schema() {
+        let tmp = tempfile::tempdir().unwrap();
+        let schema = fake_schema(tmp.path(), "");
+        let entry = |file: PathBuf| SchemaEntry {
+            id: "m".into(),
+            file,
+            edits: vec![(0, 1, "x".into())],
+        };
+        let inside = schema.mirror.project_root.join("tests/m.py");
+        // Not `tmp/../elsewhere`: `target_for` strips the prefix lexically first.
+        let outside = tmp.path().parent().unwrap().join("elsewhere/m.py");
+        let (input, schematized) = schema_input(&schema.mirror, &[entry(inside), entry(outside)]);
+        assert_eq!(input.len(), 1);
+        assert_eq!(input[0]["file"], "tests/m.py");
+        assert_eq!(schematized, HashSet::from([PathBuf::from("tests/m.py")]));
+    }
+
+    #[test]
+    fn a_template_with_daemon_threads_says_so() {
+        let tmp = tempfile::tempdir().unwrap();
+        let schema = fake_schema(
+            tmp.path(),
+            r#"echo '{"ready":true,"threads":["pool (lib.py:3)"]}'; read req"#,
+        );
+        let log = crate::util::logged(|| assert!(Template::start(&schema).is_ok()));
+        assert!(log.contains("daemon thread(s): pool (lib.py:3)"), "{log}");
+    }
+
+    #[test]
+    fn a_runner_that_served_everything_logs_no_reasons() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut runner = fake_runner(tmp.path());
+        *runner.served.get_mut() = 2;
+        let log = crate::util::logged(|| drop(runner));
+        assert!(log.contains("0 run normally\n"), "{log}");
     }
 }

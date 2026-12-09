@@ -159,6 +159,8 @@ CLI `--exclude` (when passed at least once) replaces the config
 Useful for:
 
 - Auto-generated code (protobuf stubs).
+- Vendor / third-party trees checked into the source tree.
+- Integration test directories where mutation testing is too coarse.
 
 Schema migrations are skipped without any config: Django
 `migrations/0001_*.py` (in a package) and Alembic `versions/*.py` (next to
@@ -166,8 +168,6 @@ Schema migrations are skipped without any config: Django
 "no test reads this column's `max_length`", not a logic gap, and on a Django
 app they can be half the mutants. `--mutate-migrations` (or
 `mutate_migrations = true`) mutates them anyway.
-- Vendor / third-party trees checked into the source tree.
-- Integration test directories where mutation testing is too coarse.
 
 To skip a whole file, `--exclude` is the usual tool; a
 `# fermut: ignore-start` with no matching `ignore-end` also runs to the

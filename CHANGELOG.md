@@ -8,9 +8,95 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
 
 ## [Unreleased]
 
+## [0.9.2] - 2026-12-09
+
+### Fixed
+- `fermut coverage`: an incremental refresh now drops test ids pytest no
+  longer collects and re-measures their test files. A parametrize id built
+  from data (a glob of YAML files, an enumerated list) changes while the test
+  file doesn't, so the old id stayed in the database; a mutant it covered ran
+  it, pytest exited 4 (`not found`), and the mutant scored `error`. Each
+  incremental refresh now runs `pytest --collect-only` once to check.
+- `--max-time`: past the deadline, mutants another shard owns or no test
+  covers keep their `shard`/`coverage` skip instead of becoming
+  `time-budget`. The budget now skips only what would have been tested, so
+  the "N mutant(s) not tested" warning and merge's never-tested count stop
+  overcounting (an agent-library shard of ~4k mutants reported 60k), and a
+  leftover wave no longer queues mutants it can only skip.
+
+## [0.9.1] - 2026-12-02
+
+### Fixed
+- `--schemata`: when the template refuses to start (e.g. `pytest exited 4
+  before the test loop`), the warning now includes the tail of pytest's
+  stderr — the usage error or conftest import failure that stopped it.
+- `--schemata`: a test that leaves files behind in the project tree under a
+  mutant no longer stops schemata for the rest of the run. fermut waits for
+  running forks, puts the tree back, and keeps serving; it still stops when a
+  schematized file changed or after three restores in one run.
+- `--schemata`: the log line for tests that fail in a forked run with no
+  mutant active now says why, grouped by the first line of each error
+  (`failures: MemoryError (95), AssertionError: … (2)`).
+- `--schemata` on Linux: fermut logs how much of `--max-memory` the template
+  already uses. Each fork inherits the template's memory, and the cap counts
+  it, so a mutant gets only what's left; under 1 GiB left is a warning.
+- `--schemata`: the end-of-run summary says why mutants ran the normal way
+  (`307 run normally (kill or hang not confirmed 210, outside the schema 60, …)`).
+- `--schemata`: when the template dies mid-run, the warning includes its
+  exit status (an OOM kill shows as SIGKILL) and the tail of its stderr.
+- `--schemata`: a kill that also fails with no mutant active now names the
+  tests that failed and why, instead of every test the fork ran; long test
+  lists in schemata log lines stop at ten and give a count.
+
+## [0.9.0] - 2026-11-26
+
 ### Added
-- `--schemata` works with `--runner rstest` (opt-in; the default stays off
-  for rstest). The template runs on rstest's vendored pytest.
+- `fermut hom` runs on schemata: each pair is one case of its function's
+  switch (a `--cross-function` pair, one case in each of its two functions),
+  and each stage a fork of the template. `--no-schemata` turns it off; pairs
+  the schema can't hold run the normal way.
+- `fermut run --mutants-from <report>` runs a leftover wave: only the
+  mutants a (merged) report left `skipped/time-budget` because a shard hit
+  `--max-time`. `fermut merge` fills those gaps from the wave's report.
+- `fermut merge --require-complete` fails when a mutant is still
+  `skipped/time-budget`, so a sweep that didn't finish is never recorded as
+  a full one. Without it, merge warns.
+
+### Changed
+- `fermut hom` counts a stage as a kill only on pytest exit 1 or 2, as `run`
+  does. Other exits (3, 4, 5, a signal) used to count as kills; they now skip
+  the pair with a warning.
+- Mutants from operators the run didn't ask for (experimental, parity, and
+  those outside the operator profile) no longer appear in the report as
+  `skipped`. They inflated `total` and `skipped` (and the trend history) by
+  roughly half on a default run; the score is unchanged. `--experimental`,
+  `--parity` and `--operators` still bring them in.
+
+### Fixed
+- `fermut merge` no longer fails with "conflicting verdicts" when a shard
+  hit `--max-time`. Past its deadline a shard records every remaining
+  mutant as `skipped/time-budget`, including other shards' mutants, and
+  merge now lets any other shard's outcome replace that skip.
+
+## [0.8.1] - 2026-11-18
+
+### Fixed
+- Incremental `fermut coverage` no longer hands a changed `conftest.py` or
+  helper module to pytest as a test file (which collected nothing and failed
+  the run). A changed `conftest.py` re-measures its directory; any other
+  non-test module under the tests tree re-measures the whole tree. An
+  incremental re-run that collects no tests is no longer an error.
+
+## [0.8.0] - 2026-11-17
+
+### Added
+- `unittest_top_level` and `unittest_cwd` config keys for the `unittest`
+  runner: `-t` for a tests package with relative imports, and the working
+  directory for tests that open files relative to it. Both apply to every
+  run, the zero-test check and `--schemata`. A baseline that fails on a
+  relative import now says to set `unittest_top_level`.
+- `--schemata` works with `--runner rstest`, and is on by default there as
+  with pytest. The template runs on rstest's vendored pytest.
 - `--schemata` works with `--runner unittest` (opt-in; the default stays off
   for unittest). Each fork runs the whole suite failfast.
 - Region ignore markers: `# fermut: ignore-start` … `# fermut: ignore-end`,
@@ -34,6 +120,26 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
 - The workflow written by `fermut init --with-gha` pins exact versions
   (`fermut==0.7.0`, `pytest-cov==7.1.0`) instead of installing the latest:
   the job holds `GH_TOKEN`.
+- The verdict cache now keys each mutant on the code its covering tests ran,
+  from the coverage DB (`cache_scope = "coverage"`, the new default). Editing
+  a function re-runs only the mutants whose tests run it, in any file. An
+  edit in another file that those tests call now re-runs them too, which the
+  old `file` default missed. Import-time code re-runs everything: imports,
+  module constants, decorators, class bodies (dataclass fields, enum
+  members) and functions called while a module is imported
+  (`app = create_app()`). Without coverage it acts as `file`. The first run
+  after upgrading misses the whole cache.
+- Cached kills and survivors are keyed on individual tests, not whole test
+  files: adding or editing a test keeps every verdict that other tests in
+  the same file (or `Test*` class) produced. A test still counts its file's
+  imports, constants, fixtures and helpers, and a method its class's header
+  and non-test methods. A file that doesn't parse counts as a whole.
+- A cached survivor whose covering tests changed re-runs only the tests
+  that are new or changed, not every covering test: adding a
+  test for a survivor re-runs that test. The others passed before and
+  are unchanged. A sample is also run against every covering test, at
+  the `--cache-audit-rate`, and fermut warns when the two disagree.
+  Timed-out verdicts still re-run fully.
 - Schema migrations are skipped by default: Django `migrations/0001_*.py`
   in a package and Alembic `versions/*.py` next to `env.py`, shown as
   `migrations` in the skip summary. On healthchecks they were 55 % of
@@ -66,6 +172,63 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
   `bool-const`). The old list named only `classic` operators, so under the
   default `minimal` profile an ordering compare got one `boundary-shift`
   mutant and an `and`/`or` condition got none.
+- `--runner rstest`: rstest wrote its cache (`.rstest_cache/flakes.json`,
+  `durations.json`) into fermut's copy of the project, so every run with a
+  failing test changed the copy, fermut restored it and warned each time.
+  fermut now points rstest's cache (`RSTEST_CACHE`) beside the copy, which
+  also keeps mutated runs out of your own rstest flake history.
+- `fermut coverage` runs pytest from the project root `fermut run` uses,
+  not from the config's directory or the PATH argument. Under a
+  monorepo-root config, a package's coverage was written at the monorepo root
+  and `fermut run` couldn't find it, or its test ids carried the package
+  prefix and every mutant errored. With no config, `fermut coverage src` ran
+  pytest inside `src/`. It also puts the project on `PYTHONPATH` as `run`
+  does, reads relative `--source`/`--tests` from your working directory,
+  prints paths relative to it, and fails when pytest collects no tests
+  instead of reporting an empty database as written.
+- `--schemata` on macOS with Postgres: a user holding Kerberos tickets had
+  every forked run crash when the tests connected (libpq's GSS encryption
+  setup isn't fork-safe), so those mutants ran the slow way. The template now
+  sets `PGGSSENCMODE=disable` unless you export it.
+- `--schemata` with testcontainers: every forked run shared the session id
+  testcontainers draws at import, so concurrent forks all created the same
+  reaper container and all but one failed at setup, and whole slices of the
+  suite were run the normal way. Each fork now gets its own session id.
+- A test that fails without any mutant no longer scores kills. fermut runs
+  each mutant's covering tests on their own, and a test that only passes
+  after another test's setup failed there, crediting a kill to every mutant
+  it covers. A kill now stands only when the same tests, in the same order,
+  pass with no mutant applied; otherwise the mutant is reported as an error
+  (left out of the score) and a warning names the tests. The check runs once
+  per list of killing tests, on one rstest worker, and only a test failure
+  (exit 1) counts against the kill: a check that can't collect the tests or
+  times out leaves it standing. A check that fails is run once more, so a
+  flaky test can't turn a real kill into an error, and the warning shows the
+  failing run's last lines.
+- `--runner rstest` without an activated venv: fermut ran the venv's `rstest`
+  in its copy of the project, which has no `.venv`, so rstest found no Python
+  and the baseline failed. fermut now passes that venv's interpreter with
+  `--python`.
+- Cached verdicts survive edits above a mutant. The cache keyed each mutant
+  by its byte offset in the file, so a line added to one function, or a
+  comment added above a `def`, re-ran every mutant below it, even under
+  `cache_scope = "scope"`. Mutants inside a top-level `def`/`class` are now
+  keyed by their position within it. The first run after upgrading
+  re-runs them once.
+- Python 3.14: `fermut coverage` recorded only the first test that ran each
+  line. coverage.py's default 3.14 core (`sysmon`) drops the per-test
+  contexts pytest-cov switches, so fermut ran too few tests per mutant and
+  could report false survivors. It now sets `COVERAGE_CORE=ctrace` unless
+  you set `COVERAGE_CORE` yourself (an explicit `sysmon` gets a warning).
+  Coverage built by an older fermut counts as stale: `fermut coverage` and
+  `fermut run` with auto-discovered coverage rebuild it. `fermut run` warns
+  when a coverage database looks recorded that way (at least 10 tests, no
+  line credited to two of them), and the suggested pytest-cov commands now
+  set `COVERAGE_CORE=ctrace`.
+- `--schemata` no longer stops forking when the app creates gitignored
+  dirs on every start (flaskbb's instance and upload dirs): paths a passing
+  baseline adds aren't treated as tests leaving the tree changed. flaskbb:
+  0 → 1719 of 1796 mutants run from the schema.
 - `fermut coverage` passes `-n0` when pytest-xdist is installed. With `-n`
   in the project's `addopts`, pytest-cov's per-test contexts crashed the
   xdist workers (`no such table: context`) and left an empty `.coverage`
@@ -144,6 +307,14 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
 ## [0.7.0] - 2026-11-04
 
 ### Added
+- Monorepo aggregation: `fermut merge DIR=REPORT ...` pools several
+  projects into one report with a scored-weighted score, repo-relative mutant
+  paths and a per-project breakdown (`projects` in JSON and history, a table
+  in Markdown/HTML). Each project keeps its own `config_hash`;
+  `fermut trend --project DIR` / `--by project` show one or all projects, and
+  `--fail-on-regression` also gates each project. A project that scored
+  nothing fails the merge. Actions: `sweep` takes `project`, `merge`/`trend`
+  take `projects`.
 - **Per-mutant memory cap on Linux, macOS and Windows** (`--max-memory`, on by default). A
   runaway mutant (an endless append) used to grow until its timeout — 4–8 GB
   per process, 10–18 GB per run on markupsafe, more-itertools and trio. Each
@@ -466,7 +637,12 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
 
 Baseline release. Earlier history is recorded in the git log and release notes.
 
-[Unreleased]: https://github.com/KovantAI/fermut/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/KovantAI/fermut/compare/v0.9.2...HEAD
+[0.9.2]: https://github.com/KovantAI/fermut/compare/v0.9.1...v0.9.2
+[0.9.1]: https://github.com/KovantAI/fermut/compare/v0.9.0...v0.9.1
+[0.9.0]: https://github.com/KovantAI/fermut/compare/v0.8.1...v0.9.0
+[0.8.1]: https://github.com/KovantAI/fermut/compare/v0.8.0...v0.8.1
+[0.8.0]: https://github.com/KovantAI/fermut/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/KovantAI/fermut/compare/v0.6.1...v0.7.0
 [0.6.1]: https://github.com/KovantAI/fermut/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/KovantAI/fermut/compare/v0.5.0...v0.6.0

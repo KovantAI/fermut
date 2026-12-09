@@ -8,6 +8,7 @@
 use std::path::PathBuf;
 
 use assert_cmd::Command;
+use predicates::prelude::PredicateBooleanExt;
 use predicates::str::contains;
 
 fn sample_path() -> PathBuf {
@@ -1080,6 +1081,153 @@ fn systemexit_while_importing_the_package_is_a_kill() {
 }
 
 #[test]
+#[cfg(unix)]
+#[ignore = "requires pytest on PATH; enable once env is set up"]
+fn dirs_the_app_creates_on_every_run_dont_stop_schemata() {
+    // #84: flaskbb's `create_app` does `os.makedirs(instance_path,
+    // exist_ok=True)`. The dir is gitignored, so the mirror leaves it out and
+    // the first test recreates it; the dirty-mirror check took that for a test
+    // skipping its cleanup, and schemata served nothing after the first kill
+    // (flaskbb: 0 of 1796). A passing run leaves the dir too, so it's clean.
+    let tmp = tempfile::tempdir().unwrap();
+    let proj = tmp.path();
+    let write = |rel: &str, body: &str| {
+        let p = proj.join(rel);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, body).unwrap();
+    };
+    write("pytest.ini", "[pytest]\npythonpath = src\n");
+    write(".gitignore", "instance/\n");
+    write("src/pkg/__init__.py", "");
+    write(
+        "src/pkg/calc.py",
+        "def double(x):\n    return x * 2\n\n\n\
+         def is_big(x):\n    return x > 10\n\n\n\
+         def clamp(x, lo, hi):\n    if x < lo:\n        return lo\n    if x > hi:\n        \
+         return hi\n    return x\n",
+    );
+    write(
+        "tests/conftest.py",
+        "import os\n\nimport pytest\n\n\n\
+         @pytest.fixture(autouse=True)\ndef app():\n    \
+         os.makedirs(os.path.join(os.path.dirname(__file__), \"..\", \"instance\"), exist_ok=True)\n",
+    );
+    write(
+        "tests/test_calc.py",
+        "from pkg.calc import clamp, double, is_big\n\n\n\
+         def test_double():\n    assert double(3) == 6\n\n\n\
+         def test_is_big():\n    assert is_big(11)\n    assert not is_big(10)\n\n\n\
+         def test_clamp():\n    assert clamp(-1, 0, 5) == 0\n    assert clamp(9, 0, 5) == 5\n    \
+         assert clamp(3, 0, 5) == 3\n",
+    );
+    let run = |mode: &str| {
+        let out = Command::cargo_bin("fermut")
+            .unwrap()
+            .args(["run", "--no-coverage", "--no-ty-filter", "--no-cache"])
+            .args(["--no-history", "--fail-under", "0", "--jobs", "2", mode])
+            .arg(proj.join("src"))
+            .arg("--tests")
+            .arg(proj.join("tests"))
+            .env("RUST_LOG", "info")
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let score = stdout.lines().find(|l| l.contains("score:")).unwrap();
+        let log = String::from_utf8_lossy(&out.stderr).to_string();
+        assert!(!log.contains("didn't put them back"), "{mode}:\n{log}");
+        (score.to_string(), log)
+    };
+    let (normal, _) = run("--no-schemata");
+    let (schemata, log) = run("--schemata");
+    assert_eq!(schemata, normal);
+    let summary = log
+        .lines()
+        .find(|l| l.contains("mutants run from the schema"))
+        .unwrap_or_else(|| panic!("no schemata summary in:\n{log}"));
+    let served: u32 = summary
+        .split("schemata: ")
+        .nth(1)
+        .and_then(|s| s.split_whitespace().next())
+        .and_then(|n| n.parse().ok())
+        .unwrap();
+    assert!(served > 0, "{summary}");
+}
+
+#[test]
+#[cfg(unix)]
+#[ignore = "requires pytest on PATH; enable once env is set up"]
+fn a_test_leaving_files_behind_under_a_mutant_doesnt_stop_schemata() {
+    // agent-library trend shard 4: a mutant dropping an "output_dir must be
+    // absolute" guard made a test write into cwd, and the shared mirror's
+    // drift sent every later mutant in the shard down the spawn path (~1h).
+    // The drift is put back once no fork is running, and serving goes on.
+    let tmp = tempfile::tempdir().unwrap();
+    let proj = tmp.path();
+    let write = |rel: &str, body: &str| {
+        let p = proj.join(rel);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, body).unwrap();
+    };
+    write("pytest.ini", "[pytest]\npythonpath = src\n");
+    write("src/pkg/__init__.py", "");
+    write(
+        "src/pkg/calc.py",
+        "def double(x):\n    return x * 2\n\n\n\
+         def is_big(x):\n    return x > 10\n\n\n\
+         def clamp(x, lo, hi):\n    if x < lo:\n        return lo\n    if x > hi:\n        \
+         return hi\n    return x\n",
+    );
+    write(
+        "tests/test_calc.py",
+        "from pkg.calc import clamp, double, is_big\n\n\n\
+         def test_double():\n    assert double(3) == 6\n\n\n\
+         def test_is_big():\n    assert is_big(11)\n    if is_big(10):\n        \
+         open(\"leftover.txt\", \"w\").write(\"x\")\n    assert not is_big(10)\n\n\n\
+         def test_clamp():\n    assert clamp(-1, 0, 5) == 0\n    assert clamp(9, 0, 5) == 5\n    \
+         assert clamp(3, 0, 5) == 3\n",
+    );
+    let run = |mode: &str| {
+        let out = Command::cargo_bin("fermut")
+            .unwrap()
+            .args(["run", "--no-coverage", "--no-ty-filter", "--no-cache"])
+            .args(["--no-history", "--fail-under", "0", "--jobs", "1", mode])
+            .arg(proj.join("src"))
+            .arg("--tests")
+            .arg(proj.join("tests"))
+            .env("RUST_LOG", "info")
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let score = stdout.lines().find(|l| l.contains("score:")).unwrap();
+        (
+            score.to_string(),
+            String::from_utf8_lossy(&out.stderr).to_string(),
+        )
+    };
+    let (normal, _) = run("--no-schemata");
+    let (schemata, log) = run("--schemata");
+    assert_eq!(schemata, normal);
+    assert!(log.contains("fermut put them back"), "{log}");
+    assert!(
+        !proj.join("leftover.txt").exists(),
+        "the project stays clean"
+    );
+    let summary = log
+        .lines()
+        .find(|l| l.contains("mutants run from the schema"))
+        .unwrap_or_else(|| panic!("no schemata summary in:\n{log}"));
+    let served: u32 = summary
+        .split("schemata: ")
+        .nth(1)
+        .and_then(|s| s.split_whitespace().next())
+        .and_then(|n| n.parse().ok())
+        .unwrap();
+    assert!(served > 1, "serving went on past the first drift:\n{log}");
+}
+
+#[test]
 #[ignore = "requires pytest on PATH; enable once env is set up"]
 fn pytest_ini_marks_the_project_root_under_an_outer_pyproject() {
     // #76: an app with only `pytest.ini` nested under a dir that has a
@@ -1904,6 +2052,99 @@ fn explain_emits_hint_and_skeleton_for_target() {
         .stdout(contains("suggested test skeleton"));
 }
 
+/// `fermut run` on the sample with `extra` args, writing a JSON report to `out`.
+fn sample_run(sample: &std::path::Path, out: &std::path::Path, extra: &[&str]) {
+    Command::cargo_bin("fermut")
+        .unwrap()
+        .arg("run")
+        .arg(sample.join("src"))
+        .arg("--tests")
+        .arg(sample.join("tests"))
+        .args([
+            "--no-ty-filter",
+            "--no-cache",
+            "--no-history",
+            "--fail-under",
+            "0",
+        ])
+        .arg("--json")
+        .arg(out)
+        .args(extra)
+        .assert()
+        .success();
+}
+
+/// `mutant id -> status` from a JSON report.
+fn statuses(report: &std::path::Path) -> std::collections::BTreeMap<String, String> {
+    let json: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(report).unwrap()).unwrap();
+    json["outcomes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|o| {
+            (
+                o["mutant"]["id"].as_str().unwrap().to_string(),
+                o["status"].as_str().unwrap().to_string(),
+            )
+        })
+        .collect()
+}
+
+#[test]
+#[ignore = "requires pytest on PATH; enable once env is set up"]
+fn leftover_wave_completes_a_sweep_a_shard_ran_out_of_time_on() {
+    let tmp = tempfile::tempdir().unwrap();
+    let sample = tmp.path().join("sample");
+    copy_dir(&sample_path(), &sample);
+    let p = |name: &str| tmp.path().join(name);
+
+    sample_run(&sample, &p("full.json"), &[]);
+    // Shard 1 hits its budget before testing anything.
+    sample_run(
+        &sample,
+        &p("s1.json"),
+        &["--shard", "1/2", "--max-time", "0"],
+    );
+    sample_run(&sample, &p("s2.json"), &["--shard", "2/2"]);
+
+    let merge = |inputs: &[&str], extra: &[&str]| {
+        let mut cmd = Command::cargo_bin("fermut").unwrap();
+        cmd.arg("merge");
+        for i in inputs {
+            cmd.arg(p(i));
+        }
+        cmd.args(extra);
+        cmd.assert()
+    };
+    merge(&["s1.json", "s2.json"], &["--require-complete"])
+        .failure()
+        .stderr(contains("never tested"));
+    merge(
+        &["s1.json", "s2.json"],
+        &["--json", p("merged.json").to_str().unwrap()],
+    )
+    .success();
+
+    let merged = p("merged.json");
+    sample_run(
+        &sample,
+        &p("wave2.json"),
+        &["--mutants-from", merged.to_str().unwrap()],
+    );
+    merge(
+        &["merged.json", "wave2.json"],
+        &[
+            "--require-complete",
+            "--json",
+            p("final.json").to_str().unwrap(),
+        ],
+    )
+    .success();
+
+    assert_eq!(statuses(&p("final.json")), statuses(&p("full.json")));
+}
+
 #[test]
 fn merge_combines_reports() {
     let dir = tempfile::tempdir().unwrap();
@@ -2215,6 +2456,61 @@ fn coverage_output_flag_receives_the_data() {
 
 #[test]
 #[ignore = "requires pytest + pytest-cov + coverage on PATH; enable once env is set up"]
+fn coverage_credits_a_line_to_every_test_that_runs_it() {
+    // From Python 3.14 coverage.py defaults to core=sysmon, which keeps only
+    // the first test per line: the tests below, which run `add` after the
+    // sample's own tests, would own no lines and never be selected for its
+    // mutants. `fermut coverage` must pick a
+    // core that records both. (Passes trivially before 3.14; CI runs it on
+    // 3.14 too.)
+    let tmp = tempfile::tempdir().unwrap();
+    let sample = tmp.path().join("sample");
+    copy_dir(&sample_path(), &sample);
+    for name in ["one", "two"] {
+        std::fs::write(
+            sample.join(format!("tests/test_shared_{name}.py")),
+            format!(
+                "from src.calculator import add\n\n\ndef test_shared_{name}():\n    \
+                 assert add(2, 3) == 5\n"
+            ),
+        )
+        .unwrap();
+    }
+    let coverage = |core: Option<&str>| {
+        let mut cmd = Command::cargo_bin("fermut").unwrap();
+        cmd.arg("coverage").arg(&sample).arg("--full");
+        match core {
+            Some(c) => cmd.env("COVERAGE_CORE", c),
+            None => cmd.env_remove("COVERAGE_CORE"),
+        };
+        cmd.assert().success()
+    };
+    let owns_lines = |test: &str| -> bool {
+        rusqlite::Connection::open(sample.join(".coverage"))
+            .unwrap()
+            .query_row(
+                "SELECT count(*) FROM line_bits JOIN context ON context.id = line_bits.context_id \
+                 WHERE context.context LIKE ?1",
+                [format!("%::{test}|run")],
+                |r| r.get::<_, i64>(0),
+            )
+            .unwrap()
+            > 0
+    };
+
+    coverage(None).stderr(contains("COVERAGE_CORE=sysmon").not());
+    for test in ["test_shared_one", "test_shared_two"] {
+        // Each runs `add`, as earlier sample tests do: no lines means only the
+        // first test to run a line was credited with it.
+        assert!(owns_lines(test), "{test} has no lines");
+    }
+
+    // An explicit choice is the user's: kept, and warned about.
+    coverage(Some("sysmon")).stderr(contains("COVERAGE_CORE=sysmon records only the first test"));
+}
+
+#[test]
+#[ignore = "requires pytest + pytest-cov + coverage on PATH; enable once env is set up"]
 fn coverage_refresh_prunes_deleted_source_file() {
     // Issue #117: an incremental `fermut coverage` must drop a deleted source
     // file's rows from `.coverage`, not leave them for `coverage report` to
@@ -2282,6 +2578,55 @@ fn coverage_refresh_prunes_deleted_source_file() {
         .assert()
         .success()
         .stderr(contains("up to date"));
+}
+
+#[test]
+#[ignore = "requires pytest + pytest-cov + coverage on PATH; enable once env is set up"]
+fn coverage_refresh_replaces_data_driven_ids_of_an_unchanged_test() {
+    // A parametrize id built from data files changes while the test file
+    // doesn't. The fingerprints see nothing, so the old id stayed in the DB and
+    // selecting it made pytest exit 4 (`not found`): the mutant scored `error`.
+    let tmp = tempfile::tempdir().unwrap();
+    let sample = tmp.path().join("sample");
+    copy_dir(&sample_path(), &sample);
+    let cases = sample.join("tests/cases");
+    std::fs::create_dir_all(&cases).unwrap();
+    std::fs::write(cases.join("alpha.txt"), "").unwrap();
+    std::fs::write(
+        sample.join("tests/test_cases.py"),
+        "import pathlib\n\nimport pytest\n\nfrom src.calculator import add\n\n\
+         CASES = sorted(p.stem for p in (pathlib.Path(__file__).parent / 'cases').glob('*.txt'))\n\n\n\
+         @pytest.mark.parametrize('name', CASES)\n\
+         def test_case(name):\n    assert add(1, 1) == 2\n",
+    )
+    .unwrap();
+    let ids = || -> Vec<String> {
+        let conn = rusqlite::Connection::open(sample.join(".coverage")).unwrap();
+        let mut stmt = conn
+            .prepare("SELECT context FROM context WHERE context LIKE '%test_case[%'")
+            .unwrap();
+        stmt.query_map([], |r| r.get::<_, String>(0))
+            .unwrap()
+            .filter_map(|r| r.ok())
+            .collect()
+    };
+    let coverage = || {
+        Command::cargo_bin("fermut")
+            .unwrap()
+            .arg("coverage")
+            .arg(&sample)
+            .assert()
+            .success()
+    };
+
+    coverage();
+    assert_eq!(ids(), ["tests/test_cases.py::test_case[alpha]|run"]);
+
+    std::fs::rename(cases.join("alpha.txt"), cases.join("beta.txt")).unwrap();
+    coverage().stderr(contains("ids pytest no longer collects"));
+    assert_eq!(ids(), ["tests/test_cases.py::test_case[beta]|run"]);
+
+    coverage().stderr(contains("up to date"));
 }
 
 #[test]
@@ -2412,22 +2757,28 @@ fn kill_sets_feed_subsume_only_dominators_and_hom() {
         .count();
     assert!(inferred > 0, "some kills must be inferred: {json:#}");
 
-    let hom_out = sample.join("hom.jsonl");
-    fermut()
-        .arg("hom")
-        .arg(sample.join("src"))
-        .arg("--tests")
-        .arg(sample.join("tests"))
-        .arg("--coverage")
-        .arg(&coverage)
-        .arg("--kill-sets")
-        .arg(&kill_sets)
-        .arg("--out")
-        .arg(&hom_out)
-        .args(["--max-pairs", "5"])
-        .assert()
-        .success();
-    assert!(hom_out.exists(), "hom results written");
+    // Default (schemata where available), spawn-only, and rstest's schema.
+    for extra in [&[][..], &["--no-schemata"], &["--runner", "rstest"]] {
+        let hom_out = sample.join("hom.jsonl");
+        let _ = std::fs::remove_file(&hom_out);
+        fermut()
+            .arg("hom")
+            .arg(sample.join("src"))
+            .arg("--tests")
+            .arg(sample.join("tests"))
+            .arg("--coverage")
+            .arg(&coverage)
+            .arg("--kill-sets")
+            .arg(&kill_sets)
+            .arg("--out")
+            .arg(&hom_out)
+            .args(["--max-pairs", "5"])
+            .args(extra)
+            .assert()
+            .success();
+        let rows = std::fs::read_to_string(&hom_out).unwrap();
+        assert!(rows.lines().count() > 0, "{extra:?}: hom results written");
+    }
 }
 
 /// Write an executable fake `gh` into `dir` that logs its argv + stdin to
@@ -2980,7 +3331,12 @@ fn stale_auto_discovered_coverage_is_noted_after_the_summary() {
         .unwrap()
         .execute("CREATE TABLE coverage_schema (version integer)", [])
         .unwrap();
-    filetime::set_file_mtime(&db, filetime::FileTime::from_unix_time(1000, 0)).unwrap();
+    std::fs::File::options()
+        .write(true)
+        .open(&db)
+        .unwrap()
+        .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000))
+        .unwrap();
     Command::cargo_bin("fermut")
         .unwrap()
         .current_dir(&sample)

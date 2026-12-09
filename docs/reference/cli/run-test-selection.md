@@ -22,7 +22,7 @@ reach several GB on a large suite.
 the project root. `--no-coverage` turns selection off entirely.
 [`fermut coverage`](coverage.md) builds `.coverage` and refreshes it
 incrementally when tests change. You can run
-`pytest --cov=<source> --cov-context=test` yourself instead, but that loses the
+`COVERAGE_CORE=ctrace pytest --cov=<source> --cov-context=test` yourself instead, but that loses the
 import-time contexts `fermut coverage` records and forces a full rebuild next
 time (see [`fermut coverage`](coverage.md)).
 

@@ -1,6 +1,6 @@
 [package]
 name = "fermut"
-version = "0.9.1"
+version = "0.9.2"
 edition = "2021"
 rust-version = "1.83"
 authors = ["Kovant AB"]

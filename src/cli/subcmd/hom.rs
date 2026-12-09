@@ -473,7 +473,7 @@ fn any_test_fails(
     let mut cmd = command(None)?;
     cmd.stdout(Stdio::null()).stderr(Stdio::null());
 
-    let child = cmd.spawn().context("spawning HOM test run")?;
+    let child = crate::filter::retry_etxtbsy(|| cmd.spawn()).context("spawning HOM test run")?;
     let (status, _output) = wait_draining_stdout(child, timeout, kill_group)?;
     // A timeout (`None`) counts as not-killed for this stage — conservative:
     // it can only understate a kill, never fabricate one.
@@ -501,7 +501,8 @@ fn import_broke(mut cmd: std::process::Command, mirror: &Mirror, timeout: Durati
         let log = tempfile::NamedTempFile::new().context("creating collection probe log")?;
         cmd.stdout(log.as_file().try_clone()?)
             .stderr(log.as_file().try_clone()?);
-        let child = cmd.spawn().context("spawning HOM collection probe")?;
+        let child = crate::filter::retry_etxtbsy(|| cmd.spawn())
+            .context("spawning HOM collection probe")?;
         if wait_draining_stdout(child, timeout, kill_group)?
             .0
             .is_none()

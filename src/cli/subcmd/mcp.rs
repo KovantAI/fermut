@@ -473,6 +473,7 @@ fn tool_baseline(args: &Value) -> Result<Value> {
             no_coverage: false,
             select_tests: None,
             experimental: false,
+            mutate_migrations: false,
             parity: false,
             operators: None,
             exclude: Vec::new(),
@@ -589,6 +590,7 @@ fn tool_run(args: &Value) -> Result<Value> {
         no_coverage: false,
         select_tests: None,
         experimental: false,
+        mutate_migrations: false,
         parity: false,
         operators: None,
         exclude: Vec::new(),
@@ -1140,6 +1142,7 @@ mod tests {
             survivor_ids: Some(Vec::new()),
             baseline: false,
             partial: false,
+            projects: Vec::new(),
         };
         let body = [entry("t1", 80.0), entry("t2", 90.0)]
             .iter()

@@ -85,8 +85,68 @@ pub struct FileAnalysis {
     /// requested" *or* "parse/utf-8 failed"; the caller distinguishes via its
     /// own `want_scope` flag to decide whether to warn.
     pub scope_map: Option<ScopeMap>,
+    /// Top-level def/class positions, for position-stable cache keys. `Some`
+    /// whenever the file parsed; cheap (names and ranges, no hashing).
+    pub anchors: Option<Anchors>,
     /// Decoded source, `Some` only when `want_source` and the file is utf-8.
     pub source: Option<String>,
+}
+
+/// The top-level `def`s and `class`es of a file, by name and source range.
+///
+/// Lets the cache key a mutant by *where it sits in its function* instead of
+/// by absolute byte offset: a line added in one function, or a comment above
+/// it, moves every mutant below in the file, but not their position within
+/// their own top-level def.
+#[derive(Debug, Clone, Default)]
+pub struct Anchors(Vec<Anchor>);
+
+#[derive(Debug, Clone)]
+struct Anchor {
+    range: TextRange,
+    /// `name` for the first top-level def/class of that name, `name#2` for
+    /// the second (a conditional redefinition), and so on.
+    label: String,
+}
+
+impl Anchors {
+    fn from_module(module: &ast::ModModule) -> Self {
+        let mut seen: std::collections::HashMap<&str, u32> = std::collections::HashMap::new();
+        let mut out = Vec::new();
+        for stmt in &module.body {
+            let name = match stmt {
+                Stmt::FunctionDef(f) => f.name.as_str(),
+                Stmt::ClassDef(c) => c.name.as_str(),
+                _ => continue,
+            };
+            let n = seen.entry(name).or_insert(0);
+            *n += 1;
+            let label = if *n == 1 {
+                name.to_string()
+            } else {
+                format!("{name}#{n}")
+            };
+            out.push(Anchor {
+                range: stmt.range(),
+                label,
+            });
+        }
+        Self(out)
+    }
+
+    /// The label of the top-level def/class containing `range`, and `range`'s
+    /// start offset from that def's start. `None` at module level.
+    pub fn locate(&self, range: TextRange) -> Option<(&str, u32)> {
+        self.0
+            .iter()
+            .find(|a| a.range.start() <= range.start() && range.end() <= a.range.end())
+            .map(|a| (a.label.as_str(), u32::from(range.start() - a.range.start())))
+    }
+}
+
+#[cfg(test)]
+pub fn compute_anchors(source: &str) -> Option<Anchors> {
+    Some(Anchors::from_module(parse_module(source).ok()?.syntax()))
 }
 
 /// Read `path` once, parse it at most once, and derive the requested
@@ -107,6 +167,7 @@ pub fn analyze_file(path: &Path, want_scope: bool, want_source: bool) -> Result<
     } else {
         None
     };
+    let anchors = parsed.as_ref().map(|p| Anchors::from_module(p.syntax()));
     let source = if want_source {
         source.map(str::to_owned)
     } else {
@@ -115,6 +176,7 @@ pub fn analyze_file(path: &Path, want_scope: bool, want_source: bool) -> Result<
     Ok(FileAnalysis {
         ast_hash,
         scope_map,
+        anchors,
         source,
     })
 }
@@ -361,6 +423,94 @@ fn body_fingerprint(body: &[Stmt]) -> String {
         h.update(b"\n");
     }
     hex::encode(h.finalize())
+}
+
+/// One file's split for the `coverage` cache mode: what runs at import, and
+/// each top-level def/class a test can execute.
+#[derive(Debug, Clone)]
+pub struct ScopeLayout {
+    /// Code that runs at import time, so no per-test coverage context can
+    /// attribute it: every top-level statement that isn't a def/class, each
+    /// def's and class's decorators, and each class body's own statements
+    /// (fields, enum members, class attributes, nested classes; not methods).
+    pub globals: String,
+    /// Top-level defs/classes in source order.
+    pub scopes: Vec<Scope>,
+}
+
+/// A top-level def or class. Lines are 1-based, as coverage records them.
+#[derive(Debug, Clone)]
+pub struct Scope {
+    /// First line of the body: header lines run at import, not in a test.
+    pub start: u32,
+    pub end: u32,
+    /// Hash of the whole statement.
+    pub hash: String,
+    pub class: bool,
+}
+
+impl ScopeLayout {
+    /// Index into `scopes` of the top-level def/class whose body holds
+    /// `line`, or `None` at module level or on a header line. Importing a
+    /// module runs every `def` line, so a header line is no sign the function
+    /// ran; its decorators are in `globals`.
+    pub fn scope_at(&self, line: u32) -> Option<usize> {
+        let i = self.scopes.partition_point(|s| s.start <= line);
+        (i > 0 && line <= self.scopes[i - 1].end).then(|| i - 1)
+    }
+}
+
+/// [`ScopeLayout`] of the file at `path`; `None` when it can't be read or
+/// parsed (the caller hashes its bytes into the global layer instead).
+pub fn scope_layout(path: &Path) -> Option<ScopeLayout> {
+    let source = std::fs::read_to_string(path).ok()?;
+    let parsed = parse_module(&source).ok()?;
+    let newlines: Vec<usize> = source.match_indices('\n').map(|(i, _)| i).collect();
+    let line_of = |offset: ruff_text_size::TextSize| {
+        1 + newlines.partition_point(|&i| i < usize::from(offset)) as u32
+    };
+    let mut globals = Sha256::new();
+    globals.update(b"globals:v1\n");
+    let mut scopes = Vec::new();
+    for stmt in &parsed.syntax().body {
+        let (decorators, body, class) = match stmt {
+            Stmt::FunctionDef(f) => (&f.decorator_list, &f.body, false),
+            Stmt::ClassDef(c) => (&c.decorator_list, &c.body, true),
+            other => {
+                globals.update(strip_ranges(&format!("{:#?}", other)).as_bytes());
+                globals.update(b"\n");
+                continue;
+            }
+        };
+        // Only decorated ones: adding a plain helper changes no import-time
+        // behaviour, so it mustn't re-run everything.
+        if !decorators.is_empty() {
+            globals.update(strip_ranges(&format!("{:#?}", decorators)).as_bytes());
+            globals.update(b"\n");
+        }
+        // A class body runs at import: its fields and attributes shape every
+        // instance, but a test that only builds one runs none of its lines.
+        if class {
+            for member in body.iter().filter(|m| !matches!(m, Stmt::FunctionDef(_))) {
+                globals.update(strip_ranges(&format!("{:#?}", member)).as_bytes());
+                globals.update(b"\n");
+            }
+        }
+        let range = stmt.range();
+        let mut h = Sha256::new();
+        h.update(b"scope:v1\n");
+        h.update(strip_ranges(&format!("{:#?}", stmt)).as_bytes());
+        scopes.push(Scope {
+            start: line_of(body[0].start()),
+            end: line_of(range.end()),
+            hash: hex::encode(h.finalize()),
+            class,
+        });
+    }
+    Some(ScopeLayout {
+        globals: hex::encode(globals.finalize()),
+        scopes,
+    })
 }
 
 /// Byte ranges of every function definition in `source` (all nesting depths,
@@ -641,5 +791,40 @@ mod tests {
         let a = "x = \"1..2\"\n";
         let b = "x = \"100..200\"\n";
         assert_ne!(h(a), h(b));
+    }
+
+    #[test]
+    fn anchors_locate_by_top_level_def_and_relative_offset() {
+        let src = "import os\n\ndef f():\n    return 1\n\nclass C:\n    def m(self):\n        return 2\n\ndef f():\n    return 3\n";
+        let a = compute_anchors(src).unwrap();
+        let at = |needle: &str| {
+            let start = src.find(needle).unwrap() as u32;
+            a.locate(TextRange::new(start.into(), (start + 1).into()))
+        };
+        // Methods belong to their top-level class.
+        let class_start = src.find("class C").unwrap() as u32;
+        assert_eq!(
+            at("2"),
+            Some(("C", src.find('2').unwrap() as u32 - class_start))
+        );
+        // A redefinition gets its own label, so the two `f`s never share keys.
+        assert_eq!(at("1").map(|(l, _)| l), Some("f"));
+        assert_eq!(at("3").map(|(l, _)| l), Some("f#2"));
+        // Module level: no anchor.
+        assert_eq!(at("os"), None);
+    }
+
+    #[test]
+    fn anchor_offsets_ignore_edits_above_the_def() {
+        let body = "def g(x):\n    return x >= 18\n";
+        let a = compute_anchors(body).unwrap();
+        let b_src = format!("# comment\ndef f():\n    pass\n\n{body}");
+        let b = compute_anchors(&b_src).unwrap();
+        let in_a = body.find(">=").unwrap() as u32;
+        let in_b = b_src.find(">=").unwrap() as u32;
+        assert_eq!(
+            a.locate(TextRange::new(in_a.into(), (in_a + 2).into())),
+            b.locate(TextRange::new(in_b.into(), (in_b + 2).into())),
+        );
     }
 }

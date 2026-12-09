@@ -20,6 +20,9 @@ def report(pytester, monkeypatch, tmp_path):
     result_path = tmp_path / "result.jsonl"
     monkeypatch.setenv("FERMUT_RESULT", str(result_path))
     monkeypatch.setenv("PYTHONPATH", os.pathsep.join([PLUGIN_DIR, str(pytester.path)]))
+    # An outer `--cov` run (fermut coverage) exports COVERAGE_FILE; the inner
+    # pytest-cov would erase the outer's live data file and corrupt it.
+    monkeypatch.delenv("COVERAGE_FILE", raising=False)
 
     def run(*args):
         if result_path.exists():

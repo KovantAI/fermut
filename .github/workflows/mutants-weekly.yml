@@ -3,9 +3,9 @@ name: Mutants (weekly)
 # The whole crate, sharded, on a schedule. The trend line here is the real
 # signal; the per-PR score swings with the shape of the diff.
 #
-# ~2200 mutants at a measured 15s median is ~9.4 CPU-hours: past GitHub's 6h
-# job limit as one job, inside it as 8. ~11 billed job-hours per run, hence the
-# change check below.
+# ~4300 mutants at a measured ~33s each (build + test) is ~40 CPU-hours: past
+# GitHub's 6h job limit as one job, ~2.5h each as 16. Hence the change check
+# below.
 
 on:
   schedule:
@@ -108,24 +108,25 @@ jobs:
       - run: cargo test --all-features --locked
 
   shard:
-    name: shard ${{ matrix.shard }}/8
+    name: shard ${{ matrix.shard }}/16
     needs: [changed, baseline]
     if: needs.changed.outputs.run == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 180
+    timeout-minutes: 330
     strategy:
       fail-fast: false
       matrix:
-        # Must change together with the /8 below: shards disagreeing on `n`
-        # split the work differently, and the union has holes and overlaps.
-        shard: [0, 1, 2, 3, 4, 5, 6, 7]
+        # Must change together with the /16 below and SHARDS in the score job:
+        # shards disagreeing on `n` split the work differently, and the union
+        # has holes and overlaps.
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: mutants
-      - uses: taiki-e/install-action@3a3daafd3b7f23b8f65d9f5ba2db203fb59b79e2 # v2.90.2
+      - uses: taiki-e/install-action@b581dad4aab2de49d9f6c9a8dfadeeef765c8960 # v2.90.13
         with:
           tool: cargo-mutants@27.1.0
 
@@ -135,7 +136,15 @@ jobs:
         continue-on-error: true
         env:
           SHARD: ${{ matrix.shard }}
-        run: cargo mutants --shard "$SHARD/8" --baseline=skip
+        # --baseline=skip leaves cargo-mutants nothing to scale
+        # timeout_multiplier by, so it falls back to 300s; the suite takes
+        # ~12s. ulimit -d: a `+=` -> `*=` mutant on a loop index that also
+        # pushes to a Vec grows without bound and gets the runner OOM-killed
+        # within seconds, losing the whole shard. Capped, it aborts and counts
+        # as caught. 8 GiB leaves rustc and the suite headroom.
+        run: |
+          ulimit -d $((8 * 1024 * 1024))
+          cargo mutants --shard "$SHARD/16" --baseline=skip --timeout 60
 
       # The score job counts these and refuses to score a partial set.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -154,7 +163,7 @@ jobs:
       # To file the regression issue — a failed scheduled run is easy to miss.
       issues: write
     env:
-      SHARDS: 8
+      SHARDS: 16
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # continue-on-error so the check below reports what is missing, rather

@@ -9,6 +9,7 @@
 //! compatible drop-in). Both accept the same flags and node-id positionals, so
 //! one implementation drives either; only the program name differs.
 
+use std::collections::HashMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
@@ -23,6 +24,7 @@ use super::exit::{
     anomaly_message, classify_exit, is_collection_failure, is_project_config_error, ExitVerdict,
     TestTool, PYTEST_INTERNAL_ERROR, PYTEST_USAGE_ERROR,
 };
+use super::pristine::{record_clean_run, Pristine};
 use super::process_group::kill_group;
 #[cfg(all(test, unix))]
 use super::process_group::with_new_process_group;
@@ -86,6 +88,9 @@ pub struct PytestRunner {
     deselection: Mutex<Option<super::Deselection>>,
     /// A private `HOME` per mirror (and per schemata fork).
     pub(super) private_home: bool,
+    /// Whether a killing run's ordered test ids pass with no mutant applied,
+    /// by id list (see [`Self::confirms`]).
+    confirmed: Mutex<HashMap<Vec<String>, bool>>,
 }
 
 /// Construction parameters for [`PytestRunner`], bundled so the runner is
@@ -140,7 +145,7 @@ impl PytestRunner {
         // arguments") when the Hypothesis plugin isn't installed, which would
         // abort the baseline. Probe once and drop the seed instead.
         let hypothesis_seed = hypothesis_seed.filter(|_| {
-            let ok = hypothesis_importable(python.as_deref());
+            let ok = importable(python.as_deref(), "hypothesis");
             if !ok {
                 tracing::warn!("hypothesis not installed; ignoring hypothesis_seed");
             }
@@ -168,6 +173,7 @@ impl PytestRunner {
             plugin,
             baseline_ids,
             deselection: Mutex::new(None),
+            confirmed: Mutex::new(HashMap::new()),
         }
     }
 
@@ -212,9 +218,13 @@ impl PytestRunner {
     /// ordering (the learned-killer lift comes after, in [`select_args`] or the
     /// schemata runner): `only` when given (an audit), else the coverage
     /// selection. `None` without coverage data — run the whole suite.
-    pub(super) fn coverage_ids(&self, mutant: &Mutant, only: Option<&str>) -> Option<Vec<String>> {
+    pub(super) fn coverage_ids(
+        &self,
+        mutant: &Mutant,
+        only: Option<&[&str]>,
+    ) -> Option<Vec<String>> {
         match only {
-            Some(t) => Some(vec![t.to_string()]),
+            Some(ts) => Some(ts.iter().map(|t| (*t).to_string()).collect()),
             None => self.coverage.as_ref().and_then(|ctx| {
                 ctx.tests_for_mutant(mutant).map(|ids| {
                     self.ordered_ids(ctx, mutant, ids)
@@ -264,7 +274,7 @@ impl PytestRunner {
         mutant: &Mutant,
         key_file: &str,
         key_op: &'static str,
-        only: Option<&str>,
+        only: Option<&[&str]>,
     ) -> Result<MutantCommand> {
         let mut cmd = self.framework_command();
         cmd.arg("--tb=no").arg("-q");
@@ -287,6 +297,7 @@ impl PytestRunner {
         for arg in &self.extra_args {
             cmd.arg(arg);
         }
+        single_worker(&mut cmd, self.exe, &self.extra_args);
         // Coverage-driven selection: when contexts are available we know
         // exactly which tests cross the mutated line. Pass them as positional
         // node ids and skip the default "whole tests dir" sweep. The filter
@@ -306,6 +317,7 @@ impl PytestRunner {
         // With the plugin the killer comes from its result file, so stdout is
         // never captured for it.
         let capture_killer = (self.smart_order || self.learn_killer) && !self.plugin;
+        let mut ids = Vec::new();
         let (capture, sole) = match select_args(
             ordered.as_deref(),
             self.smart_order,
@@ -322,6 +334,7 @@ impl PytestRunner {
                     args.push("-rfE".to_string());
                 }
                 let sole = (!capture && args.len() == 1).then(|| args[0].clone());
+                ids = args.iter().filter(|a| *a != "-rfE").cloned().collect();
                 for a in &args {
                     cmd.arg(mirror.id_into_mirror(a));
                 }
@@ -358,7 +371,12 @@ impl PytestRunner {
             Stdio::null()
         };
         cmd.stdout(stdout_cfg).stderr(Stdio::null());
-        Ok(MutantCommand { cmd, sole, result })
+        Ok(MutantCommand {
+            cmd,
+            ids,
+            sole,
+            result,
+        })
     }
 
     /// Record this mutant's full kill-set (the covering tests that failed) into
@@ -536,6 +554,9 @@ pub(super) fn run_timing(wall: Duration, reported: Option<&RunResult>) -> Timing
 /// A per-mutant command ready to spawn, from [`PytestRunner::build_mutant_command`].
 struct MutantCommand {
     cmd: Command,
+    /// The selected node ids, in the order the run passes them; empty for a
+    /// whole-suite sweep.
+    ids: Vec<String>,
     /// The one selected node id, when exactly one test was selected.
     sole: Option<String>,
     /// Where the reporter plugin writes this run's result (plugin on).
@@ -839,29 +860,14 @@ fn wait_draining_stdout_with_grace(
     }
 }
 
-impl Runner for PytestRunner {
-    fn baseline_deselection(&self) -> Option<super::Deselection> {
-        lock_recover(&self.deselection).clone()
-    }
-
-    fn set_timeout(&mut self, timeout: Duration) {
-        self.timeout = timeout;
-    }
-
-    fn set_memory_cap(&mut self, bytes: u64) {
-        self.mem_cap = Some(bytes);
-    }
-
-    fn take_kill_records(&self) -> Vec<crate::kill_order::KillRecord> {
-        std::mem::take(&mut *lock_recover(&self.kill_sink))
-    }
-
-    fn take_kill_sets(&self) -> Vec<super::kill_sets::KillSetRecord> {
-        std::mem::take(&mut *lock_recover(&self.kill_set_sink))
-    }
-
-    fn run(&self, mutant: &Arc<Mutant>) -> Result<MutantOutcome> {
-        run_patched(
+impl PytestRunner {
+    /// One mutant run: the coverage selection, or only the tests in `only`
+    /// (a cached survivor re-checked against new or changed tests).
+    fn run_selected(&self, mutant: &Arc<Mutant>, only: Option<&[&str]>) -> Result<MutantOutcome> {
+        // The ordered ids of a run a failing test killed, confirmed below once
+        // the patch is reverted.
+        let mut killed_by: Option<Vec<String>> = None;
+        let outcome = run_patched(
             &self.tests,
             self.isolation,
             self.python.as_deref(),
@@ -870,9 +876,10 @@ impl Runner for PytestRunner {
                 let (key_file, key_op) = self.kill_key(mutant);
                 let MutantCommand {
                     mut cmd,
+                    ids,
                     sole,
                     result,
-                } = self.build_mutant_command(mirror, mutant, &key_file, key_op, None)?;
+                } = self.build_mutant_command(mirror, mutant, &key_file, key_op, only)?;
                 let result = result.map(ResultFile);
                 let started = Instant::now();
                 let child = cmd.spawn().context("spawning test runner")?;
@@ -913,7 +920,7 @@ impl Runner for PytestRunner {
                         key_op,
                     );
                 }
-                Ok(self
+                let outcome = self
                     .classify_run(
                         mutant,
                         waited,
@@ -923,9 +930,128 @@ impl Runner for PytestRunner {
                         &key_file,
                         key_op,
                     )
-                    .with_timing(run_timing(wall, reported.as_ref())))
+                    .with_timing(run_timing(wall, reported.as_ref()));
+                // pytest exit 1: a selected test failed. A broken import or a
+                // timeout is the mutant's however the tests behave.
+                if code == Some(1) && !import_broke && !ids.is_empty() {
+                    killed_by = Some(ids);
+                }
+                Ok(outcome)
+            },
+        )?;
+        match killed_by {
+            Some(ids)
+                if matches!(outcome, MutantOutcome::Killed { .. }) && !self.confirms(&ids) =>
+            {
+                Ok(MutantOutcome::error(
+                    mutant.clone(),
+                    format!(
+                        "killed, but the same tests fail with no mutant applied \
+                         (an order-dependent or broken test): {}",
+                        ids.join(" ")
+                    ),
+                ))
+            }
+            _ => Ok(outcome),
+        }
+    }
+
+    /// Whether `ids`, run in this order, pass with no mutant applied. A kill
+    /// whose tests fail anyway says nothing about the mutant: the baseline
+    /// only proved the whole suite passes in its own order, and a test that
+    /// needs an earlier test's setup fails in a narrower selection
+    /// (agent-library: 3 of 386 kills). Schemata confirms its kills the same
+    /// way (`Schema::confirm`). Cached per id list; most kills share a few.
+    /// A re-check that doesn't run the tests (spawn error, timeout, any exit
+    /// but 1) keeps the kill, and so does one that fails only once: a flaky
+    /// test can fail it under load (apb, `--jobs 14`), so a second failure is
+    /// needed before the kill becomes an error.
+    fn confirms(&self, ids: &[String]) -> bool {
+        if let Some(&ok) = lock_recover(&self.confirmed).get(ids) {
+            return ok;
+        }
+        let failure = self
+            .no_mutant_failure(ids)
+            .and_then(|_| self.no_mutant_failure(ids));
+        if let Some(tail) = &failure {
+            tracing::warn!(
+                "these tests fail with no mutant applied, run in this order: {}; \
+                 the mutants they kill are reported as errors. Run them on their own \
+                 to find the test that depends on another. The run's last lines:\n{tail}",
+                ids.join(" ")
+            );
+        }
+        let ok = failure.is_none();
+        lock_recover(&self.confirmed).insert(ids.to_vec(), ok);
+        ok
+    }
+
+    /// Run `ids` in this order with no mutant applied: the tail of the output
+    /// when they failed (exit 1), `None` otherwise. Only exit 1 says the tests
+    /// failed; 4, 5, 2 and 3 never ran them, and a spawn error or timeout is
+    /// no evidence either.
+    fn no_mutant_failure(&self, ids: &[String]) -> Option<String> {
+        super::with_worker_mirror(
+            &self.tests,
+            self.isolation,
+            self.python.as_deref(),
+            |mirror| {
+                let mut cmd = self.framework_command();
+                cmd.arg("--tb=short").arg("-q").arg("-x");
+                if let Some(seed) = self.hypothesis_seed {
+                    cmd.arg(format!("--hypothesis-seed={seed}"));
+                }
+                cmd.args(&self.extra_args);
+                single_worker(&mut cmd, self.exe, &self.extra_args);
+                cmd.args(ids.iter().map(|id| mirror.id_into_mirror(id)));
+                configure_mirror_cmd(&mut cmd, mirror, self.private_home)?;
+                let log = tempfile::NamedTempFile::new().context("creating kill check log")?;
+                cmd.stdout(log.as_file().try_clone()?)
+                    .stderr(log.as_file().try_clone()?);
+                let child = cmd.spawn().context("spawning kill confirmation")?;
+                let (status, _) = wait_draining_stdout(child, self.timeout, kill_group)?;
+                if !status.is_some_and(|s| s.code() == Some(1)) {
+                    return Ok(None);
+                }
+                let out = std::fs::read(log.path()).unwrap_or_default();
+                Ok(Some(super::tail_lines(
+                    &mirror.text_from_mirror(&String::from_utf8_lossy(&out)),
+                    15,
+                )))
             },
         )
+        .unwrap_or(None)
+    }
+}
+
+impl Runner for PytestRunner {
+    fn baseline_deselection(&self) -> Option<super::Deselection> {
+        lock_recover(&self.deselection).clone()
+    }
+
+    fn set_timeout(&mut self, timeout: Duration) {
+        self.timeout = timeout;
+    }
+
+    fn set_memory_cap(&mut self, bytes: u64) {
+        self.mem_cap = Some(bytes);
+    }
+
+    fn take_kill_records(&self) -> Vec<crate::kill_order::KillRecord> {
+        std::mem::take(&mut *lock_recover(&self.kill_sink))
+    }
+
+    fn take_kill_sets(&self) -> Vec<super::kill_sets::KillSetRecord> {
+        std::mem::take(&mut *lock_recover(&self.kill_set_sink))
+    }
+
+    fn run(&self, mutant: &Arc<Mutant>) -> Result<MutantOutcome> {
+        self.run_selected(mutant, None)
+    }
+
+    fn run_tests(&self, mutant: &Arc<Mutant>, tests: &[String]) -> Result<Option<MutantOutcome>> {
+        let tests: Vec<&str> = tests.iter().map(String::as_str).collect();
+        self.run_selected(mutant, Some(&tests)).map(Some)
     }
 
     fn audit(&self, mutant: &Arc<Mutant>, killer: &str) -> Result<Option<MutantOutcome>> {
@@ -943,7 +1069,9 @@ impl Runner for PytestRunner {
                     mut cmd,
                     sole,
                     result,
-                } = self.build_mutant_command(mirror, mutant, &key_file, key_op, Some(killer))?;
+                    ..
+                } =
+                    self.build_mutant_command(mirror, mutant, &key_file, key_op, Some(&[killer]))?;
                 let result = result.map(ResultFile);
                 let started = Instant::now();
                 let child = cmd.spawn().context("spawning audit run")?;
@@ -977,6 +1105,7 @@ impl Runner for PytestRunner {
         // `--timeout`, which sizes a coverage-selected subset) so a hung suite
         // can't stall the whole run forever.
         let mirror = build_baseline_mirror(&self.tests, self.isolation, self.python.as_deref())?;
+        let before = Pristine::take(&mirror.root, &mirror.project_root);
         let mut cmd = self.framework_command();
         cmd.arg("--tb=line").arg("-q");
         if let Some(seed) = self.hypothesis_seed {
@@ -1016,6 +1145,7 @@ impl Runner for PytestRunner {
         }
         let status = run_baseline_with_timeout(cmd, self.baseline_timeout)?;
         if matches!(status, BaselineStatus::Passed { .. }) {
+            record_clean_run(&mirror.project_root, &before);
             *lock_recover(&self.deselection) =
                 result
                     .and_then(|f| f.read(&mirror))
@@ -1038,12 +1168,13 @@ fn fits_argv(ids: &[String]) -> bool {
     ids.iter().map(|id| id.len() + 1).sum::<usize>() <= ARGV_BUDGET
 }
 
-/// Whether the test interpreter can `import hypothesis`. A probe that can't
-/// even spawn answers `true`: keep the seed and let the baseline report the
-/// real interpreter problem.
-fn hypothesis_importable(python: Option<&Path>) -> bool {
+/// Whether the test interpreter can `import <module>` (a pytest plugin's
+/// flags are unrecognized arguments without it). A probe that can't even
+/// spawn answers `true`: keep the flag and let the pytest run report the real
+/// interpreter problem.
+pub(crate) fn importable(python: Option<&Path>, module: &str) -> bool {
     Command::new(super::python::interpreter(python))
-        .args(["-c", "import hypothesis"])
+        .args(["-c", &format!("import {module}")])
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status()
@@ -1057,7 +1188,10 @@ fn hypothesis_importable(python: Option<&Path>) -> bool {
 ///
 /// rstest is a native binary with no importable `rstest` module, so
 /// `-m rstest` can't work: use the `rstest` next to the interpreter (the
-/// venv's `bin/`/`Scripts/`) when present, else the one on PATH.
+/// venv's `bin/`/`Scripts/`) when present, else the one on PATH. The venv's
+/// rstest gets `--python` too: it otherwise looks for a `.venv` in its cwd,
+/// and the mirror it runs in has none, so without an activated venv it finds
+/// no interpreter at all.
 ///
 /// Programs are resolved against `PATH` here (see
 /// [`super::python::absolute_program`]): the run happens from the mirror.
@@ -1068,9 +1202,13 @@ pub(crate) fn framework_command(python: Option<&Path>, exe: &str) -> Command {
             d.join("rstest")
                 .with_extension(std::env::consts::EXE_EXTENSION)
         });
-        return match beside.filter(|p| p.is_file()) {
-            Some(p) => Command::new(p),
-            None => Command::new(absolute_program(Path::new("rstest"))),
+        return match (beside.filter(|p| p.is_file()), python) {
+            (Some(p), Some(py)) => {
+                let mut cmd = Command::new(p);
+                cmd.arg("--python").arg(absolute_program(py));
+                cmd
+            }
+            _ => Command::new(absolute_program(Path::new("rstest"))),
         };
     }
     match python {
@@ -1083,9 +1221,39 @@ pub(crate) fn framework_command(python: Option<&Path>, exe: &str) -> Command {
     }
 }
 
+/// One rstest worker per mutant run. rstest defaults to a pool of one
+/// worker per core (`-n auto`), each collecting the suite, but fermut
+/// already runs a mutant per core: agent-library ran ~200 interpreters at
+/// once and every mutant hit its 30 s timeout. The baseline, a single run,
+/// keeps the pool. A `-n` the user passes wins.
+pub(crate) fn single_worker(cmd: &mut Command, exe: &str, user_args: &[String]) {
+    let set = user_args
+        .iter()
+        .any(|a| a.starts_with("-n") || a.starts_with("--numprocesses"));
+    if exe == "rstest" && !set {
+        cmd.arg("-n").arg("0");
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rstest_mutant_runs_use_one_worker_unless_the_user_sets_n() {
+        let args = |exe, user: &[&str]| {
+            let mut cmd = Command::new("x");
+            let user: Vec<String> = user.iter().map(|s| s.to_string()).collect();
+            single_worker(&mut cmd, exe, &user);
+            cmd.get_args()
+                .map(|a| a.to_string_lossy().into_owned())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(args("rstest", &[]), ["-n", "0"]);
+        assert!(args("rstest", &["-n4"]).is_empty());
+        assert!(args("rstest", &["--numprocesses=2"]).is_empty());
+        assert!(args("pytest", &[]).is_empty());
+    }
 
     // --- should_capture: locks the #4 wiring (no capture unless it can pay off).
 
@@ -1569,15 +1737,16 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn hypothesis_probe_follows_interpreter_exit_status() {
-        // `false` stands in for an interpreter without Hypothesis (import
+    fn import_probe_follows_interpreter_exit_status() {
+        // `false` stands in for an interpreter without the module (import
         // fails → non-zero), `true` for one with it.
-        assert!(!hypothesis_importable(Some(Path::new("false"))));
-        assert!(hypothesis_importable(Some(Path::new("true"))));
-        // Unspawnable interpreter → keep the seed; the baseline reports it.
-        assert!(hypothesis_importable(Some(Path::new(
-            "/nonexistent/python"
-        ))));
+        assert!(!importable(Some(Path::new("false")), "hypothesis"));
+        assert!(importable(Some(Path::new("true")), "hypothesis"));
+        // Unspawnable interpreter → keep the flag; the pytest run reports it.
+        assert!(importable(
+            Some(Path::new("/nonexistent/python")),
+            "hypothesis"
+        ));
     }
 
     #[test]
@@ -1607,7 +1776,13 @@ mod tests {
             .join("rstest")
             .with_extension(std::env::consts::EXE_EXTENSION);
         std::fs::write(&bin, "").unwrap();
-        assert_eq!(r.framework_command().get_program(), bin.as_os_str());
+        let cmd = r.framework_command();
+        assert_eq!(cmd.get_program(), bin.as_os_str());
+        // The mirror has no `.venv` for rstest to find: name the interpreter.
+        assert_eq!(
+            cmd.get_args().collect::<Vec<_>>(),
+            [std::ffi::OsStr::new("--python"), py.as_os_str()]
+        );
         // pytest keeps `<python> -m pytest`.
         r.exe = "pytest";
         let cmd = r.framework_command();
@@ -1849,6 +2024,111 @@ mod tests {
         );
     }
 
+    /// A kill stands only when the same tests pass with no mutant applied;
+    /// otherwise it's an error naming them, and the check runs once per list.
+    #[cfg(unix)]
+    #[test]
+    fn a_kill_the_tests_cause_without_the_mutant_is_an_error() {
+        use std::os::unix::fs::PermissionsExt;
+        let run = |script: &str| {
+            let tmp = tempfile::tempdir().unwrap();
+            let proj = tmp.path().join("proj");
+            std::fs::create_dir_all(proj.join("tests")).unwrap();
+            std::fs::write(proj.join("pyproject.toml"), "").unwrap();
+            // Stands in for `python`, run in the mirror; `calls` logs its
+            // arguments.
+            let calls = tmp.path().join("calls");
+            let py = tmp.path().join("python");
+            std::fs::write(
+                &py,
+                format!("#!/bin/sh\necho \"$*\" >> {}\n{script}", calls.display()),
+            )
+            .unwrap();
+            std::fs::set_permissions(&py, std::fs::Permissions::from_mode(0o755)).unwrap();
+            let mut r = runner(false, breadth_ctx(&proj));
+            r.tests = proj.join("tests");
+            r.python = Some(py);
+            let ids = ["tests/t.py::a".to_string(), "tests/t.py::b".to_string()];
+            let m = Arc::new(mutant_in(&proj));
+            let first = r.run_tests(&m, &ids).unwrap().unwrap();
+            let second = r.run_tests(&m, &ids).unwrap().unwrap();
+            let log = std::fs::read_to_string(&calls).unwrap();
+            let runs = log.lines().filter(|l| l.starts_with("-m pytest")).count();
+            (first, second, runs)
+        };
+        // Fails whether or not `foo.py` is patched (`a` → `-`).
+        let (o, again, runs) = run("echo FAILED tests/t.py::b\nexit 1\n");
+        let MutantOutcome::Error { message, .. } = &o else {
+            panic!("{o:?}")
+        };
+        assert!(message.contains("tests/t.py::a tests/t.py::b"), "{message}");
+        assert!(matches!(again, MutantOutcome::Error { .. }), "{again:?}");
+        assert_eq!(
+            runs, 4,
+            "two mutant runs, the check and its retry, then cached"
+        );
+        // Fails only on the patched file: a real kill.
+        let (o, _, runs) =
+            run("if head -c1 foo.py | grep -q -- -; then echo FAILED tests/t.py::b; exit 1; fi\n");
+        assert!(matches!(o, MutantOutcome::Killed { .. }), "{o:?}");
+        assert_eq!(runs, 3);
+        // The re-check can't collect the ids (exit 4) while the patched run
+        // failed: no evidence against the kill.
+        let (o, _, _) = run(
+            "if head -c1 foo.py | grep -q -- -; then echo FAILED tests/t.py::b; exit 1; fi\nexit 4\n",
+        );
+        assert!(matches!(o, MutantOutcome::Killed { .. }), "{o:?}");
+        // The check fails once (a flaky test), then passes: the kill stands.
+        let (o, _, runs) = run(
+            "if head -c1 foo.py | grep -q -- -; then echo FAILED tests/t.py::b; exit 1; fi\n\
+             case \"$*\" in *pytest*) ;; *) exit 0;; esac\n\
+             f=\"$(dirname \"$0\")/flaked\"\nif [ -e \"$f\" ]; then exit 0; fi\ntouch \"$f\"\nexit 1\n",
+        );
+        assert!(matches!(o, MutantOutcome::Killed { .. }), "{o:?}");
+        assert_eq!(runs, 4, "two mutant runs, the check and its retry");
+    }
+
+    /// A survivor's delta runs exactly the given tests, not the coverage
+    /// selection, against the patched mirror.
+    #[cfg(unix)]
+    #[test]
+    fn run_tests_passes_only_the_given_ids() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let proj = tmp.path().join("proj");
+        std::fs::create_dir_all(proj.join("tests")).unwrap();
+        std::fs::write(proj.join("pyproject.toml"), "").unwrap();
+        // Stands in for `python -m pytest`: records its arguments, passes.
+        let args = tmp.path().join("args");
+        let py = tmp.path().join("python");
+        std::fs::write(
+            &py,
+            format!(
+                "#!/bin/sh\nprintf '%s\\n' \"$@\" > {}\nexit 0\n",
+                args.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&py, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let mut r = runner(false, breadth_ctx(&proj));
+        r.tests = proj.join("tests");
+        r.python = Some(py);
+        let m = Arc::new(mutant_in(&proj));
+        let o = r
+            .run_tests(&m, &["tests/new.py::t1".into(), "tests/new.py::t2".into()])
+            .unwrap()
+            .unwrap();
+        assert!(matches!(o, MutantOutcome::Survived { .. }), "{o:?}");
+        let passed = std::fs::read_to_string(&args).unwrap();
+        let ids: Vec<&str> = passed.lines().filter(|a| a.contains("::")).collect();
+        assert_eq!(ids.len(), 2, "{passed}");
+        assert!(ids[0].ends_with("tests/new.py::t1") && ids[1].ends_with("tests/new.py::t2"));
+        assert!(
+            passed.lines().any(|a| a == "-x"),
+            "still stops at the first failure"
+        );
+    }
+
     /// `set_timeout` (the `--timeout-factor` budget) replaces the per-mutant
     /// cap the runner was built with.
     #[cfg(unix)]
@@ -1918,7 +2198,7 @@ mod tests {
         assert_eq!(many.sole, None);
         let killer = format!("tests/t.py::k[{}/x]", crate::runner::id_path(&proj));
         let one = r
-            .build_mutant_command(&mirror, &m, "foo.py", "op", Some(&killer))
+            .build_mutant_command(&mirror, &m, "foo.py", "op", Some(&[killer.as_str()]))
             .unwrap();
         assert_eq!(one.sole.as_deref(), Some(killer.as_str()));
         let passed = format!("tests/t.py::k[{}/x]", crate::runner::id_path(&mirror.root));

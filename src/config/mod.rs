@@ -36,6 +36,8 @@ pub struct Config {
     /// filters mutant); enable with `--tce` or `tce = true`.
     pub tce: bool,
     pub experimental: bool,
+    /// Mutate Django/Alembic migration files (skipped by default).
+    pub mutate_migrations: bool,
     /// Include parity operators (expr→None, positional/element drop, string
     /// case-swap) — for cross-tool comparison only, never a default score.
     pub parity: bool,
@@ -105,6 +107,9 @@ pub struct Config {
     pub sample_ratio: Option<f64>,
     pub sample_seed: Option<u64>,
     pub shard: Option<(u32, u32)>,
+    /// `--mutants-from`: a (merged) report whose unresolved mutants
+    /// (`shard`/`time-budget` placeholders) are the only ones this run tests.
+    pub mutants_from: Option<PathBuf>,
     pub runner: RunnerKind,
     /// Resolved Python interpreter to run pytest with (`<python> -m pytest`),
     /// or `None` to spawn a bare `pytest` from `PATH`. Set via `--python` /
@@ -118,6 +123,11 @@ pub struct Config {
     /// rather than silently reporting every mutant as surviving. Ignored by the
     /// pytest/rstest runners. `None` = the unittest default `test*.py`.
     pub unittest_pattern: Option<String>,
+    /// `unittest discover -t`, absolute. `None` = the tests dir. Unittest only.
+    pub unittest_top_level: Option<PathBuf>,
+    /// Working directory of the unittest runner, absolute. `None` = the
+    /// project root. Unittest only.
+    pub unittest_cwd: Option<PathBuf>,
     pub isolation: IsolationMode,
     /// Run the equivalent-mutant detector on `Survived` outcomes. Provably-
     /// equivalent mutants are remapped to `Equivalent` and excluded from the
@@ -265,7 +275,10 @@ impl OperatorProfile {
 #[serde(rename_all = "lowercase")]
 #[non_exhaustive]
 pub enum CacheScope {
+    /// The code each covering test ran, from the coverage DB; `File` without
+    /// coverage. See `cov_identity`.
     #[default]
+    Coverage,
     File,
     Scope,
 }
@@ -303,6 +316,7 @@ pub enum IsolationMode {
 impl std::fmt::Display for CacheScope {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
+            CacheScope::Coverage => "coverage",
             CacheScope::File => "file",
             CacheScope::Scope => "scope",
         })
@@ -344,6 +358,7 @@ mod tests {
 
     #[test]
     fn enum_display_matches_config_spelling() {
+        assert_eq!(CacheScope::Coverage.to_string(), "coverage");
         assert_eq!(CacheScope::File.to_string(), "file");
         assert_eq!(CacheScope::Scope.to_string(), "scope");
         assert_eq!(RunnerKind::Pytest.to_string(), "pytest");
@@ -357,6 +372,7 @@ mod tests {
 
     #[test]
     fn display_names_match_cli_spellings() {
+        assert_eq!(CacheScope::Coverage.to_string(), "coverage");
         assert_eq!(CacheScope::File.to_string(), "file");
         assert_eq!(CacheScope::Scope.to_string(), "scope");
         assert_eq!(RunnerKind::Pytest.to_string(), "pytest");

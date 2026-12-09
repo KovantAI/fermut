@@ -1,7 +1,7 @@
 # cargo-mutants configuration. A surviving mutant is a line the suite does not
 # actually assert on. See "Mutation testing fermut itself" in CONTRIBUTING.md.
 #
-# Whole crate (~2200 mutants, hours):  cargo mutants
+# Whole crate (~4300 mutants, hours):  cargo mutants
 # One module:                          cargo mutants --file 'src/mutator/**'
 # Just this branch's changes:          cargo mutants --in-diff <(git diff origin/main...)
 

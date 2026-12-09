@@ -26,6 +26,7 @@ fermut run [PATH] [flags...]
 | `--sample <r>`              | `1.0`                            | Test only this fraction of mutants (0.0–1.0), deterministic.         |
 | `--sample-seed <N>`         | `0`                              | Seed for `--sample` selection.                                       |
 | `--shard <i/n>`             | off                              | Distributed exec: process only the i-th of n disjoint slices.        |
+| `--mutants-from <report>`   | off                              | Leftover wave: test only the mutants a (merged) report left unresolved (`time-budget` skips). See [Leftover waves](#leftover-waves-mutants-from). |
 | `--runner pytest\|rstest\|unittest` | `pytest`                 | Pick the Python test runner. `rstest` is a pytest-CLI-compatible drop-in. |
 | `--python <PATH>`           | auto-discover                    | Interpreter (path) or virtualenv (dir) to run the tests with (pytest, rstest or unittest) — fermut launches the runner through that interpreter, no PATH reliance. Omitted → auto-discovers an active venv / nearby `.venv`; else pytest/rstest fall back to the bare executable on PATH and unittest to `python3`/`python`. See [Choosing the interpreter](#python-interpreter). |
 | `--isolation auto\|copy\|hardlink\|reflink` | `auto` | How worker mirrors are populated. See [Isolation](run-isolation.md). |
@@ -38,6 +39,7 @@ fermut run [PATH] [flags...]
 | `--markdown <p>`            | none                             | Also write Markdown summary (for PR comments).                        |
 | `--trend`                   | off                              | Include a compact trend block at the top of the Markdown report.      |
 | `--experimental`            | off                              | Include experimental operators.                                       |
+| `--mutate-migrations`       | off                              | Mutate Django `migrations/0001_*.py` and Alembic `versions/*.py` too. Skipped by default, shown as `migrations` in the summary. Also `mutate_migrations`. |
 | `--parity`                  | off                              | Include parity operators (cross-tool comparison only — very noisy, never for normal scoring). See [Parity operators](../operators/parity.md). |
 | `--operators <profile>`     | `minimal`                        | Compare / `and`-`or` operator set: `minimal`, `classic`, `full`. See [Operator profiles](../operators/profiles.md). |
 | `--ops <list>`              | all                              | Allowlist operators.                                                  |
@@ -50,7 +52,7 @@ fermut run [PATH] [flags...]
 | `--select-tests <FILE>`     | off                              | Only use the tests listed in `FILE`. Mutants that only unselected tests cover are skipped as `selection`. The run isn't recorded in history. Needs coverage. See [Test selection](run-test-selection.md#a-subset-of-the-suite-select-tests). |
 | `--exclude <GLOB>`          | none, repeatable                 | Glob patterns excluding paths from mutation collection (relative to source root or project root). Example: `--exclude 'alembic/**' --exclude 'tests/integration/**'`. When passed at least once, replaces config `exclude` (no merge). |
 | `--no-equiv-detect`         | detector on                      | Skip the equivalent-mutant detector (AST patterns + CPython bytecode). Survivors are not post-processed; equivalents stay counted. |
-| `--cache-scope file\|scope` | `file`                           | Cache-key granularity. `file` hashes the whole file's AST; `scope` hashes the enclosing top-level def/class only, so sibling-function edits keep cache hits. `scope` can return stale verdicts when one test indirectly exercises another function. |
+| `--cache-scope coverage\|file\|scope` | `coverage`             | Cache-key granularity. `coverage` hashes the code each mutant's covering tests ran (any file) plus all import-time code, so an edit re-runs only the mutants whose tests run it (`file` without coverage). `file` hashes the mutant's whole file. `scope` hashes the enclosing top-level def/class only; it can return stale verdicts when one test indirectly exercises another function. See [Caching](../../concepts/caching.md). |
 | `--fail-under <SCORE>`      | none (any survivor fails)        | Pass when mutation score is at least `SCORE` (0.0–100.0). Equal to threshold passes. |
 | `--no-verify-baseline`      | baseline check on                | Skip the pre-flight run of the unmutated suite. By default fermut runs your full suite once and aborts if it isn't green (a red suite would inflate the score toward 100%). Skip only when you've already confirmed green (e.g. CI ran it). |
 | `--no-private-home`         | private home on                  | Run tests with your real `HOME`. By default every worker, and every schemata fork, gets a private, empty `HOME` (and `XDG_*` dirs), so tests that create files under `~` can't fail each other across workers (a false kill) or write into your home. Use this when the suite needs real home state: `~/.gitconfig`, credentials, caches under `~`. Such a suite fails the baseline check otherwise, with a hint naming this flag. See [Isolation](run-isolation.md#private-home). |
@@ -58,7 +60,7 @@ fermut run [PATH] [flags...]
 | `--no-smart-order`          | on                               | Disable smart test ordering. On by default, timeout or not — ordering only permutes the selected set, so the score and `--fail-on-regression` gate stay order-invariant. See [Smart test ordering](#smart-test-ordering). |
 | `--smart-order`             | off                              | Force smart test ordering on over `smart_order = false` in config. Conflicts with `--no-smart-order`. |
 | `--no-pytest-plugin`        | on                               | Don't load fermut's reporter plugin into per-mutant pytest/rstest runs; infer outcomes from exit codes and output instead. See [Result reporter plugin](#result-reporter-plugin). |
-| `--no-schemata`             | schemata on                      | Start a fresh pytest per mutant instead of forking one that already imported and collected the suite. Schemata is on by default with the pytest runner on Unix. See [Schemata](run-schemata.md). |
+| `--no-schemata`             | schemata on                      | Start a fresh pytest per mutant instead of forking one that already imported and collected the suite. Schemata is on by default with the pytest and rstest runners on Unix. See [Schemata](run-schemata.md). |
 | `--schemata`                | on where supported               | Require schemata: an unsupported runner or platform is an error instead of a silent normal run. Overrides `schemata = false`. |
 | `--max-time <SECS>`         | off (whole catalogue)            | Wall-clock ceiling on the testing phase. Evaluates highest-value mutants first (covered before uncovered); once the deadline passes, untested mutants are recorded as `skipped`/`time-budget` (excluded from the score) instead of run — in-flight mutants finish. A predictable time ceiling for PR gates. See [Time-boxed runs](#time-boxed-runs-max-time). |
 | `--timeout-factor <F>`      | `3` (`0` = flat `--timeout`)     | Size each mutant's timeout from the baseline run: `min(--timeout, F × baseline wall + 5 s)`, so hung mutants stop in seconds. Needs the baseline; without one, the flat `--timeout` applies. See [Timeout budgets](#timeout-budgets). |
@@ -135,6 +137,12 @@ that.)
 
 Disable explicitly with `--no-smart-order` (or `smart_order = false` in
 config); it then uses the plain coverage order.
+
+The score is order-invariant only when the tests are. A test that asserts on
+state an earlier test changed passes or fails depending on what ran before
+it, and the learned order changes between runs, so its mutants flip between
+killed and survived. Fix such tests, or run with `--no-smart-order`. See
+[Framework compatibility](../../guides/frameworks.md#fastapi).
 
 Ordering relies on pytest honoring the node-id order fermut passes on the
 command line. A test-shuffling plugin (`pytest-randomly`,
@@ -243,7 +251,7 @@ Set it in config as `max_memory` under `[tool.fermut]`.
 
 ## Schemata { #schemata }
 
-With the pytest runner on Unix, mutants run in forks of one pytest that
+With the pytest or rstest runner on Unix, mutants run in forks of one pytest that
 already imported and collected the suite, instead of a fresh pytest each:
 1.5–3.9× faster on most suites tested, with the same verdicts. What runs
 the normal way instead, how kills are confirmed, and how to turn it off:
@@ -280,6 +288,25 @@ bound — the same floor `--sample` has. Pair with `--no-verify-baseline` in
 CI (where the suite already ran) to keep the whole job under budget.
 
 Set it in config as `max_time` under `[tool.fermut]`.
+
+## Leftover waves (`--mutants-from`) { #leftover-waves-mutants-from }
+
+A sharded sweep whose shards use `--max-time` (to stay under the CI job
+limit) can leave mutants `skipped/time-budget` on a slow runner. They are
+left out of the merged score, so that sweep scores fewer mutants than a
+complete one. Run them in a second wave:
+
+```sh
+fermut merge shard-*.json --json merged.json            # warns: N never tested
+fermut run --mutants-from merged.json --json wave2.json  # only those N
+fermut merge merged.json wave2.json --require-complete --history entry.json
+```
+
+`--mutants-from` tests only the mutants the report left unresolved; every
+other mutant is a `shard` placeholder in its report, so merge fills the
+gaps from it. It combines with `--shard i/n` to split a large wave across
+jobs. It doesn't change the `config_hash` merge checks, so the wave merges
+with the shards' reports.
 
 ## CLI overrides vs config
 

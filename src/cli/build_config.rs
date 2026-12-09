@@ -80,6 +80,7 @@ pub(crate) fn build_config(
         sample: cli_sample,
         sample_seed: cli_sample_seed,
         shard: cli_shard,
+        mutants_from: cli_mutants_from,
         runner: cli_runner,
         python: cli_python,
         isolation: cli_isolation,
@@ -129,14 +130,14 @@ pub(crate) fn build_config(
             .map(|p| loaded.resolve_path(p))
             .unwrap_or_else(|| PathBuf::from("."))
     });
-    // Mirror::build → find_project_root walks parents looking for
-    // pyproject.toml / setup.cfg. With a relative `source_root` or `tests`
+    // Mirror::build → find_project_root walks parents looking for a
+    // project marker (`runner::is_project_root`). With a relative `source_root` or `tests`
     // the walk's empty PathBuf can match a sibling marker in cwd and yield
     // an empty project_root, breaking the mirror copy. Absolutize both so
     // the walk always anchors on a real directory.
     let source_root = absolutize(source_root);
     // `.fermut/` sidecars (cache + history) share one anchor — the project
-    // root (`history::resolve_root`: nearest pyproject.toml/setup.cfg, else an
+    // root (`history::resolve_root`: nearest project marker, else an
     // existing `.fermut/`, else the target dir; a file target resolves to its
     // parent). Co-locating them means `fermut run src/` and a bare
     // `fermut trend` agree, and the documented default `.fermut/cache.json`
@@ -159,6 +160,7 @@ pub(crate) fn build_config(
     let ruff_filter = cli_ruff_filter || file.ruff_filter.unwrap_or(false);
     let tce = cli_tce || file.tce.unwrap_or(false);
     let experimental = f.experimental || file.experimental.unwrap_or(false);
+    let mutate_migrations = f.mutate_migrations || file.mutate_migrations.unwrap_or(false);
     let parity = f.parity || file.parity.unwrap_or(false);
     if matches!(f.operators, Some(crate::cli::OperatorProfileCli::Default)) {
         warn!("{}", crate::config::DEPRECATED_DEFAULT_PROFILE);
@@ -235,12 +237,14 @@ pub(crate) fn build_config(
     // 100%). Detect it by content (fingerprint sidecar) or mtime, and act on
     // provenance.
     let mut coverage_note = None;
+    // An explicit DB kept despite being stale: its line numbers may no longer
+    // match the source, so the `coverage` cache mode can't trust them.
+    let mut stale_kept = false;
     if let Some(p) = coverage_path.clone() {
-        // Anchor the content check where `fermut coverage` would for this DB,
-        // so sidecar keys and the refresh below agree on the base dir.
+        // `fermut coverage` keys its sidecar on the same project root `run`
+        // uses, so the content check and the refresh below agree.
         let cov_path = p.parent().unwrap_or(&project_root).to_path_buf();
-        let cov_base =
-            LoadedConfig::load(&cov_path).map_or_else(|_| cov_path.clone(), |l| l.base_dir);
+        let cov_base = project_root.clone();
         let tests_dir = tests.clone().unwrap_or_else(|| source_root.join("tests"));
         let by_content = || {
             crate::cli::subcmd::coverage::content_staleness(&p, &source_root, &tests_dir, &cov_base)
@@ -281,7 +285,7 @@ pub(crate) fn build_config(
                      (and possibly other sources/tests). Using stale coverage would \
                      wrongly skip mutants on changed lines, so this run proceeds \
                      without coverage selection. Refresh it with \
-                     `pytest --cov={src} --cov-context=test` (or `fermut coverage`).",
+                     `COVERAGE_CORE=ctrace pytest --cov={src} --cov-context=test` (or `fermut coverage`).",
                     p.display(),
                     newer.display(),
                     src = source_root.display(),
@@ -295,11 +299,15 @@ pub(crate) fn build_config(
                 ));
                 coverage_path = None;
             } else {
+                // Test edits leave source line numbers alone, and the
+                // `coverage` cache mode leaves tests to the test fingerprint.
+                let canon = |q: &Path| q.canonicalize().unwrap_or_else(|_| q.to_path_buf());
+                stale_kept = !canon(&newer).starts_with(canon(&tests_dir));
                 warn!(
                     "coverage {} looks stale — it is older than e.g. {} (and possibly \
-                     other sources/tests). Survivors on changed lines may be false; \
-                     regenerate before trusting results: \
-                     `pytest --cov={src} --cov-context=test` (or `fermut coverage`).",
+                     other sources/tests). Survivors on changed lines may be false, and \
+                     the cache keys on whole files this run; regenerate before trusting results: \
+                     `COVERAGE_CORE=ctrace pytest --cov={src} --cov-context=test` (or `fermut coverage`).",
                     p.display(),
                     newer.display(),
                     src = source_root.display(),
@@ -478,7 +486,10 @@ pub(crate) fn build_config(
     } else {
         file.equiv_detect.unwrap_or(true)
     };
-    let cache_scope = cli_cache_scope.or(file.cache_scope).unwrap_or_default();
+    let cache_scope = match cli_cache_scope.or(file.cache_scope).unwrap_or_default() {
+        CacheScope::Coverage if stale_kept => CacheScope::File,
+        scope => scope,
+    };
     // CLI flag presence forces off; otherwise config wins, defaulting on.
     let verify_baseline = if cli_no_verify_baseline {
         false
@@ -539,6 +550,7 @@ pub(crate) fn build_config(
         ruff_filter,
         tce,
         experimental,
+        mutate_migrations,
         parity,
         operator_profile,
         ops_allow,
@@ -564,9 +576,15 @@ pub(crate) fn build_config(
         sample_ratio,
         sample_seed,
         shard,
+        mutants_from: cli_mutants_from,
         runner,
         python,
         unittest_pattern: file.unittest_pattern.clone(),
+        unittest_top_level: file
+            .unittest_top_level
+            .clone()
+            .map(|p| loaded.resolve_path(p)),
+        unittest_cwd: file.unittest_cwd.clone().map(|p| loaded.resolve_path(p)),
         isolation,
         equiv_detect,
         cache_scope,
@@ -610,8 +628,8 @@ fn resolve_max_memory(cli_no: bool, cli: Option<u64>, file: Option<&str>) -> Res
     })
 }
 
-/// Schemata is on by default wherever it can run (rstest and unittest: opt-in
-/// only, until their parity with a normal run is measured). `--no-schemata` /
+/// Schemata is on by default wherever it can run (unittest: opt-in only, as a
+/// fork saves it too little to be worth the risk). `--no-schemata` /
 /// `schemata = false` turn it off; `--schemata` / `schemata = true` demand it,
 /// so an unsupported runner or platform is an error rather than a silent
 /// normal run.
@@ -631,7 +649,8 @@ fn resolve_schemata(
     match requested {
         Some(false) => Ok(false),
         Some(true) => check_schemata(runner).map(|()| true),
-        None => Ok(runner == RunnerKind::Pytest && check_schemata(runner).is_ok()),
+        None => Ok(matches!(runner, RunnerKind::Pytest | RunnerKind::Rstest)
+            && check_schemata(runner).is_ok()),
     }
 }
 
@@ -862,6 +881,7 @@ mod tests {
             no_coverage: false,
             select_tests: None,
             experimental: false,
+            mutate_migrations: false,
             parity: false,
             operators: None,
             exclude: Vec::new(),
@@ -896,8 +916,14 @@ mod tests {
 
     /// Stamp `path`'s mtime to `epoch_secs` so freshness tests are deterministic
     /// regardless of filesystem timestamp resolution.
-    fn set_mtime(path: &Path, epoch_secs: i64) {
-        filetime::set_file_mtime(path, filetime::FileTime::from_unix_time(epoch_secs, 0)).unwrap();
+    fn set_mtime(path: &Path, epoch_secs: u64) {
+        let t = std::time::UNIX_EPOCH + std::time::Duration::from_secs(epoch_secs);
+        std::fs::File::options()
+            .write(true)
+            .open(path)
+            .unwrap()
+            .set_modified(t)
+            .unwrap();
     }
 
     #[test]
@@ -1038,6 +1064,7 @@ mod tests {
             sample: None,
             sample_seed: None,
             shard: None,
+            mutants_from: None,
             runner: None,
             python: None,
             isolation: None,
@@ -1327,11 +1354,11 @@ mod tests {
     fn schemata_is_on_wherever_it_can_run_unless_turned_off() {
         let (py, rs, ut) = (RunnerKind::Pytest, RunnerKind::Rstest, RunnerKind::Unittest);
         let on = |no, yes, file, runner| resolve_schemata(no, yes, file, runner).ok();
-        // Default: on with pytest on Unix, quietly off elsewhere.
+        // Default: on with pytest and rstest on Unix, quietly off elsewhere.
         assert_eq!(on(false, false, None, py), Some(cfg!(unix)));
+        assert_eq!(on(false, false, None, rs), Some(cfg!(unix)));
         assert_eq!(on(false, false, None, ut), Some(false));
-        // rstest and unittest are opt-in: off by default, on when asked for.
-        assert_eq!(on(false, false, None, rs), Some(false));
+        // unittest is opt-in: off by default, on when asked for.
         assert_eq!(on(false, true, None, rs), cfg!(unix).then_some(true));
         assert_eq!(on(false, true, None, ut), cfg!(unix).then_some(true));
         assert_eq!(on(false, false, Some(true), ut), cfg!(unix).then_some(true));
@@ -1501,28 +1528,7 @@ mod tests {
     }
 
     /// What `f` logged on this thread.
-    fn logged(f: impl FnOnce()) -> String {
-        #[derive(Clone, Default)]
-        struct Buf(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
-        impl std::io::Write for Buf {
-            fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
-                self.0.lock().unwrap().extend_from_slice(b);
-                Ok(b.len())
-            }
-            fn flush(&mut self) -> std::io::Result<()> {
-                Ok(())
-            }
-        }
-        let buf = Buf::default();
-        let w = buf.clone();
-        let sub = tracing_subscriber::fmt()
-            .with_writer(move || w.clone())
-            .with_ansi(false)
-            .finish();
-        tracing::subscriber::with_default(sub, f);
-        let bytes = buf.0.lock().unwrap().clone();
-        String::from_utf8(bytes).unwrap()
-    }
+    use crate::util::logged;
 
     #[test]
     fn max_memory_flag_beats_config_and_zero_is_off() {
@@ -1972,6 +1978,50 @@ mod tests {
         let cfg = out.unwrap();
         assert_eq!(cfg.coverage_path, Some(root.join(".coverage")));
         assert!(cfg.coverage_note.is_none());
+    }
+
+    #[test]
+    fn stale_explicit_coverage_is_kept_but_cache_keys_on_files() {
+        // Its line numbers may be off after the edit, so the `coverage`
+        // cache mode can't map them to the code each test ran.
+        let (_tmp, root) = sidecar_stale_project(
+            "CREATE TABLE coverage_schema (version integer);
+             CREATE TABLE context (id integer primary key, context text, unique(context));
+             CREATE TABLE file (id integer primary key, path text, unique(path));
+             CREATE TABLE line_bits (file_id integer, context_id integer, numbits blob);
+             INSERT INTO context VALUES (1, 'tests/test_m.py::test|run');
+             INSERT INTO file VALUES (1, 'm.py');
+             INSERT INTO line_bits VALUES (1, 1, x'02');",
+        );
+        std::fs::write(root.join("fermut.toml"), "coverage = \".coverage\"\n").unwrap();
+        let mut out = None;
+        let log = logged(|| out = Some(call(root.clone(), None).unwrap()));
+        assert!(log.contains("looks stale"), "{log}");
+        let cfg = out.unwrap();
+        assert_eq!(cfg.coverage_path, Some(root.join(".coverage")));
+        assert_eq!(cfg.cache_scope, CacheScope::File);
+    }
+
+    #[test]
+    fn coverage_stale_only_by_a_test_edit_keeps_the_coverage_cache_scope() {
+        // Source line numbers still match, and test edits are the test
+        // fingerprint's job: an edited test mustn't re-key every mutant.
+        let (_tmp, root) = sidecar_stale_project(
+            "CREATE TABLE coverage_schema (version integer);
+             CREATE TABLE context (id integer primary key, context text, unique(context));
+             CREATE TABLE file (id integer primary key, path text, unique(path));
+             CREATE TABLE line_bits (file_id integer, context_id integer, numbits blob);
+             INSERT INTO context VALUES (1, 'tests/test_m.py::test|run');
+             INSERT INTO file VALUES (1, 'm.py');
+             INSERT INTO line_bits VALUES (1, 1, x'02');",
+        );
+        std::fs::write(root.join("m.py"), "x = 1\n").unwrap();
+        std::fs::write(root.join("tests/test_m.py"), "def test(): assert 1\n").unwrap();
+        std::fs::write(root.join("fermut.toml"), "coverage = \".coverage\"\n").unwrap();
+        let mut out = None;
+        let log = logged(|| out = Some(call(root.clone(), None).unwrap()));
+        assert!(log.contains("test_m.py"), "{log}");
+        assert_eq!(out.unwrap().cache_scope, CacheScope::Coverage);
     }
 
     #[test]

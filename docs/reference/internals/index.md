@@ -40,6 +40,7 @@ both built from the same crate root. The module structure:
 | `engine`      | Top-level orchestration: parse → mutate → filter → run → report. Parallel via rayon. |
 | `cache`       | `(mutant.id, ast_hash(file), scope) → outcome` cache, plus killer-scoped lookup for kills. |
 | `ast_hash`    | Structural AST hash per file (and per top-level scope for `cache_scope = "scope"`).    |
+| `cov_identity` | `cache_scope = "coverage"`: per-test digest of the top-level scopes each test ran.    |
 | `history`     | `.fermut/history.jsonl` append + load, plus the `sparkline` helper shared with `trend`. |
 | `report`      | Outcome types + writers (json / junit / html / markdown). GHA annotation output.       |
 | `watch`       | File-system watch loop for `--watch` mode.                                              |
@@ -114,7 +115,7 @@ both built from the same crate root. The module structure:
   per mutant. `-x` is dropped under `--record-kill-sets`; `-p` loads the
   injected JSONL reporter when the pytest plugin is on. The same runner
   drives `rstest` (`runner = "rstest"`), swapping only the executable.
-- `SchemaRunner` — the default for the pytest runner on Unix
+- `SchemaRunner` — the default for the pytest and rstest runners on Unix
   (`--no-schemata` turns it off; see [Schemata](../cli/run-schemata.md)).
   Wraps a `PytestRunner`. `Runner::prepare` hands it the mutants the cheap
   filters admit; it builds one schema mirror from them (every function-body
@@ -130,7 +131,9 @@ both built from the same crate root. The module structure:
   go to the wrapped `PytestRunner`. A stable ~5% sample of survivors and
   timeouts is re-run there too (`AUDIT_RATE`), and that verdict is reported.
 - `UnittestRunner` — invokes `<python> -m unittest discover -s
-  <mirrored-tests> -p <unittest_pattern>` (default `test*.py`).
+  <mirrored-tests> -p <unittest_pattern>` (default `test*.py`), plus
+  `-t <unittest_top_level>` and from `unittest_cwd` when set (both mapped
+  into the mirror).
 
 `build(cfg)` returns a `Box<dyn Runner>` based on `cfg.runner`. To add
 a new runner, implement the trait and add a `RunnerKind` variant — the
@@ -174,13 +177,17 @@ the engine tests are coarse end-to-end.
 
 ## Cache
 
-Format: a JSON object whose `entries` map is keyed by mutant id alone;
-the hash and scope live inside each entry.
+Format: a JSON object whose `entries` map is keyed by the cache key
+alone; the hash and scope live inside each entry. The key
+(`engine::cache_key`) is the mutant's position inside its top-level
+def/class (`<file>::<def>@<offset in def>:<op>:<edit>`, a redefined name
+gets `name#2`), so edits above the def don't move it; module-level
+mutants use the mutant id.
 
 ```json
 {
   "entries": {
-    "src/auth.py@812:boundary-shift:>=->>": {
+    "src/auth.py::check@46:boundary-shift:>=->>": {
       "file_hash": "…",
       "scope": "…",
       "outcome": { "status": "survived", "mutant": { … } },

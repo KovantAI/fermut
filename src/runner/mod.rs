@@ -13,6 +13,7 @@
 pub(crate) mod exit;
 pub mod kill_sets;
 pub(crate) mod memory;
+pub(crate) mod pristine;
 pub(crate) mod process_group;
 pub mod pytest;
 pub(crate) mod pytest_result;
@@ -83,6 +84,18 @@ pub trait Runner: Send + Sync {
     /// runner records them, and only when the flag is on.
     fn take_kill_sets(&self) -> Vec<kill_sets::KillSetRecord> {
         Vec::new()
+    }
+
+    /// Run `mutant` against only `tests`: a cached survivor re-checked against
+    /// the covering tests that are new or changed since its verdict.
+    /// `Ok(None)` when the runner can't select tests (the default), in which
+    /// case the engine runs the mutant fully.
+    fn run_tests(
+        &self,
+        _mutant: &std::sync::Arc<Mutant>,
+        _tests: &[String],
+    ) -> Result<Option<MutantOutcome>> {
+        Ok(None)
     }
 
     /// Re-run `mutant` against only the test `killer` that a cached verdict
@@ -244,6 +257,15 @@ pub(crate) fn configure_mirror_cmd(
     // a passing suite at 14 workers, each a false kill. A mirror runs one
     // pytest at a time, so its own root can't race.
     cmd.env("PYTEST_DEBUG_TEMPROOT", &mirror.pytest_temproot);
+    // rstest keeps its cache (`flakes.json`, `durations.json`) in
+    // `.rstest_cache` under the project, so every run with a failing test
+    // changed the copy and fermut restored it, warning each time. Beside the
+    // copy instead, per mirror; set over the user's own, so mutated runs never
+    // write into their real flake history.
+    cmd.env(
+        "RSTEST_CACHE",
+        mirror.pytest_temproot.with_file_name("rstest-cache"),
+    );
     // Both roots, so the reporter plugin can give a parametrize value holding
     // the copy's path the id pytest gives it in the project (pytest 9.2 ids a
     // value over 100 characters by name, so the path's length can change it).
@@ -458,12 +480,12 @@ pub(crate) fn run_baseline_with_timeout(
     }
 }
 
-/// Pick the configured runner.
-pub fn build(cfg: &Config) -> Box<dyn Runner> {
+/// The pytest runner's config for `exe` (`pytest`, or `rstest`: a
+/// pytest-CLI-compatible drop-in that reuses the pytest runner wholesale).
+fn pytest_config(cfg: &Config, exe: &'static str) -> pytest::PytestConfig {
     let tests = cfg.tests_path();
     let timeout = Duration::from_secs(cfg.timeout_secs);
     let baseline_timeout = Duration::from_secs(cfg.baseline_timeout_secs);
-    let isolation = cfg.isolation;
     // Smart ordering: load the kill-order history once (immutable, shared for
     // no-lock ordering) and a fresh sink the runner appends kills to. When off,
     // the history is empty (ordering no-ops) and no kills are recorded.
@@ -490,16 +512,14 @@ pub fn build(cfg: &Config) -> Box<dyn Runner> {
             ids.sort();
             ids
         });
-    // `rstest` is a pytest-CLI-compatible drop-in, so it reuses the pytest
-    // runner wholesale — only the framework executable name differs.
-    let pytest_config = |exe: &'static str| pytest::PytestConfig {
-        tests: tests.clone(),
+    pytest::PytestConfig {
+        tests,
         timeout,
         baseline_timeout,
         hypothesis_seed: cfg.hypothesis_seed,
         extra_args: cfg.pytest_args.clone(),
         private_home: cfg.private_home,
-        isolation,
+        isolation: cfg.isolation,
         coverage: cfg.coverage.clone(),
         python: if exe == "rstest" {
             python::rstest_interpreter(cfg.python.as_deref())
@@ -508,16 +528,38 @@ pub fn build(cfg: &Config) -> Box<dyn Runner> {
         },
         exe,
         smart_order: cfg.smart_order,
-        kill_order: kill_order.clone(),
-        kill_sink: kill_sink.clone(),
+        kill_order,
+        kill_sink,
         record_kill_sets,
-        kill_set_sink: kill_set_sink.clone(),
+        kill_set_sink,
         // Only coverage-selected runs can name a killer the cache can use.
         learn_killer: cfg.cache && cfg.coverage.is_some(),
-        key_base: key_base.clone(),
+        key_base,
         plugin: cfg.pytest_plugin,
-        baseline_ids: baseline_ids.clone(),
+        baseline_ids,
+    }
+}
+
+/// The schemata runner `fermut hom` probes higher-order mutants on, when
+/// schemata is on for a pytest-compatible runner.
+#[cfg(unix)]
+pub(crate) fn schema_runner(cfg: &Config) -> Option<schema::SchemaRunner<pytest::PytestRunner>> {
+    let exe = match cfg.runner {
+        RunnerKind::Pytest => "pytest",
+        RunnerKind::Rstest => "rstest",
+        RunnerKind::Unittest => return None,
     };
+    cfg.schemata
+        .then(|| schema::SchemaRunner::new(pytest::PytestRunner::new(pytest_config(cfg, exe))))
+}
+
+/// Pick the configured runner.
+pub fn build(cfg: &Config) -> Box<dyn Runner> {
+    let tests = cfg.tests_path();
+    let timeout = Duration::from_secs(cfg.timeout_secs);
+    let baseline_timeout = Duration::from_secs(cfg.baseline_timeout_secs);
+    let isolation = cfg.isolation;
+    let pytest_config = |exe| pytest_config(cfg, exe);
     let pytest_compatible = |exe: &'static str| -> Box<dyn Runner> {
         Box::new(pytest::PytestRunner::new(pytest_config(exe)))
     };
@@ -545,7 +587,11 @@ pub fn build(cfg: &Config) -> Box<dyn Runner> {
                 // set, else a PATH-probed `python3`/`python`. `unittest` has no
                 // console script, so it's always `<interp> -m unittest`.
                 interpreter(cfg.python.as_deref()),
-                cfg.unittest_pattern.clone(),
+                unittest::Discovery {
+                    pattern: cfg.unittest_pattern.clone(),
+                    top_level: cfg.unittest_top_level.clone(),
+                    cwd: cfg.unittest_cwd.clone(),
+                },
             );
             #[cfg(unix)]
             if cfg.schemata {
@@ -828,14 +874,16 @@ pub(crate) fn apply_patch(mirror: &Mirror, mutant: &Mutant) -> Result<PatchGuard
 }
 
 thread_local! {
-    static WORKER_MIRROR: RefCell<Option<(PathBuf, IsolationMode, Mirror)>> =
+    static WORKER_MIRROR: RefCell<Option<(PathBuf, IsolationMode, Mirror, pristine::Pristine)>> =
         const { RefCell::new(None) };
 }
 
 /// Run `f` against this worker's mirror, building one on first call.
 /// The mirror is rebuilt only if `tests` or isolation mode changes — neither
-/// should within a run. A fresh mirror is precompiled for `python` (the
-/// runner's `--python`, else pytest's interpreter); see [`precompile`].
+/// should within a run, or if putting it back after a run fails. A fresh
+/// mirror is precompiled for `python` (the runner's `--python`, else pytest's
+/// interpreter); see [`precompile`]. After `f`, files its tests left changed
+/// are restored ([`pristine`]), so the next mutant sees the tree as built.
 pub(crate) fn with_worker_mirror<F, T>(
     tests: &Path,
     mode: IsolationMode,
@@ -847,15 +895,43 @@ where
 {
     WORKER_MIRROR.with(|cell| {
         let mut slot = cell.borrow_mut();
-        let needs_build = !matches!(&*slot, Some((p, m, _)) if p == tests && *m == mode);
+        let needs_build = !matches!(&*slot, Some((p, m, ..)) if p == tests && *m == mode);
         if needs_build {
             *slot = None;
             let mirror = build_baseline_mirror(tests, mode, python)?;
-            *slot = Some((tests.to_path_buf(), mode, mirror));
+            let pristine = pristine::Pristine::take(&mirror.root, &mirror.project_root);
+            *slot = Some((tests.to_path_buf(), mode, mirror, pristine));
         }
-        let mirror = &slot.as_ref().unwrap().2;
-        f(mirror)
+        let (_, _, mirror, pristine) = slot.as_mut().unwrap();
+        let out = f(mirror);
+        match pristine.restore(&mirror.project_root, mode) {
+            Ok(dirty) if !dirty.is_empty() => warn_dirtied(&dirty),
+            Ok(_) => {}
+            Err(e) => {
+                tracing::warn!("restoring the mirror after a run failed, rebuilding it: {e:#}");
+                *slot = None;
+            }
+        }
+        out
     })
+}
+
+fn warn_dirtied(dirty: &[PathBuf]) {
+    static WARNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    tracing::debug!("restored mirror paths a run left changed: {dirty:?}");
+    if !WARNED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        let shown: Vec<_> = dirty
+            .iter()
+            .take(5)
+            .map(|p| p.display().to_string())
+            .collect();
+        tracing::warn!(
+            "tests changed files inside the project tree and didn't put them back ({}); \
+             fermut restores its copy after each mutant, but a test that leaves the tree \
+             changed when it fails isn't hermetic",
+            shown.join(", ")
+        );
+    }
 }
 
 /// Compile the mirror's sources to checked-hash `.pyc` (PEP 552), so each
@@ -892,14 +968,30 @@ fn precompile(root: &Path, python: &Path) {
     }
 }
 
+/// Files that mark a Python project root: pytest's own rootdir set plus
+/// `setup.py`. Apps without a `pyproject.toml` (Django, older packages) still
+/// carry one of these, so the walk doesn't climb into an unrelated ancestor.
+const ROOT_MARKERS: &[&str] = &[
+    "pyproject.toml",
+    "setup.cfg",
+    "pytest.ini",
+    ".pytest.ini",
+    "tox.ini",
+    "setup.py",
+];
+
+/// Whether `p` is a project root: it holds a [`ROOT_MARKERS`] file or `.git`
+/// (a file in worktrees/submodules, hence `exists`). `.git` caps the walk at
+/// the repo boundary when no marker sits inside it.
+pub(crate) fn is_project_root(p: &Path) -> bool {
+    ROOT_MARKERS.iter().any(|m| p.join(m).exists()) || p.join(".git").exists()
+}
+
 pub(crate) fn find_project_root(start: &Path) -> Option<PathBuf> {
-    let mut p = start;
-    loop {
-        if p.join("pyproject.toml").exists() || p.join("setup.cfg").exists() {
-            return Some(p.to_path_buf());
-        }
-        p = p.parent()?;
-    }
+    start
+        .ancestors()
+        .find(|p| is_project_root(p))
+        .map(Path::to_path_buf)
 }
 
 fn copy_dir_all(src: &Path, dst: &Path, mode: IsolationMode) -> Result<()> {
@@ -1068,6 +1160,39 @@ mod tests {
         apply_patch, copy_dir_all, py_unicode_escape, replace_path, sanitize_python_env,
         shown_path, tail_lines, Mirror, PatchGuard, CHILD_ENV, SANITIZED_ENV_VARS,
     };
+
+    #[test]
+    fn a_mirror_that_cant_be_restored_is_rebuilt() {
+        use crate::config::IsolationMode;
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().canonicalize().unwrap();
+        std::fs::create_dir_all(dir.join("tests")).unwrap();
+        std::fs::write(dir.join("pyproject.toml"), "").unwrap();
+        std::fs::write(dir.join("mod.py"), "x = 1").unwrap();
+        let tests = dir.join("tests");
+        // Precompiling is best effort; `true` skips it.
+        let py = std::path::Path::new("true");
+        // A fresh thread: the mirror is thread-local.
+        std::thread::spawn(move || {
+            let run = |edit: bool| {
+                super::with_worker_mirror(&tests, IsolationMode::Copy, Some(py), |m| {
+                    if edit {
+                        // Changed in the mirror, gone from the source: restore
+                        // has nothing to copy back and fails.
+                        std::fs::write(m.root.join("mod.py"), "x = 2").unwrap();
+                        std::fs::remove_file(dir.join("mod.py")).unwrap();
+                    }
+                    Ok(m.root.clone())
+                })
+                .unwrap()
+            };
+            let first = run(true);
+            assert!(!first.exists(), "the broken mirror was dropped");
+            assert_ne!(run(false), first);
+        })
+        .join()
+        .unwrap();
+    }
 
     #[test]
     fn hash_seed_is_pinned_unless_the_user_sets_one() {
@@ -1413,6 +1538,12 @@ mod tests {
             "outside the project copy"
         );
         assert_ne!(a.pytest_temproot, b.pytest_temproot);
+        // rstest's cache too: out of the copy, so no run changes it.
+        let cache = std::path::Path::new(env[std::ffi::OsStr::new("RSTEST_CACHE")].unwrap());
+        assert!(
+            cache.is_absolute() && !cache.starts_with(&a.root),
+            "{cache:?}"
+        );
         let seed = env[std::ffi::OsStr::new("PYTHONHASHSEED")].unwrap();
         assert_eq!(
             seed,
@@ -1781,9 +1912,28 @@ mod tests {
     }
 
     #[test]
+    fn project_root_stops_at_any_marker_before_an_outer_pyproject() {
+        // #76: a Django app with only `pytest.ini` (or tox.ini / setup.py /
+        // a worktree's `.git` file) under a dir holding `pyproject.toml` used
+        // to resolve to the outer dir and mirror the wrong tree.
+        for marker in ["pytest.ini", ".pytest.ini", "tox.ini", "setup.py", ".git"] {
+            let tmp = tempfile::tempdir().unwrap();
+            fs::write(tmp.path().join("pyproject.toml"), "").unwrap();
+            let app = tmp.path().join("app");
+            fs::create_dir_all(app.join("tests")).unwrap();
+            fs::write(app.join(marker), "").unwrap();
+            assert_eq!(
+                super::find_project_root(&app.join("tests")),
+                Some(app),
+                "{marker}"
+            );
+        }
+    }
+
+    #[test]
     fn mirror_without_project_marker_roots_at_the_tests_parent() {
-        // No pyproject.toml/setup.cfg anywhere up the temp path: the tests
-        // dir's parent is the project.
+        // No project marker anywhere up the temp path: the tests dir's
+        // parent is the project.
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path().join("proj");
         fs::create_dir_all(root.join("tests")).unwrap();
@@ -1866,7 +2016,7 @@ mod tests {
         fs::create_dir_all(&tests).unwrap();
         fs::write(tmp.path().join("app.py"), "x = 1\n").unwrap();
         if super::find_project_root(&tests).is_some() {
-            return; // a pyproject.toml above the temp dir; can't test here
+            return; // a project marker above the temp dir; can't test here
         }
         let mirror = Mirror::build(&tests, IsolationMode::Copy).unwrap();
         assert!(mirror.root.join("app.py").is_file());

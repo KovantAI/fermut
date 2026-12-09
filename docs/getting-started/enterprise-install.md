@@ -45,7 +45,7 @@ repo; prefer the wheels.
 
 **Pin the version.** fermut is pre-1.0: the CLI, config schema and JSON
 report may change in any `0.MINOR` release
-([versioning](../reference/policies/versioning.md)). Pin `fermut==0.7.*`
+([versioning](../reference/policies/versioning.md)). Pin `fermut==0.9.*`
 in your shared template and bump deliberately after reading the
 [changelog](https://github.com/KovantAI/fermut/blob/main/CHANGELOG.md). A
 minor release can also change default operators and therefore scores;

@@ -62,7 +62,7 @@ fermut run [PATH] [flags...]
 | `--no-pytest-plugin`        | on                               | Don't load fermut's reporter plugin into per-mutant pytest/rstest runs; infer outcomes from exit codes and output instead. See [Result reporter plugin](#result-reporter-plugin). |
 | `--no-schemata`             | schemata on                      | Start a fresh pytest per mutant instead of forking one that already imported and collected the suite. Schemata is on by default with the pytest and rstest runners on Unix. See [Schemata](run-schemata.md). |
 | `--schemata`                | on where supported               | Require schemata: an unsupported runner or platform is an error instead of a silent normal run. Overrides `schemata = false`. |
-| `--max-time <SECS>`         | off (whole catalogue)            | Wall-clock ceiling on the testing phase. Evaluates highest-value mutants first (covered before uncovered); once the deadline passes, untested mutants are recorded as `skipped`/`time-budget` (excluded from the score) instead of run — in-flight mutants finish. A predictable time ceiling for PR gates. See [Time-boxed runs](#time-boxed-runs-max-time). |
+| `--max-time <SECS>`         | off (whole catalogue)            | Wall-clock ceiling on the testing phase. Evaluates highest-value mutants first (covered before uncovered); once the deadline passes, mutants that would still have run are recorded as `skipped`/`time-budget` (excluded from the score) — in-flight mutants finish; mutants another shard owns or no test covers keep their `shard`/`coverage` skip. A predictable time ceiling for PR gates. See [Time-boxed runs](#time-boxed-runs-max-time). |
 | `--timeout-factor <F>`      | `3` (`0` = flat `--timeout`)     | Size each mutant's timeout from the baseline run: `min(--timeout, F × baseline wall + 5 s)`, so hung mutants stop in seconds. `F` must be at least `2` (or `0`). Needs the baseline; without one, the flat `--timeout` applies. See [Timeout budgets](#timeout-budgets). |
 | `--no-timeout-factor`       | off                              | Use the flat `--timeout` for every mutant. Same as `--timeout-factor 0` / `timeout_factor = 0`. |
 | `--max-memory <SIZE>`       | auto                             | Cap each mutant's memory, e.g. `512M`, `4G`; `0` for off. A mutant past it fails with `MemoryError` and counts as killed. See [Memory cap](#memory-cap). |
@@ -272,9 +272,12 @@ How it works:
   rather than strictly serializing, but since uncovered mutants are cheap
   coverage-skips the expensive budget still lands on covered mutants — so the
   mutants left untested at the deadline are the least informative.
-- Once the deadline passes, every mutant **not yet started** is recorded as
-  `skipped` with filter `time-budget`. Mutants already **in flight finish** —
-  the ceiling is soft by one slowest-mutant.
+- Once the deadline passes, every mutant **not yet started** that would have
+  run is recorded as `skipped` with filter `time-budget`. Mutants another
+  shard owns or no test covers keep their `shard` / `coverage` skip, so the
+  "not tested" count and `merge`'s never-tested count cover only real work
+  left undone. Mutants already **in flight finish** — the ceiling is soft by
+  one slowest-mutant.
 - Budget-skipped mutants are **excluded from the score denominator** (like a
   coverage or shard skip), so the reported score is over the mutants that
   actually ran. The count surfaces in the summary line

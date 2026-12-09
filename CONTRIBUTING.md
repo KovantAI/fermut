@@ -48,7 +48,7 @@ src/
 ├── config/            runtime Config + TOML schema + walk-up loader
 ├── mutator/           AST visitor + operator catalog
 ├── emit.rs            byte-range source splice
-├── filter/            Filter trait + 13 implementations
+├── filter/            Filter trait + one file per filter
 ├── runner/            Runner trait + pytest (also drives rstest) + unittest
 ├── engine.rs          parallel orchestration
 ├── cache.rs           per-mutant result cache

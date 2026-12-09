@@ -44,7 +44,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-      - uses: KovantAI/fermut@14fc010e2e16d17c2c0cdfdc03594d0d9f445f49 # v0.9.0
+      - uses: KovantAI/fermut@9d4b85178e9be3cfe22dab28a00dd09888f25a11 # v0.9.1
         with:
           source: ${{ env.SOURCE }}
           tests: ${{ env.TESTS }}
@@ -60,7 +60,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: KovantAI/fermut@14fc010e2e16d17c2c0cdfdc03594d0d9f445f49 # v0.9.0
+      - uses: KovantAI/fermut@9d4b85178e9be3cfe22dab28a00dd09888f25a11 # v0.9.1
         with:
           warm-only: "true"
           source: ${{ env.SOURCE }}
@@ -78,7 +78,7 @@ jobs:
         shard: [1, 2]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: KovantAI/fermut/sweep@14fc010e2e16d17c2c0cdfdc03594d0d9f445f49 # v0.9.0
+      - uses: KovantAI/fermut/sweep@9d4b85178e9be3cfe22dab28a00dd09888f25a11 # v0.9.1
         with:
           shard: ${{ matrix.shard }}/2
           source: ${{ env.SOURCE }}
@@ -97,7 +97,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - id: trend
-        uses: KovantAI/fermut/trend@14fc010e2e16d17c2c0cdfdc03594d0d9f445f49 # v0.9.0
+        uses: KovantAI/fermut/trend@9d4b85178e9be3cfe22dab28a00dd09888f25a11 # v0.9.1
         with:
           fermut-version: ${{ env.FERMUT_VERSION }}
           artifact-name: mutation-self

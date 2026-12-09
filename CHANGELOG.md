@@ -15,6 +15,12 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
   file doesn't, so the old id stayed in the database; a mutant it covered ran
   it, pytest exited 4 (`not found`), and the mutant scored `error`. Each
   incremental refresh now runs `pytest --collect-only` once to check.
+- `--max-time`: past the deadline, mutants another shard owns or no test
+  covers keep their `shard`/`coverage` skip instead of becoming
+  `time-budget`. The budget now skips only what would have been tested, so
+  the "N mutant(s) not tested" warning and merge's never-tested count stop
+  overcounting (an agent-library shard of ~4k mutants reported 60k), and a
+  leftover wave no longer queues mutants it can only skip.
 
 ## [0.9.1] - 2026-12-02
 

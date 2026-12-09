@@ -53,7 +53,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@<sha>
-      - uses: KovantAI/fermut@v0.9.1
+      - uses: KovantAI/fermut@v0.9.2
         with:
           blocking: "false"   # warn only, while you watch the score
 ```

@@ -1847,6 +1847,7 @@ mod tests {
     /// The schemata retry after an order-broken kill: coverage order, not the
     /// breadth/learned order `selection` gives; nothing to retry without smart
     /// ordering.
+    #[cfg(unix)]
     #[test]
     fn natural_selection_is_coverage_order_under_smart_ordering_only() {
         use crate::runner::schema::SchemaInner;

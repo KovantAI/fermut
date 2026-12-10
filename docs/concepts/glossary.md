@@ -113,7 +113,7 @@ string (not a hash) so caching works across runs.
 
 Stable identifier for a single mutant. Grammar:
 `<file>@<byte-offset>:<operator>:<original>-><replacement>`, e.g.
-`src/calculator.py@216:boundary-shift:<=-><`. Used as the cache key, the
+`/home/me/proj/src/calculator.py@216:boundary-shift:<=-><`. Used as the cache key, the
 dedup key for sharded runs, and the JSON output's primary key. Stable
 across runs as long as the source file hasn't changed. Note `<file>` is
 the path fermut was invoked with — typically **absolute**, so ids are not

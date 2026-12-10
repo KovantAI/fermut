@@ -178,8 +178,9 @@ Then:
 ## Cache
 
 `.fermut/cache.json` keys each verdict on the mutant, an AST-structural hash
-of its file (formatting and comment edits don't invalidate it), and the run
-settings plus the tests that cover it. Re-runs after a focused test are
+of its file, and the run settings plus the tests that cover it. Formatting
+and comment edits outside a mutant's function keep its verdict; inside the
+function above the mutant, they re-run it. Re-runs after a focused test are
 usually under a minute.
 
 - **Slow re-run after adding tests to a shared file.** Tests added to a file

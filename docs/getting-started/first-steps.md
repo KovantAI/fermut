@@ -14,6 +14,22 @@ That's the fastest path to seeing whether fermut earns its keep on your
 codebase. Once you're convinced, **[Rolling out to a team](../guides/projects.md)**
 covers the team rollout (baseline → measure-only CI → gate → tighten).
 
+The whole loop at a glance; each step is explained below:
+
+```sh
+fermut init                      # write fermut.toml
+fermut baseline                  # check the env, build .coverage, sample a score
+fermut run src/ --tests tests/   # full mutation report
+fermut show                      # list survivors; `fermut show 3` prints one as a diff
+# ...write a test that fails on that diff, then:
+fermut coverage                  # refresh per-test coverage: tests changed
+fermut run src/ --tests tests/   # re-run; cached verdicts are reused
+```
+
+Skip `fermut coverage` after editing tests and the re-run can still select
+tests from the old coverage, so the new test may not run against the
+mutant it kills.
+
 ## 1. Initialize the project
 
 `fermut init` walks up from the current directory to find the project root
@@ -195,14 +211,15 @@ slots into CI as a gate later. For now, ignore it.
 
 The most common surprises, in roughly the order people hit them:
 
-- **Lots of `errored` outcomes.** Usually means your tests have
-  side effects on the source tree — they write files inside `src/`,
-  patch in-process state that doesn't survive `fork`, or rely on
-  cwd. For fork trouble, run with `--no-schemata`. See
+- **Lots of `error` outcomes.** Usually an order-dependent test (it
+  needs an earlier test's setup, so it fails when a mutant runs only a few
+  tests), or coverage naming tests pytest no longer collects. `fermut show
+  <id>` prints the reason. See
   [errored outcomes](../reference/troubleshooting/errored-outcomes.md).
 - **Score wobbles between identical runs.** Hypothesis seed isn't
   pinned, or you have order-dependent tests. Pin
-  `hypothesis_seed` in `fermut.toml`; investigate flaky tests.
+  `hypothesis_seed` in `fermut.toml`; for flaky tests see
+  [Flaky tests](../reference/troubleshooting/errored-outcomes.md#flaky-tests).
   See [score swings](../reference/troubleshooting/score-swings.md).
 - **`--diff-only` fails with a git error.** Shallow clone (`git
   clone --depth 1`, or CI checkout with `fetch-depth: 1`) means
@@ -254,7 +271,8 @@ Every `run` writes `.fermut/last.json`; `show` (alias `results`), `next`,
 Each mutant has a stable identifier called its
 [`mutant.id`](../concepts/glossary.md#mutant-id) — it follows the grammar
 `<file>@<byte-offset>:<operator>:<original>-><replacement>`, e.g.
-`src/calculator.py@216:boundary-shift:<=-><`. It's the key the cache and the
+`/home/me/proj/src/calculator.py@216:boundary-shift:<=-><` (the path is
+absolute). It's the key the cache and the
 sharded-run dedup use, and it's what `fermut show` matches when
 you pass a substring as the selector.
 

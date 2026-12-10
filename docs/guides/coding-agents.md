@@ -19,7 +19,7 @@ specifically to make those loops fast and reliable.
 | Knowing *which test to write next*                                          | `fermut next` ranks survivors by cluster leverage + kill-ease and names the single best target; survivor JSON lines carry file:line, operator, original → replacement for the concrete assertion. |
 | Knowing *if my work is helping*                                             | `.fermut/history.jsonl` + `fermut trend`. Score delta vs the previous iteration is the agent's reward signal.                                       |
 | Targeting only the code the agent just touched                              | `--diff-only` for branch-relative diffs (merge base → working tree), `--since <SPEC>` for "since I last ran" (fixed point → working tree). Both **include uncommitted** edits. |
-| Narrowing tests per mutant so each iteration runs in seconds, not minutes  | Coverage-driven test selection from `.coverage` (per-test contexts). fermut reads coverage.py's native `.coverage` SQLite DB directly and auto-discovers it at the project root; `pytest --cov=src --cov-context=test` is all it takes. |
+| Narrowing tests per mutant so each iteration runs in seconds, not minutes  | Coverage-driven test selection from `.coverage` (per-test contexts). fermut reads coverage.py's native `.coverage` SQLite DB directly and auto-discovers it at the project root. `fermut coverage` builds it; re-run it after you edit tests. |
 | Failing loud when the environment is broken                                 | `fermut doctor` returns exit code 1 with a remediation hint per failed check.                                                                       |
 
 ## One concrete cycle
@@ -28,6 +28,13 @@ End-to-end agent iteration on a Python repo. Each numbered step takes
 seconds in steady state.
 
 **1. Edit one file** — say `src/auth.py`, tightening a boundary check.
+
+This cycle is for edits to **source**. `--diff-only HEAD` mutates only lines
+changed since the last commit, so a loop that only writes **tests** scores
+nothing: `summary.scored` is `0` and `mutation_score` reads `100.0`. To raise
+the score of existing code, run on its path instead (`fermut run
+src/billing/`) and let the cache skip what didn't change. Either way, never
+accept a score when `summary.scored` is `0`.
 
 **2. Run fermut, write JSON** — `--diff-only HEAD` scopes mutants to
 lines edited since the last commit; cache reuses verdicts for everything
@@ -49,20 +56,14 @@ fermut run src/ --tests tests/ \
 Stderr prints one progress line. Score and survivors land in
 `.fermut/last.json`.
 
-**3. Pick the next survivor** — agent parses JSON, sorts by operator,
-takes the first.
+**3. Pick the next survivor** — `fermut next` ranks the survivors and
+returns the best target as JSON ([fields](../reference/cli/next.md)):
 
 ```sh
-jq '[.outcomes[] | select(.status == "survived")]
-    | sort_by(.mutant.operator) | first | .mutant' .fermut/last.json
+fermut next .fermut/last.json
 ```
 
-Returns:
-```json
-{ "id": "/abs/repo/src/auth.py@812:boundary-shift:>=->>", "file": "/abs/repo/src/auth.py",
-  "line": 42, "operator": "boundary-shift",
-  "original": ">=", "replacement": ">" }
-```
+Its `id` looks like `/abs/repo/src/auth.py@812:boundary-shift:>=->>`.
 
 The `id` grammar is `<file>@<byte-offset>:<operator>:<original>-><replacement>`
 (with `exp:` before the operator for an experimental one; see [JSON output](../reference/json.md#mutant)).
@@ -98,7 +99,7 @@ flowchart LR
     C -- yes --> F[parse out.json → pick survivor]
     F --> G[write killing test]
     G --> A
-    C -- no --> D[score >= target?]
+    C -- no --> D[scored > 0 and score >= target?]
     D -- no --> A
     D -- yes --> E[gate run: fermut run --diff-only origin/main --markdown report.md --trend]
     E --> Z[fermut pr-comment --markdown report.md]
@@ -113,7 +114,9 @@ Key invariants:
 
 1. **Don't re-run the full sweep every iteration.** Use `--diff-only`
    (CI workflow) or `--diff-only HEAD` (local, uncommitted edits), so the agent only burns
-   wall-clock on lines it changed.
+   wall-clock on lines it changed. When the agent writes only tests, run on
+   the target path instead: a diff with no source lines scores nothing
+   (`summary.scored == 0`), and that 100.0 is not a pass.
 2. **Always read `out.json`, not stdout.** Stdout is for humans. JSON is
    stable across releases per the [versioning policy](https://github.com/KovantAI/fermut/blob/main/VERSIONING.md).
 3. **Cache is the single biggest performance lever.** Default cache path
@@ -139,7 +142,9 @@ Key invariants:
 
 The cache is what makes iterating cheap. Every verdict is stored under
 `(mutant.id, ast_hash(file), scope)`: the file hash is AST-structural, so
-reformatting and comment edits keep it, and `scope` covers the run
+reformatting and comment edits keep it (an edit inside a mutant's function,
+above the mutant, re-runs that mutant: see
+[Caching](../concepts/caching.md)), and `scope` covers the run
 settings plus the tests that run against the mutant. An agent editing one
 file pays only for that file's mutants, and adding a killing test re-runs
 only the mutants that test covers.

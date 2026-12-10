@@ -114,7 +114,7 @@ fermut show report.json 2
 src/age.py:2
 operator : boundary-shift
 status   : survived
-id       : src/age.py@47:boundary-shift:>=->>
+id       : /home/me/proj/src/age.py@47:boundary-shift:>=->>
 mutation : `>=` → `>`
 
 --- src/age.py (original)

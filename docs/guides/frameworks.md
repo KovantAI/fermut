@@ -7,9 +7,9 @@ what we ran to find out, and the settings to use.
 
 | Framework / plugin | Verdict | Use |
 |---|---|---|
-| [Django / pytest-django](#django) | Works, both modes | Nothing for migrations (skipped by default); macOS + Postgres: `PGGSSENCMODE=disable` |
+| [Django / pytest-django](#django) | Works, both modes | Nothing (migrations skipped by default; fermut sets `PGGSSENCMODE=disable` on macOS) |
 | [Flask (app factory)](#flask) | Works, both modes | Nothing; dirs the app creates on every start are fine |
-| [FastAPI / Starlette `TestClient`, anyio](#fastapi) | Works, both modes | Fix order-dependent tests, or `--no-smart-order` with `--no-schemata` |
+| [FastAPI / Starlette `TestClient`, anyio](#fastapi) | Works, both modes | Fix order-dependent tests; until then keep schemata on |
 | [pytest-asyncio](#pytest-asyncio) | Forks work | Prefer `tmp_path` for files tests write ([below](#tests-that-write-into-the-repo)) |
 | [trio](#trio) | Works, both modes | Pass the suite's own plugin flags as usual |
 | [C extensions](#c-extensions) | Works, both modes | Build the extension in place before `fermut coverage` and `fermut run` |
@@ -51,8 +51,9 @@ the other rows weren't checked in.
 ## Django / pytest-django { #django }
 
 - **Test database.** pytest-django builds the test DB in a session fixture.
-  Under schemata, fermut builds an in-memory SQLite test DB once in the
-  template, and every fork gets its own copy. healthchecks: 839 s instead
+  If every test DB is in-memory SQLite (the default for an SQLite
+  `DATABASES` entry without `TEST.NAME`), fermut builds it once in the
+  schemata template, and every fork gets its own copy. healthchecks: 839 s instead
   of 1249 s spawning, 0 diffs on 9341 mutants. That run predates the
   default migrations skip, so it includes the migrations (below); it isn't
   comparable to the [benchmarks](../reference/benchmarks.md#application-repos-healthchecks-and-flaskbb)
@@ -62,10 +63,11 @@ the other rows weren't checked in.
   so `--jobs > 1` doesn't share one database. Expect about a second per
   mutant for the DB build. `--nomigrations` cuts that further, but it
   builds the schema from your models and skips your migrations.
-- **macOS + Postgres.** libpq's GSSAPI setup crashes in forked children.
-  fermut detects the crashes and runs those mutants the normal way, so
-  verdicts are right but the forks are wasted. `export PGGSSENCMODE=disable`
-  stops the crashes.
+- **macOS + Postgres.** libpq's GSSAPI setup crashes in forked children, so
+  fermut starts the schemata template with `PGGSSENCMODE=disable` (test
+  databases don't need GSS encryption). A value you export wins; if you
+  export another one and forks crash, fermut runs those mutants the normal
+  way, so verdicts stay right but the forks are wasted.
 - **Migrations.** fermut skips Django migrations (`migrations/0001_*.py`
   in a package) and Alembic revisions (`versions/*.py` next to `env.py`) by
   default; they show as `migrations` in the run summary. In healthchecks
@@ -123,9 +125,11 @@ the same test lists fail in a plain pytest run.
   and fermut runs the mutant again in coverage order, close to the suite's
   own. On a 10 % sample of fastapi this changed 8 verdicts, all to what a
   run in collection order gives.
-- **`--no-schemata`** has no such check, so an order-dependent test can
-  record a kill that isn't the mutant's. `--no-smart-order` avoids that but
-  isn't a cure: one fastapi test,
+- **`--no-schemata`** checks kills the same way but doesn't retry in
+  another order: a kill whose tests also fail with no mutant becomes an
+  [`error`](../reference/troubleshooting/errored-outcomes.md), so it drops
+  out of the score instead of counting as detected. `--no-smart-order`
+  avoids that but isn't a cure: one fastapi test,
   `test_exception_is_logged_once_with_trace_context`, catches 61 mutants
   only when it runs first.
 
@@ -246,7 +250,9 @@ the clean tree, not as leftovers: an app that creates its instance or
 upload dirs on every start (Flask's `create_app`, above) is fine in both
 modes.
 
-Under schemata all forks share one mirror, which can't be put back while
-other forks run. Once a kill leaves it changed, the rest of the mutants
-run the normal way: verdicts stay right, the fork speedup is lost. Use
-`tmp_path` (or `tmp_path_factory`) for anything a test writes.
+Under schemata all forks share one mirror. When a kill leaves it changed,
+fermut waits for running forks, puts it back and keeps forking; after three
+restores, or when a schematized source changed, the rest of the mutants run
+the normal way: verdicts stay right, the fork speedup is lost (see
+[Files tests leave behind](../reference/cli/run-schemata.md#files-left-behind)).
+Use `tmp_path` (or `tmp_path_factory`) for anything a test writes.

@@ -64,8 +64,13 @@ fermut init                     # detect source/tests/runner, write fermut.toml
 fermut baseline                 # where you stand: checks the env, builds .coverage,
                                 # line coverage vs a sampled mutation score + worst files
 fermut run src/ --tests tests/  # full mutation report (add -q to silence progress logs)
-fermut next                     # the survivor worth a test first
+fermut show                     # list survivors; `fermut show 3` prints one as a diff
+# ...write a test that fails on that diff, then:
+fermut coverage                 # refresh per-test coverage after editing tests
+fermut run src/ --tests tests/  # re-run: cached verdicts are reused, the score goes up
 ```
+
+`fermut next` ranks survivors for an agent (JSON; `--format human` to read it).
 
 For a CI gate, generate the opinionated profile instead — diff-only +
 coverage + a narrow operator set, tuned to fail fast on pull requests:

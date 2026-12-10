@@ -70,7 +70,7 @@ fermut explain .fermut/last.json 14 --tests tests --coverage .coverage
 src/calculator.py:14
 operator : boundary-shift
 status   : survived
-id       : src/calculator.py@216:boundary-shift:<=-><
+id       : /home/me/proj/src/calculator.py@216:boundary-shift:<=-><
 mutation : `<=` → `<`
 
 source:

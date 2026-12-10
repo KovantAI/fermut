@@ -34,9 +34,10 @@ guide or reference page.
   libraries ([benchmarks](../reference/benchmarks.md#ty-filter)).
 - **Per-mutant result cache.** Keyed on `(mutant.id, ast_hash(file), scope)`.
   Any code change to a file invalidates every mutant in that file (the
-  AST hash changes). Whitespace/comment edits keep the AST hash, but the
-  id embeds the mutant's byte offset, so mutants below such an edit
-  still miss; only mutants above it keep their hits. `scope` covers the run-shape inputs that change the
+  AST hash changes). Whitespace/comment edits keep the AST hash, and the
+  cache locates each mutant by its offset within its function, so only
+  mutants below such an edit in the same function (or below it at module
+  level) miss. `scope` covers the run-shape inputs that change the
   outcome without changing the AST: runner kind (schemata on or off shares
   it), timeout, hypothesis
   seed, pytest args, and the per-mutant test selection set when

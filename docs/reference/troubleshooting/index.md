@@ -4,8 +4,8 @@ The symptoms we see most often. Start with `fermut doctor --strict`
 — it catches most of these automatically.
 
 - **[Errored outcomes](errored-outcomes.md)** — many mutants come
-  back `errored`. Usually test-suite side-effects on the source
-  tree.
+  back `error`. Usually an order-dependent or flaky test, or coverage
+  naming tests pytest no longer collects.
 - **[Timeouts](timeouts.md)** — many mutants `timed_out`. Loop
   mutants or slow fixtures.
 - **[Phantom survivors](phantom-survivors.md)** — survivor doesn't

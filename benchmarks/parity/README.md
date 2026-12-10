@@ -11,14 +11,18 @@ Published results + interpretation: `docs/reference/parity.md`.
 | script | purpose |
 |---|---|
 | `extract_mutmut.py` | Pull per-mutant `{status, file, before/after line}` from a finished mutmut run. Status from `mutants/**/*.py.meta` `exit_code_by_key` (0=survived, 1=killed, 33=no-test→dropped); diffs via `mutmut show`. Fans out, caches to JSON. |
-| `compare.py` | Detection comparison. Matches on **line content** (mutmut's trampoline shifts line numbers). Reports exact-mutation overlap, both-killed/both-survived, and **detection-loss** (mutmut killed / fermut survived). |
+| `compare.py` | Detection comparison. Matches on **source position** (see below); pass the mutmut worktree as the 4th arg. Reports exact-mutation overlap, both-killed/both-survived, and **detection-loss** (mutmut killed / fermut survived). |
 | `map_operators.py` | Operator-catalogue gap. Classifies each mutmut mutation by kind, reports how many fermut covers (exact / same-line / none = true hole). |
 | `parity_all.py` | Cross-repo driver: generate fermut, extract mutmut, aggregate catalogue holes + detection-loss per repo. Needs Python ≥3.11 (`tomllib`). |
 
 ## Key design points
 
-- **Match on line content, not line number.** mutmut 3.x injects a trampoline
-  that renumbers everything; only the changed line's *text* is stable.
+- **Match on source position.** `mutmut show` diffs the function alone, so its
+  hunk line is an offset from the function's first line (leading comments,
+  else first decorator, else `def`). `compare.mutmut_line` adds it to the
+  function's start in the mutmut worktree (the id `x_<fn>` / `xǁ<Cls>ǁ<meth>`
+  names it) and checks the text matches. Unplaceable mutants fall back to
+  line-text matching, counted apart (`detection_loss_text_match`, `unpinned`).
 - **Catalogue (generation) vs detection (execution).** The catalogue gap uses
   *all* fermut mutants including coverage-`skipped` (they were still generated) —
   `load_fermut(..., include_skipped=True)`. Detection-loss uses only executed

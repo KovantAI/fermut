@@ -7,11 +7,10 @@ from mutmut to fermut, do I lose detection?** It is the cross-tool comparison
 
 Short answer, measured on four repos (re-run 2026-12-10, fermut 0.9.2):
 **fermut's operators produce a mutation on ~99% of the source lines mutmut
-mutates.** Of the 3,073 mutations both tools generate identically and both
-ran, mutmut kills 2 that fermut lets survive on a line we can match
-unambiguously; one is a real fermut test-selection gap (below), one is
-unconfirmed. Another 37 can't be matched unambiguously; in 33 of them fermut
-kills the same edit on another identical line.
+mutates.** Of the 3,019 mutations both tools generate at the same place and
+both ran, mutmut kills 5 that fermut lets survive. Three are real fermut
+test-selection gaps (below); the other two survive typer's whole suite when
+re-run, so mutmut's kill doesn't reproduce.
 
 ## What is (and isn't) being claimed
 
@@ -27,7 +26,7 @@ case-swaps). The decision-relevant measures are:
    ignores coverage filtering — it asks what fermut's operators *can* express,
    not what a given run executed.
 2. **Detection-loss (execution).** Among mutations *both* tools generate
-   identically (same file + before/after source line) and both *executed*, are
+   identically (same file, source line and mutated line) and both *executed*, are
    there cases mutmut **killed** but fermut reported **survived**? Those are the
    real "switching loses you a caught bug" cases.
 
@@ -37,40 +36,43 @@ Four repos with a completed mutmut 3.x run, fermut generating with
 `--operators classic --parity` (its full catalogue, including the opt-in
 parity operators):
 
-| Repo                  | mutmut mutations | catalogue holes | hole % | both ran | detection-loss (unique line) | ambiguous match |
-|-----------------------|-----------------:|----------------:|-------:|---------:|-----------------------------:|----------------:|
-| pyjwt 2.13.0          |            1,575 |              33 |   2.1% |      391 |                            0 |               0 |
-| markupsafe 3.0.3      |              247 |              12 |   4.9% |       58 |                            1 |               0 |
-| more-itertools 10.5.0 |            3,512 |              18 |   0.5% |    1,769 |                            0 |              10 |
-| typer 0.26.7          |            1,832 |              15 |   0.8% |      855 |                            1 |              27 |
-| **total**             |        **7,166** |          **78** | **1.1%** |  **3,073** |                        **2** |          **37** |
+| Repo                  | mutmut mutations | catalogue holes | hole % | both ran | detection-loss | reproduced |
+|-----------------------|-----------------:|----------------:|-------:|---------:|---------------:|-----------:|
+| pyjwt 2.13.0          |            1,575 |              34 |   2.2% |      384 |              0 |          0 |
+| markupsafe 3.0.3      |              247 |              12 |   4.9% |       58 |              1 |          1 |
+| more-itertools 10.5.0 |            3,512 |              18 |   0.5% |    1,748 |              0 |          0 |
+| typer 0.26.7          |            1,832 |              15 |   0.8% |      829 |              4 |          2 |
+| **total**             |        **7,166** |          **79** | **1.1%** |  **3,019** |          **5** |      **3** |
 
 **Both ran** is the denominator for detection: mutations both tools generate
-identically (same file, same before and after line) and both executed. It is
+identically (same file, same source line, same mutated line) and both executed. It is
 a minority of each tool's mutants because the catalogues differ (fermut
 generates 2.4–4.2× as many as mutmut, and often mutates the same line differently).
 
-**Detection-loss** counts mutations mutmut killed and fermut let survive:
+**Detection-loss** counts mutations mutmut killed and fermut let survive.
+**Reproduced** counts those the whole test suite still kills when the mutant is
+applied by hand (2026-12-10):
 
-- **Unique line**: the mutated line's text occurs once in its file, so the
-  match is certain. Two cases:
-    - markupsafe `Markup.splitlines(keepends: bool = False)`, default flipped
-      to `True`: **a real fermut gap.** A default value is evaluated when the
-      module is imported, so per-test coverage credits that line to import
-      time, and fermut selects only a test that re-imports the module, not
-      `test_splitting`, which calls `splitlines()` and kills the mutant when
-      every test runs. Mutants in default arguments can be under-tested the
-      same way elsewhere.
-    - typer `possible_names[0][1].replace("-", "_")` → `"XX_XX"` (an opt-in
-      `--parity` operator): **unconfirmed.** It survives the coverage-selected
-      tests; a run of the whole suite timed out instead of finishing.
-- **Ambiguous match**: the line's text occurs more than once in its file
-  (`continue`, `index += c`, `self.rich_help_panel = rich_help_panel`), so a
-  mutmut kill at one occurrence can be paired with a fermut survivor at
-  another. In 33 of the 37, fermut kills the same edit at another
-  occurrence. They are listed for completeness, not counted as losses.
+- markupsafe `Markup.splitlines(keepends: bool = False)`, default flipped
+  to `True`: **a real fermut gap.** A default value is evaluated when the
+  module is imported, so per-test coverage credits that line to import
+  time, and fermut selects only a test that re-imports the module, not
+  `test_splitting`, which calls `splitlines()` and kills the mutant when
+  every test runs. Mutants in default arguments can be under-tested the
+  same way elsewhere.
+- typer `get_click_param`, `shell_complete=parameter_info.shell_complete` →
+  `None` and `get_param_completion(parameter_info.autocompletion)` →
+  `get_param_completion(None)`: **real fermut gaps.** The tests that kill
+  them (`test_completion_argument`, `test_completion_option_argument`) run
+  the code in a subprocess, which per-test coverage doesn't attribute to the
+  test, so fermut never selects them.
+- typer `possible_names[0][1].replace("-", "_")` → `"XX_XX"` (an opt-in
+  `--parity` operator) and `complete_var=complete_var` → `None`: **not
+  reproduced.** typer's whole suite passes with either mutant applied, so
+  mutmut's kill can't be confirmed (its run can't be re-checked; see
+  Caveats).
 
-The 78 catalogue holes are edge cases, not categories:
+The 79 catalogue holes are edge cases, not categories:
 
 - **32 string case-swaps** (`"Foo"`→`"FOO"`/`"foo"`) fermut skips: docstrings,
   all-caps/all-lower strings (the swap is a no-op), and backslash-escaped
@@ -78,7 +80,7 @@ The 78 catalogue holes are edge cases, not categories:
 - **13 blanket *expression→None*** on bare names and deeply nested
   subexpressions that fermut's `expr-to-none` (call result / attribute /
   subscript) doesn't reach.
-- **8 string-sentinel** edge cases: implicit string concatenation and
+- **9 string-sentinel** edge cases: implicit string concatenation and
   multiline strings.
 - **About 25 one-off rows**, most of them deprecation-warning strings.
 
@@ -93,13 +95,19 @@ This comparison drove three catalogue additions (see [operators](operators/index
 
 It also surfaced and fixed a real correctness bug: a stale-`.pyc` race in the
 per-worker mirror that produced **nondeterministic false survivors**. The
-2026-12-10 re-run found the default-argument selection gap above.
+2026-12-10 re-run found the default-argument and subprocess-test selection
+gaps above.
 
 ## Method
 
-The comparison aligns on **source-line content**, not line numbers — mutmut 3.x
-injects a trampoline that shifts every line number, so only the *text* of the
-changed line is stable across both tools' working copies.
+The comparison aligns on **source position**. `mutmut show` diffs the mutated
+function alone, so its line number is an offset into the function; the
+harness adds it to the function's first line in the original source (the
+mutant id names the function) and checks the text there matches. fermut's
+line comes from the mutant's byte range. Mutations match on file, line and
+mutated line text, so a line whose text repeats in a file still pairs with
+the right occurrence. All 7,166 mutmut mutants are placed this way; if one
+can't be, the harness falls back to matching on line text and flags it.
 
 - mutmut per-mutant status comes from the `exit_code_by_key` maps in
   `mutants/**/*.py.meta` (0 = survived, 1 = killed, 33 = no-test → excluded), and
@@ -138,8 +146,5 @@ lands in `parity_all.json`, which is committed next to the scripts.
 - **One mutmut run per repo.** The mutmut verdicts are from a single earlier
   run whose environment is gone, so they can't be re-checked; a mutmut kill
   that was flaky would show here as a fermut loss.
-- **Line-content matching is a heuristic.** mutmut's trampoline renumbers
-  lines, so the harness matches on line text, and a line whose text repeats in
-  a file can't be matched for certain: hence the *ambiguous match* column.
 - mutmut runs use its default invocation (no `type_check_command`) for an
   apples-to-apples comparison.

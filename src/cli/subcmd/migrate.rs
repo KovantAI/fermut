@@ -698,11 +698,18 @@ fn render_fermut_body(c: &FermutConfig) -> String {
 
 /// Rewrite `# pragma: no mutate` → `# fermut: ignore` in every `.py` file
 /// under `root`; the mutmut 3 region forms `… block` / `start` / `end` become
-/// `# fermut: ignore-block` / `ignore-start` / `ignore-end`. Returns the list of (path, replacement-count) pairs that
+/// `# fermut: ignore-block` / `ignore-start` / `ignore-end`. mutmut also
+/// honors `no mutate` inside a combined list (`# pragma: no cover, no
+/// mutate`); the other items stay a pragma after the marker: `# fermut:
+/// ignore  # pragma: no cover`. The marker must lead: a comment runs to the
+/// end of the line, and fermut only reads a marker at its start. Returns the list of (path, replacement-count) pairs that
 /// changed. In `--dry-run` the files are not written.
 fn rewrite_pragmas(root: &Path, dry_run: bool) -> Result<Vec<(PathBuf, usize)>> {
-    let pragma = regex::Regex::new(r"# pragma: no mutate(?:[: \t]+(block|start|end)\b)?")
-        .expect("static regex");
+    // `pre` / `post`: the other comma-separated pragma items around `no mutate`.
+    let pragma = regex::Regex::new(
+        r"# pragma:[ \t]*(?P<pre>(?:[^#\n,]*,[ \t]*)*)no mutate(?:[: \t]+(?P<form>block|start|end)\b)?(?P<post>(?:[ \t]*,[^#\n,]*)*)",
+    )
+    .expect("static regex");
     let mut touched = Vec::new();
     if !root.exists() {
         return Ok(touched);
@@ -729,13 +736,30 @@ fn rewrite_pragmas(root: &Path, dry_run: bool) -> Result<Vec<(PathBuf, usize)>> 
             // a Python pragma comment that we'd recognize anyway.
             Err(_) => continue,
         };
-        if !text.contains("# pragma: no mutate") {
+        if !text.contains("no mutate") {
             continue;
         }
         let n = pragma.find_iter(&text).count();
-        let next = pragma.replace_all(&text, |c: &regex::Captures| match c.get(1) {
-            Some(form) => format!("# fermut: ignore-{}", form.as_str()),
-            None => "# fermut: ignore".to_string(),
+        if n == 0 {
+            continue;
+        }
+        let next = pragma.replace_all(&text, |c: &regex::Captures| {
+            let marker = match c.name("form") {
+                Some(form) => format!("# fermut: ignore-{}", form.as_str()),
+                None => "# fermut: ignore".to_string(),
+            };
+            let rest: Vec<&str> = [c.name("pre"), c.name("post")]
+                .into_iter()
+                .flatten()
+                .flat_map(|m| m.as_str().split(','))
+                .map(str::trim)
+                .filter(|item| !item.is_empty())
+                .collect();
+            if rest.is_empty() {
+                marker
+            } else {
+                format!("{marker}  # pragma: {}", rest.join(", "))
+            }
         });
         if !dry_run {
             fs::write(entry.path(), next.as_bytes())
@@ -1077,6 +1101,29 @@ y = 2
             "# fermut: ignore-start\nx = 1\n# fermut: ignore-end\n\
              if x:  # fermut: ignore-block\n    y = 2  # fermut: ignore\n\
              z = 3  # fermut: ignore blocked\n"
+        );
+    }
+
+    #[test]
+    fn pragma_rewrite_keeps_other_items_of_a_combined_pragma() {
+        let tmp = tempdir().unwrap();
+        let a = tmp.path().join("a.py");
+        fs::write(
+            &a,
+            "x = 1  # pragma: no cover, no mutate\n\
+             y = 2  # pragma: no mutate, no cover\n\
+             # pragma: no branch, no mutate start\n\
+             z = 3  # pragma: no cover\n",
+        )
+        .unwrap();
+        let touched = rewrite_pragmas(tmp.path(), false).unwrap();
+        assert_eq!(touched[0].1, 3);
+        assert_eq!(
+            fs::read_to_string(&a).unwrap(),
+            "x = 1  # fermut: ignore  # pragma: no cover\n\
+             y = 2  # fermut: ignore  # pragma: no cover\n\
+             # fermut: ignore-start  # pragma: no branch\n\
+             z = 3  # pragma: no cover\n"
         );
     }
 

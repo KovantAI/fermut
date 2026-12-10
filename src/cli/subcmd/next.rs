@@ -184,10 +184,14 @@ pub(crate) fn rank_report(
     // `coverage` filter, never `Survived`). If no coverage skip is present the
     // run likely had no coverage data, so a "high ease" survivor might sit on
     // an unexecuted line and need a brand-new test, not just an assertion.
-    let coverage_selected = report
-        .outcomes
-        .iter()
-        .any(|o| matches!(o, MutantOutcome::Skipped { filter, .. } if filter == "coverage" || filter == crate::filter::coverage::SELECTION_FILTER));
+    // Reports from before `coverage_selection` fall back to a guess: any
+    // coverage skip means coverage was loaded (a fully covered run has none).
+    let coverage_selected = report.coverage_selection.unwrap_or_else(|| {
+        report
+            .outcomes
+            .iter()
+            .any(|o| matches!(o, MutantOutcome::Skipped { filter, .. } if filter == "coverage" || filter == crate::filter::coverage::SELECTION_FILTER))
+    });
 
     let mut entries = rank(&survivors, denom);
     for e in &mut entries {
@@ -767,6 +771,25 @@ mod tests {
             MutantOutcome::survived(mutant("a.py", 10, Operator::BoundaryShift, 1)),
             MutantOutcome::skipped(mutant("a.py", 40, Operator::BoundaryShift, 9), "coverage"),
         ]);
+        let (shown, _) = rank_report(&report, None, None);
+        assert!(shown[0].coverage_selected);
+    }
+
+    #[test]
+    fn recorded_coverage_selection_wins_over_the_skip_guess() {
+        // Fully covered run: coverage loaded, no coverage skip at all.
+        let mut report = Report::new(vec![MutantOutcome::survived(mutant(
+            "a.py",
+            10,
+            Operator::BoundaryShift,
+            1,
+        ))]);
+        report.coverage_selection = Some(true);
+        // Survives a JSON round trip, as `next` reads it from disk.
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("r.json");
+        report.write_json(&path).unwrap();
+        let report = crate::report::load(&path).unwrap();
         let (shown, _) = rank_report(&report, None, None);
         assert!(shown[0].coverage_selected);
     }

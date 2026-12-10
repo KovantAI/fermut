@@ -155,11 +155,11 @@ enum PackageManager {
 impl PackageManager {
     fn install_coverage_cmd(self) -> &'static str {
         match self {
-            Self::Uv => "uv add --dev coverage",
-            Self::Poetry => "poetry add --group dev coverage",
-            Self::Pdm => "pdm add -dG dev coverage",
-            Self::Pipenv => "pipenv install --dev coverage",
-            Self::Pip => "pip install coverage",
+            Self::Uv => "uv add --dev pytest-cov",
+            Self::Poetry => "poetry add --group dev pytest-cov",
+            Self::Pdm => "pdm add -dG dev pytest-cov",
+            Self::Pipenv => "pipenv install --dev pytest-cov",
+            Self::Pip => "pip install pytest-cov",
         }
     }
 }
@@ -274,7 +274,7 @@ fn print_next_steps(detection: &Detection, wire_coverage: bool) {
     }
     if wire_coverage {
         println!(
-            "  - generate coverage with per-test contexts before each run:\n      COVERAGE_CORE=ctrace pytest --cov=src --cov-context=test\n    (writes `.coverage`, which fermut reads directly — no `coverage json` export needed;\n     requires pytest-cov; `coverage run --context=LABEL` won't produce per-test contexts)"
+            "  - build per-test coverage once:  fermut coverage\n    (writes `.coverage`; `fermut run` refreshes it when tests or sources change; needs pytest-cov)"
         );
         if detection.coverage == CoverageDetection::Absent {
             println!(

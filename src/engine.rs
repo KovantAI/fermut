@@ -681,6 +681,7 @@ fn persist(
     report.dominator_score = dominator_score(cfg, &report.outcomes);
     report.config_hash = Some(crate::history::universe_hash(cfg));
     report.duration_ms = u64::try_from(started.elapsed().as_millis()).ok();
+    report.coverage_selection = Some(cfg.coverage.is_some());
 
     let entry = if cfg.history {
         let hash = crate::history::config_hash(cfg);

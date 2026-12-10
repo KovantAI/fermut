@@ -496,6 +496,11 @@ pub struct Report {
     /// Empty for a single-project report.
     #[serde(default)]
     pub projects: Vec<ProjectSummary>,
+    /// Whether the run loaded per-test coverage, so uncovered mutants were
+    /// skipped and every survivor sits on a line some test executes. `None` on
+    /// reports from before this field.
+    #[serde(default)]
+    pub coverage_selection: Option<bool>,
 }
 
 // Hand-written so JSON output carries a derived `summary` object alongside
@@ -515,6 +520,8 @@ impl Serialize for Report {
             duration_ms: Option<u64>,
             #[serde(skip_serializing_if = "<[_]>::is_empty")]
             projects: &'a [ProjectSummary],
+            #[serde(skip_serializing_if = "Option::is_none")]
+            coverage_selection: Option<bool>,
             outcomes: &'a [MutantOutcome],
         }
         View {
@@ -523,6 +530,7 @@ impl Serialize for Report {
             config_hash: self.config_hash.as_deref(),
             duration_ms: self.duration_ms,
             projects: &self.projects,
+            coverage_selection: self.coverage_selection,
             outcomes: &self.outcomes,
         }
         .serialize(serializer)
@@ -540,6 +548,7 @@ impl Report {
             config_hash: None,
             duration_ms: None,
             projects: Vec::new(),
+            coverage_selection: None,
         }
     }
 

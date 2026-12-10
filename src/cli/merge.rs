@@ -251,11 +251,13 @@ fn merge_group(inputs: &[PathBuf], expect_shards: Option<u32>) -> Result<Report>
     // mutant universe, so eagerly collecting all N would be an N× blow-up.
     let mut hashes = Vec::with_capacity(inputs.len());
     let mut durations = Vec::with_capacity(inputs.len());
+    let mut coverage = Vec::with_capacity(inputs.len());
     let reports = inputs.iter().map(|path| -> Result<Vec<MutantOutcome>> {
         let report = crate::report::load(path)?;
         shards.add(path, report.shard)?;
         hashes.push(report.config_hash);
         durations.push(report.duration_ms);
+        coverage.push(report.coverage_selection);
         Ok(report.outcomes)
     });
     let outcomes = combine_outcomes(reports)?;
@@ -265,7 +267,14 @@ fn merge_group(inputs: &[PathBuf], expect_shards: Option<u32>) -> Result<Report>
     // Total work across shards. `None` if any shard predates the field, rather
     // than a sum that silently undercounts.
     merged.duration_ms = durations.into_iter().sum();
+    merged.coverage_selection = any_coverage(&coverage);
     Ok(merged)
+}
+
+/// A merged report used coverage if any input did; `None` when no input
+/// says either way.
+fn any_coverage(inputs: &[Option<bool>]) -> Option<bool> {
+    inputs.iter().flatten().copied().reduce(|a, b| a || b)
 }
 
 /// `(project dir, its input reports)`, in first-seen order.
@@ -319,6 +328,7 @@ fn aggregate(groups: Groups, expect_shards: Option<u32>) -> Result<Report> {
     let mut outcomes = Vec::new();
     let mut projects = Vec::with_capacity(groups.len());
     let mut durations = Vec::with_capacity(groups.len());
+    let mut coverage = Vec::with_capacity(groups.len());
     for (dir, paths) in groups {
         let report =
             merge_group(&paths, expect_shards).with_context(|| format!("project {dir}"))?;
@@ -347,6 +357,7 @@ fn aggregate(groups: Groups, expect_shards: Option<u32>) -> Result<Report> {
             outcomes.push(o);
         }
         durations.push(report.duration_ms);
+        coverage.push(report.coverage_selection);
         projects.push(ProjectSummary {
             dir,
             config_hash: report.config_hash,
@@ -362,6 +373,7 @@ fn aggregate(groups: Groups, expect_shards: Option<u32>) -> Result<Report> {
     let mut merged = Report::new(outcomes);
     merged.config_hash = aggregate_hash(&projects);
     merged.duration_ms = durations.into_iter().sum();
+    merged.coverage_selection = any_coverage(&coverage);
     merged.projects = projects;
     Ok(merged)
 }

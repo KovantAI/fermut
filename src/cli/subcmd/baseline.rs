@@ -176,7 +176,7 @@ pub(crate) fn compute_baseline(args: BaselineArgs) -> Result<BaselineReport> {
     //    full `build_config` path so the filter chain (coverage, excludes,
     //    op allow/deny) matches what `run` would do — only the sample knob
     //    differs.
-    let sample = if args.full {
+    let mut sample = if args.full {
         None
     } else {
         Some(args.sample.unwrap_or(DEFAULT_SAMPLE))
@@ -187,22 +187,35 @@ pub(crate) fn compute_baseline(args: BaselineArgs) -> Result<BaselineReport> {
     if filter.coverage.is_none() && !filter.no_coverage {
         filter.coverage = Some(cov_db.clone());
     }
-    let cfg = build_config(
-        Some(args.path.clone()).filter(|p| p != std::path::Path::new(".")),
-        crate::cli::RunConfigArgs {
-            // engine must NOT append history; we write our own entry below
-            // marked `baseline: true`, else the anchor would be an ordinary,
-            // unmarked run entry.
-            no_history: true,
-            sample,
-            sample_seed: Some(SAMPLE_SEED),
-            filter,
-            ..Default::default()
-        },
-    )?;
+    let config_for = |sample: Option<f64>| {
+        build_config(
+            Some(args.path.clone()).filter(|p| p != std::path::Path::new(".")),
+            crate::cli::RunConfigArgs {
+                // engine must NOT append history; we write our own entry below
+                // marked `baseline: true`, else the anchor would be an ordinary,
+                // unmarked run entry.
+                no_history: true,
+                sample,
+                sample_seed: Some(SAMPLE_SEED),
+                filter: filter.clone(),
+                ..Default::default()
+            },
+        )
+    };
+    let mut cfg = config_for(sample)?;
 
     let started = Instant::now();
-    let (report, _entry) = crate::engine::run(&cfg)?;
+    let (mut report, _entry) = crate::engine::run(&cfg)?;
+    // On a small project the default sample can hold no covered mutant, and a
+    // first command reading N/A looks broken. Test them all instead: few
+    // mutants means a short run, and if nothing is covered the full pass only
+    // skips. An explicit `--sample` is the user's choice and stays.
+    if sample.is_some() && args.sample.is_none() && report.is_scoreless() {
+        tracing::info!("the sample scored no mutant; testing every covered mutant instead");
+        sample = None;
+        cfg = config_for(sample)?;
+        report = crate::engine::run(&cfg)?.0;
+    }
     let elapsed_ms = started.elapsed().as_millis() as u64;
 
     // 4. Anchor the trend graph. Write one history entry flagged

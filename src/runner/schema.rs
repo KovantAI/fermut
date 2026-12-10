@@ -79,6 +79,12 @@ pub(crate) trait SchemaInner: Runner {
     fn record_all(&self) -> bool {
         false
     }
+    /// The tests for `mutant` in the order coverage recorded them, close to
+    /// the suite's own order: no learned or breadth reordering. `None` when
+    /// the selection has no other order to try.
+    fn natural_selection(&self, _mutant: &Arc<Mutant>) -> Option<Vec<String>> {
+        None
+    }
 }
 
 /// How the template runs, fixed when the schema is built.
@@ -136,6 +142,11 @@ impl SchemaInner for PytestRunner {
                     ids
                 }
             })
+    }
+
+    fn natural_selection(&self, mutant: &Arc<Mutant>) -> Option<Vec<String>> {
+        let ctx = self.coverage.as_ref().filter(|_| self.smart_order)?;
+        ctx.tests_for_mutant(mutant).map(<[String]>::to_vec)
     }
 
     /// A failing test (1) or one interrupting the run (2).
@@ -584,7 +595,24 @@ impl<R: SchemaInner> SchemaRunner<R> {
         let schema = self.schema().ok_or(Normal::NoSchema)?;
         let idx = *schema.index.get(&mutant.id).ok_or(Normal::Outside)?;
         let ids = self.inner.selection(mutant, only);
-        self.serve_idx(schema, idx, ids, all)
+        let served = self.serve_idx(schema, idx, ids, all)?;
+        // A kill the same order reproduces with no mutant active: smart
+        // ordering put an order-dependent test after one that breaks it
+        // (fastapi: a module-level `dependency_overrides` test after
+        // another app's). The spawn path would run that order again and
+        // keep the false kill; the suite's own order judges the mutant.
+        if served.unconfirmed && served.status.is_some() && only.is_none() {
+            let again = self
+                .inner
+                .natural_selection(mutant)
+                .and_then(|ids| self.serve_idx(schema, idx, Some(ids), all).ok())
+                .filter(|again| !again.unconfirmed);
+            if let Some(mut again) = again {
+                again.reordered = true;
+                return Ok(again);
+            }
+        }
+        Ok(served)
     }
 
     /// Count a mutant sent down the spawn path, and why.
@@ -1197,7 +1225,7 @@ impl<R: SchemaInner> Runner for SchemaRunner<R> {
                     self.hangs.fetch_add(1, Ordering::Relaxed);
                 }
                 let survived = served.status.and_then(|s| s.code()) == Some(0);
-                if (survived || timed_out) && self.audit_pick(&mutant.id) {
+                if (survived || timed_out) && !served.reordered && self.audit_pick(&mutant.id) {
                     return self.audit_normal(mutant, served);
                 }
                 Ok(self.inner.served_outcome(mutant, &served, true))
@@ -1284,6 +1312,9 @@ pub(crate) struct Served {
     /// A kill or hang that the same tests reproduce with no mutant active:
     /// not the mutant's doing (see [`SchemaRunner::confirm`]).
     unconfirmed: bool,
+    /// Re-run in coverage order after the selected order failed with no
+    /// mutant active; the spawn path can't stand in for it (it reorders).
+    reordered: bool,
 }
 
 #[derive(Deserialize)]
@@ -1576,6 +1607,7 @@ impl Template {
                 .map(|(id, why)| (from_mirror(id), why))
                 .collect(),
             unconfirmed: false,
+            reordered: false,
         })
     }
 }
@@ -1691,6 +1723,7 @@ mod tests {
             ran: Vec::new(),
             why: HashMap::new(),
             unconfirmed: false,
+            reordered: false,
         }
     }
 
@@ -1764,6 +1797,7 @@ mod tests {
         hung.result.unfinished = Some("t.T.test_loops".into());
         let o = r.served_outcome(&m, &hung, true);
         assert_eq!(o.hung_in(), Some("t.T.test_loops"));
+        assert_eq!(r.natural_selection(&m), None, "no other order to retry");
     }
 
     #[test]
@@ -2284,6 +2318,7 @@ done"#
             ran: Vec::new(),
             why: HashMap::new(),
             unconfirmed: false,
+            reordered: false,
         };
         assert!(!usable(&served(libc::SIGSEGV)));
         assert!(!usable(&served(libc::SIGABRT)));
@@ -2372,6 +2407,88 @@ done"#
         let _ = runner.run(&mutant);
         assert_eq!(runner.spawned.load(Ordering::Relaxed), 1);
         assert_eq!(runner.hangs.load(Ordering::Relaxed), 0);
+    }
+
+    /// Smart ordering's kill that the same order reproduces with no mutant
+    /// active is retried in coverage order: a pass there is the verdict
+    /// (no spawn, no audit); a second unconfirmed kill goes to spawn.
+    #[test]
+    fn an_order_broken_kill_is_retried_in_coverage_order() {
+        for (retry, survived) in [
+            (r#"{"status":0}"#, true),
+            (
+                r#"{"status":256,"failed":["tests/t.py::wide"],"ran":["tests/t.py::wide"]}"#,
+                false,
+            ),
+        ] {
+            let tmp = tempfile::tempdir().unwrap();
+            let dir = tmp.path().canonicalize().unwrap();
+            let log = dir.join("requests");
+            // First mutant run kills; the no-mutant run reproduces it; the
+            // second mutant run answers `retry`.
+            let script = format!(
+                r#"echo '{{"ready":true}}'
+while read req; do
+  echo "$req" >> '{log}'
+  idof "$req"; reply '{{"pid":0}}'
+  case "$req" in
+    *'"idx":5'*) if [ -e '{log}.k' ]; then reply '{retry}'; else touch '{log}.k'; reply '{{"status":256,"failed":["tests/t.py::narrow"],"ran":["tests/t.py::narrow"]}}'; fi ;;
+    *) reply '{{"status":256,"failed":["tests/t.py::narrow"]}}' ;;
+  esac
+done"#,
+                log = log.display()
+            );
+            let mut schema = fake_schema(&dir, &script);
+            std::fs::write(dir.join("foo.py"), "a = 1\nb = 2\n").unwrap();
+            std::fs::write(
+                dir.join("coverage.json"),
+                r#"{"files":{"foo.py":{"contexts":{
+                    "1":["tests/t.py::wide|run"],
+                    "2":["tests/t.py::wide|run","tests/t.py::narrow|run"]}}}}"#,
+            )
+            .unwrap();
+            let ctx = crate::filter::coverage::CoverageContexts::from_json(
+                &dir.join("coverage.json"),
+                &dir,
+                &dir,
+            )
+            .unwrap();
+            let mutant = Arc::new(Mutant {
+                file: dir.join("foo.py"),
+                line: 2,
+                stmt_line: 2,
+                ..(*some_mutant()).clone()
+            });
+            let natural = ctx.tests_for_mutant(&mutant).unwrap().to_vec();
+            schema.index.insert(mutant.id.clone(), 5);
+            let mut runner = fake_runner(&dir);
+            runner.inner.coverage = Some(ctx);
+            runner.inner.smart_order = true;
+            assert!(runner.schema.set(Some(schema)).is_ok());
+            runner.first_audited.store(true, Ordering::Relaxed);
+
+            let o = runner.run(&mutant);
+            let requests = std::fs::read_to_string(&log).unwrap();
+            let retried = requests
+                .lines()
+                .filter(|r| r.contains(r#""idx":5"#))
+                .nth(1)
+                .unwrap_or_default();
+            assert!(
+                retried.contains(&serde_json::to_string(&natural).unwrap()),
+                "retried in coverage order: {requests}"
+            );
+            if survived {
+                assert_eq!(o.unwrap().status_label(), "survived");
+                assert_eq!(
+                    runner.spawned.load(Ordering::Relaxed),
+                    0,
+                    "no spawn, no audit"
+                );
+            } else {
+                assert_eq!(runner.spawned.load(Ordering::Relaxed), 1, "spawn judges it");
+            }
+        }
     }
 
     #[test]

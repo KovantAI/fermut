@@ -176,6 +176,12 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
   hung is now killed instead of timed out (both count as detected).
 
 ### Fixed
+- `--schemata`: a kill whose test order fails with no mutant active (an
+  order-dependent test that smart ordering put after one that breaks it) is
+  re-run in a fork in coverage order, close to the suite's own, instead of
+  falling back to a spawned run of the same order, which kept the false kill.
+  fastapi (10 % sample): 8 verdicts change, all to what a natural-order run
+  gives; 423 mutants served from the fork instead of 360.
 - `--runner rstest`: rstest wrote its cache (`.rstest_cache/flakes.json`,
   `durations.json`) into fermut's copy of the project, so every run with a
   failing test changed the copy, fermut restored it and warned each time.

@@ -15,6 +15,14 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
   latest run scored.
 
 ### Changed
+- GitHub Action (`KovantAI/fermut` and `sweep`): `fermut run` now runs the
+  unmutated suite first, so mutant timeouts are sized from it (3 × its time
+  + 5 s) instead of a flat 30 s, and a red suite fails the job. Locally,
+  without cache: more-itertools 269 → 93 s, markupsafe 34 → 12 s, pyjwt
+  47 → 34 s, same scores. `verify-baseline: "false"` restores the old
+  behavior for a suite where one more full run per job costs more.
+
+### Changed
 - The workflow written by `fermut init --with-gha` pins exact versions
   (the fermut release that wrote it, and `pytest-cov==7.1.0`) instead of
   installing the latest: the job holds `GH_TOKEN`.

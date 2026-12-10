@@ -81,33 +81,40 @@ Run fermut:
 fermut run src/ --tests tests/ --json report.json
 ```
 
-Output (paths shortened; fermut prints absolute paths):
+Output (`fermut run` and the `fermut show` listing print paths relative to the current directory):
 
 ```
 SURVIVED  src/age.py:2@47 [boundary-shift] `>=` → `>`
+SURVIVED  src/age.py:2@43 [ror-const] `age >= 18` → `True`
 SURVIVED  src/age.py:2@50 [number-shift] `18` → `19`
 SURVIVED  src/age.py:2@50 [number-shift] `18` → `17`
 SURVIVED  src/age.py:2@50 [number-to-zero] `18` → `0`
 SURVIVED  src/age.py:2@50 [number-to-neg] `18` → `-18`
 
-7 mutants — killed: 1, survived: 5, timeout: 0, skipped: 1 (ty 1), equivalent: 0, errored: 0  | score: 16.7%
+8 mutants — killed: 1, survived: 6, timeout: 0, skipped: 1 (ty 1), equivalent: 0, errored: 0  | score: 14.3%
+noisy operators (survivors ≥ kills): number-shift, boundary-shift, number-to-neg, number-to-zero, ror-const — add to `skip_ops` if their survivors aren't observably wrong
 ```
 
-Seven mutants were generated from one line; one was filtered before
-any test ran (the ty filter proved it type-invalid). Of the six that ran, only
-`compare-op-swap` (`>=` → `<=`) was killed.
+Eight mutants were generated from one line; one was filtered before
+any test ran (the ty filter proved it type-invalid). Of the seven that
+ran, only `ror-equality` (`>=` → `==`) was killed.
 
-Inspect the boundary survivor (`4` is its index in the report):
+The `noisy operators` hint is a whole-run heuristic; with one test it
+flags almost everything. Here the survivors are real gaps, so don't skip
+them — write the missing tests instead.
+
+Inspect the boundary survivor (`2` is its index in the report). The detail
+view prints absolute paths; they're shortened here:
 
 ```sh
-fermut show report.json 4
+fermut show report.json 2
 ```
 
 ```
 src/age.py:2
 operator : boundary-shift
 status   : survived
-id       : src/age.py@47:boundary-shift:>=->>
+id       : /home/me/proj/src/age.py@47:boundary-shift:>=->>
 mutation : `>=` → `>`
 
 --- src/age.py (original)
@@ -121,7 +128,8 @@ mutation : `>=` → `>`
 What the survivors mean: the test only checks `age=25`, where every
 mutant still returns `True`. It never exercises the boundary — neither
 `18` (where `>=` and `>` disagree, and where `18 → 19` flips) nor `17`
-(where `18 → 17`, `18 → 0` and `18 → -18` all wrongly return `True`).
+(where `18 → 17`, `18 → 0`, `18 → -18` and the constant `True` all
+wrongly return `True`).
 That's the gap.
 
 Write the killing test:
@@ -135,11 +143,11 @@ def test_boundary():
 Re-run:
 
 ```
-7 mutants — killed: 6, survived: 0, timeout: 0, skipped: 1 (ty 1), equivalent: 0, errored: 0  | score: 100.0%
+8 mutants — killed: 7, survived: 0, timeout: 0, skipped: 1 (ty 1), equivalent: 0, errored: 0  | score: 100.0%
 ```
 
 The new test pins behaviour on both sides of the boundary. Each
-surviving mutant moves the boundary, so at least one of the two assertions fails on the mutated
+surviving mutant moves or removes the boundary, so at least one of the two assertions fails on the mutated
 code and the mutant is killed. Mutation testing **named** the gap
 (boundary not exercised); two assertions closed it.
 
@@ -194,7 +202,8 @@ A few things to know about the number:
 - **100% is rarely achievable.** Some mutants are *equivalent* — they
   produce code that behaves identically to the original even though
   the source looks different (e.g. `x + 0` → `x - 0`). Equivalent mutants
-  are noise; they reduce the achievable ceiling.
+  are noise; they reduce the achievable ceiling. fermut drops only the
+  bytecode-identical ones automatically; `x + 0`-style ones stay survivors.
 - **The right target depends on your domain.** Auth/financial code
   benefits from ≥ 95%. A glue layer that mostly forwards calls might
   plateau at 70% because most of its lines are trivial passthroughs that
@@ -214,7 +223,7 @@ Quick-reference table. Full alphabetical lookup in
 | [Mutant](glossary.md#mutant)       | One specific application of an operator to one specific source location.                                   |
 | [Survived](glossary.md#survived)     | The mutant changed observable behavior, but the test suite passed anyway. **What you want fewer of.**     |
 | [Killed](glossary.md#killed)       | The mutant changed behavior, and the test suite caught it. **What you want more of.**                     |
-| [Timed out](glossary.md#timed-out)    | pytest ran longer than `--timeout` against this mutant. Usually means the mutant introduced an infinite loop. Counted as killed for scoring purposes. |
+| [Timed out](glossary.md#timed-out)    | pytest ran past the per-mutant limit, `min(--timeout, 3 × baseline + 5 s)` by default. Usually means the mutant introduced an infinite loop. Counted as killed for scoring purposes. |
 | [Skipped](glossary.md#skipped)      | A filter (ty, ruff, coverage, diff-only, sample, ops allowlist) refused this mutant before pytest ran. Not counted toward the score. (Inline-ignored mutants are never generated.) |
 | [Errored](glossary.md#errored)      | pytest crashed in a non-test-failure way (collection error, import error). Investigated, but not counted toward the score. |
 | [Equivalent](glossary.md#equivalent-mutant)   | A mutant that produces semantically identical code. A layered detector (AST patterns + CPython bytecode by default) auto-promotes provably-equivalent survivors to the `equivalent` outcome and drops them from the score; likely-equivalent ones stay plain survivors. |
@@ -239,6 +248,7 @@ Order is cheap → expensive:
 | sample         | in-memory   | Random subset via `--sample <ratio>`                               |
 | diff-only / since | git read | Drop mutants on lines unchanged since the base: the merge-base for `--diff-only`, the given commit or date for `--since` (working tree, so uncommitted edits count) |
 | coverage       | file read   | Drop mutants on lines no test executes (per-test contexts required) |
+| selection      | in-memory   | Under `--select-tests`, drop mutants covered only by tests outside the selection |
 | ruff           | subprocess  | Drop mutants that introduce new ruff lints (optional)              |
 | ty             | in-process  | Drop mutants that introduce new ty diagnostics (embedded checker; subprocess fallback) |
 | tce            | subprocess  | Drop mutants whose bytecode is identical to the original (optional, `--tce`) |
@@ -276,9 +286,10 @@ there's no kill history yet, and pytest's `-x` stops at the first kill.
 See the [project issues on GitHub](https://github.com/KovantAI/fermut/issues)
 for current status + the [roadmap](../roadmap.md) for what's planned.
 
-Equivalent-mutant detection — `x + 0 == x - 0` style trivial mutants
-— used to be on this list. It now ships on by default: survivors whose
-compiled bytecode is identical to the original are auto-promoted to the
-`equivalent` outcome and dropped from the score denominator
-(`--no-equiv-detect` turns it off). See
+Equivalent-mutant detection used to be on this list. It now ships on
+by default: survivors whose compiled bytecode is identical to the
+original are auto-promoted to the `equivalent` outcome and dropped from
+the score denominator (`--no-equiv-detect` turns it off). Pattern-matched
+identities like `x + 0` → `x - 0` compile differently, so they are only
+flagged as likely-equivalent and stay survivors. See
 **[equivalent-mutants guide](../guides/equivalent-mutants.md)**.

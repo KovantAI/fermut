@@ -106,12 +106,7 @@ impl RepoSize {
             Self::Small => None,
             Self::Medium => None,
             // Large repos: PR-gate subset keeps wall-clock reasonable.
-            Self::Large => Some(vec![
-                "arith-op-swap",
-                "compare-op-swap",
-                "boundary-shift",
-                "return-value-to-none",
-            ]),
+            Self::Large => Some(PR_GATE_OPS.to_vec()),
         }
     }
 }
@@ -539,6 +534,22 @@ fn profile_timeout(profile: Option<Profile>) -> u64 {
     }
 }
 
+/// PR-gate operator subset (pr-gate profile, and the default for large
+/// repos). Carries the minimal profile's dominators (`ror-*`, `bool-*`) too:
+/// without them, an allowlist under the default `minimal` profile would keep
+/// only `boundary-shift` at an ordering compare and nothing at `and`/`or`.
+const PR_GATE_OPS: &[&str] = &[
+    "arith-op-swap",
+    "compare-op-swap",
+    "boundary-shift",
+    "ror-equality",
+    "ror-const",
+    "bool-op-swap",
+    "bool-operand-drop",
+    "bool-const",
+    "return-value-to-none",
+];
+
 fn write_profile_keys(out: &mut String, p: Profile, hypothesis: bool) {
     match p {
         Profile::PrGate => {
@@ -546,15 +557,7 @@ fn write_profile_keys(out: &mut String, p: Profile, hypothesis: bool) {
             if hypothesis {
                 out.push_str("hypothesis_seed = 12345\n");
             }
-            write_ops(
-                out,
-                &[
-                    "arith-op-swap",
-                    "compare-op-swap",
-                    "boundary-shift",
-                    "return-value-to-none",
-                ],
-            );
+            write_ops(out, PR_GATE_OPS);
         }
         Profile::Nightly => {
             out.push_str("experimental = true\n");
@@ -889,7 +892,9 @@ mod tests {
         d.ty_available = false;
         d.py_file_count = 5_000;
         let body = render_config(&d, false, None);
-        assert!(body.contains("ops = [\"arith-op-swap\""));
+        for op in PR_GATE_OPS {
+            assert!(body.contains(&format!("\"{op}\"")), "missing {op}");
+        }
         assert!(!body.contains("tests = "));
     }
 
@@ -1179,6 +1184,17 @@ mod tests {
             list_profiles: false,
             dry_run: false,
         }
+    }
+
+    #[test]
+    fn gha_template_pins_this_fermut_version() {
+        // The workflow holds GH_TOKEN, so it installs an exact fermut; a
+        // version bump must move this pin too.
+        let pin = format!("uv tool install fermut=={}", env!("CARGO_PKG_VERSION"));
+        assert!(
+            GHA_PR_GATE.contains(&pin),
+            "pr-gate.yml must contain `{pin}`"
+        );
     }
 
     #[test]
@@ -1514,11 +1530,18 @@ mod tests {
     }
 
     #[test]
-    fn render_config_large_repo_gets_op_subset() {
-        let mut d = fake_detection();
-        d.py_file_count = 1000;
-        let body = render_config(&d, false, None);
-        assert!(body.contains("ops = [\"arith-op-swap\""));
+    fn pr_gate_ops_keep_every_minimal_dominator() {
+        use crate::mutator::Operator;
+        for name in PR_GATE_OPS {
+            assert!(Operator::from_name(name).is_some(), "unknown op {name}");
+        }
+        for op in Operator::all().iter().filter(|o| o.is_minimal_only()) {
+            assert!(PR_GATE_OPS.contains(&op.name()), "missing {}", op.name());
+        }
+        // `minimal` keeps these for `<` → `<=` and for `==` / `is` / `in` / chained compares.
+        for name in ["boundary-shift", "compare-op-swap"] {
+            assert!(PR_GATE_OPS.contains(&name), "missing {name}");
+        }
     }
 
     #[test]

@@ -14,6 +14,22 @@ That's the fastest path to seeing whether fermut earns its keep on your
 codebase. Once you're convinced, **[Rolling out to a team](../guides/projects.md)**
 covers the team rollout (baseline → measure-only CI → gate → tighten).
 
+The whole loop at a glance; each step is explained below:
+
+```sh
+fermut init                      # write fermut.toml
+fermut baseline                  # check the env, build .coverage, sample a score
+fermut run src/ --tests tests/   # full mutation report
+fermut show                      # list survivors; `fermut show 3` prints one as a diff
+# ...write a test that fails on that diff, then:
+fermut coverage                  # refresh per-test coverage: tests changed
+fermut run src/ --tests tests/   # re-run; cached verdicts are reused
+```
+
+Skip `fermut coverage` after editing tests and the re-run can still select
+tests from the old coverage, so the new test may not run against the
+mutant it kills.
+
 ## 1. Initialize the project
 
 `fermut init` walks up from the current directory to find the project root
@@ -84,7 +100,9 @@ with the most survivors:
 The gap between the two numbers is the point: covered lines whose
 behavior no test checks. The run is logged as run zero in the
 [trend](#5-watch-the-trend). `--full` gives the exact score instead of
-the 10% sample. See [`fermut baseline`](../reference/cli/baseline.md).
+the 10% sample. On a small project the sample can hold no mutants at all,
+and the score reads `N/A`: run `fermut baseline --full`. See
+[`fermut baseline`](../reference/cli/baseline.md).
 
 The rest of this section does the same by hand with a full
 `fermut run`, which you need for the per-survivor report in step 3.
@@ -164,8 +182,8 @@ warm, [measured together](../reference/benchmarks.md#warm-and-loop-runs-the-incr
 Output — a line per survivor/timeout/error, then a one-line summary:
 
 ```
-SURVIVED  src/auth.py:42@1187 [boundary-shift] `age >= 18` → `age > 18`
-TIMEOUT   src/slow.py:88@2304 [arith-op-swap] `n * 2` → `n / 2`
+SURVIVED  src/auth.py:42@1187 [boundary-shift] `>=` → `>`
+TIMEOUT   src/slow.py:88@2306 [arith-op-swap] `*` → `/`
 
 152 mutants — killed: 140, survived: 8, timeout: 1, skipped: 3 (coverage 3), equivalent: 0, errored: 0  | score: 94.6%
 ```
@@ -195,14 +213,15 @@ slots into CI as a gate later. For now, ignore it.
 
 The most common surprises, in roughly the order people hit them:
 
-- **Lots of `errored` outcomes.** Usually means your tests have
-  side effects on the source tree — they write files inside `src/`,
-  patch in-process state that doesn't survive `fork`, or rely on
-  cwd. Switch to `--isolation copy` (slower, safer). See
+- **Lots of `error` outcomes.** Usually an order-dependent test (it
+  needs an earlier test's setup, so it fails when a mutant runs only a few
+  tests), or coverage naming tests pytest no longer collects. `fermut show
+  <id>` prints the reason. See
   [errored outcomes](../reference/troubleshooting/errored-outcomes.md).
 - **Score wobbles between identical runs.** Hypothesis seed isn't
   pinned, or you have order-dependent tests. Pin
-  `hypothesis_seed` in `fermut.toml`; investigate flaky tests.
+  `hypothesis_seed` in `fermut.toml`; for flaky tests see
+  [Flaky tests](../reference/troubleshooting/errored-outcomes.md#flaky-tests).
   See [score swings](../reference/troubleshooting/score-swings.md).
 - **`--diff-only` fails with a git error.** Shallow clone (`git
   clone --depth 1`, or CI checkout with `fetch-depth: 1`) means
@@ -211,7 +230,10 @@ The most common surprises, in roughly the order people hit them:
   [diff-only empty](../reference/troubleshooting/diff-only-empty.md).
 - **Lots of timeouts.** Some tests don't terminate cleanly under
   arithmetic mutants (infinite loops on boundary-shifted
-  conditions). Raise `--timeout`; tune later.
+  conditions). Those already count as detected. If slow but correct
+  tests time out, raise `--timeout-factor` (the limit is
+  `min(--timeout, 3 × baseline + 5 s)`), or `--timeout` when the 30 s
+  cap is the smaller one.
 - **Score lower than expected.** Not a bug. Even mature libraries
   score 67–86%; see the note above the "What can go wrong" header.
 - **Run is much slower than the wall-clock table.** Check that
@@ -225,6 +247,10 @@ The most common surprises, in roughly the order people hit them:
   to `--ignore=` (e.g. `pytest --ignore=mutants`) or delete it before
   generating coverage. `fermut doctor` flags this under
   `legacy-artifacts` when it detects the dir.
+- **`baseline suite exceeded --baseline-timeout (300s)`.** Before
+  mutating anything, fermut runs your whole suite once, and stops it after
+  5 minutes. For a longer suite, raise it: `--baseline-timeout 900`, or
+  `baseline_timeout = 900` in `fermut.toml`.
 - **Score is 100% with thousands of `skipped` and no tests actually
   running.** Coverage was produced with `coverage run
   --context=test` (a static label, not per-test contexts) or with
@@ -251,7 +277,8 @@ Every `run` writes `.fermut/last.json`; `show` (alias `results`), `next`,
 Each mutant has a stable identifier called its
 [`mutant.id`](../concepts/glossary.md#mutant-id) — it follows the grammar
 `<file>@<byte-offset>:<operator>:<original>-><replacement>`, e.g.
-`src/calculator.py@216:boundary-shift:<=-><`. It's the key the cache and the
+`/home/me/proj/src/calculator.py@216:boundary-shift:<=-><` (the path is
+absolute). It's the key the cache and the
 sharded-run dedup use, and it's what `fermut show` matches when
 you pass a substring as the selector.
 

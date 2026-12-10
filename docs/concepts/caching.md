@@ -1,8 +1,9 @@
 # Caching
 
 The result cache is what makes iterative use of fermut viable. This
-page explains the model. The CI / agent ergonomics live in
-**[Coding agents → cache strategy](../guides/coding-agents.md#cache-strategy)**.
+page explains the model. Caching in CI is covered in
+**[GitHub Action](../guides/github-action.md)** and **[CI coverage](../guides/ci-coverage.md)**;
+for agents, see **[Coding agents → cache strategy](../guides/coding-agents.md#cache-strategy)**.
 
 ![How the cache decides: each entry is keyed on the mutant id, the source hash and the scope. An exact match reuses the verdict; otherwise a kill is reused if its killing test is unchanged and still covers the line, with about 5% re-run as an audit; otherwise the mutant runs and its verdict is stored under the new key.](../assets/cache-lookup.svg)
 
@@ -57,7 +58,8 @@ After every successful mutant evaluation, fermut writes one entry to
   vice versa.
 
 All of fermut's sidecar state lives in one `.fermut/` directory at the
-**project root** (nearest `pyproject.toml`/`setup.cfg`, so a
+**project root** (nearest ancestor with `pyproject.toml`, `setup.cfg`,
+`pytest.ini`, `.pytest.ini`, `tox.ini`, `setup.py` or `.git`, so a
 `source_root = "src"` layout still anchors at the repo root, not under
 `src/`): `cache.json` (this cache), `history.jsonl` (trend log),
 `kill-order.json` (smart test ordering's kill history),
@@ -248,6 +250,7 @@ if you hit one of these.
 | killed     | ✓               | Same patched bytes + same killing-test bytes → same outcome.                          |
 | survived   | ✓               | Same.                                                                                |
 | timed_out  | ✓               | Same.                                                                                |
+| equivalent | ✓               | Same.                                                                                |
 | skipped    | ✗               | Filter chain may differ between runs (different `--ops`, `--coverage`, etc.) — reusing a skip would be wrong. |
 | errored    | ✗               | Often transient (flaky import, missing env var).                                      |
 

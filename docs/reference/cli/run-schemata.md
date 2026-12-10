@@ -26,8 +26,9 @@ Unix, fermut instead pays it once:
 Whole runs were 1.5–3.9× faster on most suites tested, and the template costs
 one copy of your loaded suite in memory (88–728 MB on the suites tested).
 Timeouts become the main cost, since forking can't make a hanging mutant
-finish sooner, so schemata turns on a
-[timeout budget](run.md#timeout-budgets) of `3 × baseline + 5 s` unless you set one.
+finish sooner. The default
+[timeout budget](run.md#timeout-budgets) of `3 × baseline + 5 s` (on for
+every run, schemata or not) keeps that cost bounded.
 
 [`fermut hom`](hom.md#schemata) runs its higher-order mutant pairs on the
 same template.
@@ -69,7 +70,16 @@ the verdict is the same either way:
 
 Before serving mutants, fermut runs the suite on the schema with no mutant
 active, split across the workers. Tests that fail, crash or hang there are
-logged, and mutants they kill run the normal way.
+logged, and mutants they kill run the normal way. The log line names up to
+ten of them and groups the failures by the first line of each error, most
+common first:
+
+```text
+schemata: with no mutant active, 97 test(s) fail and 0 crash or hang in a forked run (…); mutants they kill run normally; failures: MemoryError (95), AssertionError: nope (2)
+```
+
+Many `MemoryError`s there usually mean the fork has too little memory left
+under `--max-memory`, not a problem in your tests: see [Memory](#memory).
 
 Two common reasons a test passes in a normal run but fails in a fork with no
 mutant active:
@@ -95,9 +105,96 @@ fermut warns with its id; please report it. `--no-schemata` gives the normal-run
 every mutant. The summary line counts how many were audited and how many
 agreed.
 
-The run logs how many mutants the schema served and how many ran normally.
 Cached verdicts are shared with normal runs. The baseline check is always a
 normal pytest run.
+
+## The end-of-run summary { #summary }
+
+At the end the run logs how many mutants the schema served, how many of those
+timed out, and how many ran the normal way and why, most common reason first:
+
+```text
+schemata: 1520 mutants run from the schema (41 timed out), 307 run normally (kill or hang not confirmed 210, outside the schema 60, ran in the template 37)
+```
+
+| Reason | What it means |
+|---|---|
+| `outside the schema` | Outside a function body, or its source triggers a compile-time warning, so it isn't built into the schema. |
+| `ran in the template` | Its function already ran while the template imported and collected. |
+| `kill or hang not confirmed` | The same tests also fail or hang with no mutant active, or the tree changed under them. |
+| `while checking the suite` | Ran while the workers were still running the no-mutant check. |
+| `suite check failed` | The no-mutant check itself broke, so nothing is served. |
+| `no template` | The template wasn't ready yet, couldn't start, or stopped answering. See [When the template won't start or dies](#template-failures). |
+| `no schema` | The schema couldn't be built. |
+| `tree changed` | Tests changed the project tree and it couldn't be put back. See [Files tests leave behind](#files-left-behind). |
+| `fork broke` | The forked child failed inside fermut's helper (exit 3 with a traceback). fermut warns once with the first traceback. |
+| `fork crashed` | The forked child died of a crash signal, usually a library that isn't fork-safe. |
+| `test id not collected` | A selected test id the template didn't collect (pytest exit 4). |
+| `hung outside a test` | Timed out before any test began, so there is nothing to confirm it against. |
+| `other exit code` | An exit code the schema doesn't score. |
+
+Every one of these still gets a verdict from its normal run. A few
+`outside the schema` and `kill or hang not confirmed` mutants are typical.
+When most mutants run normally for one reason, that reason is where the speed
+went.
+
+## Files tests leave behind { #files-left-behind }
+
+Forks share one copy of the project. A test that changes files inside the
+project tree and doesn't put them back (it failed before its cleanup under a
+mutant, or never cleans up) would change that copy for every later fork.
+After each kill or timeout, fermut checks the copy. When it has changed,
+fermut waits for running forks to finish, puts the files back, warns with up
+to five of the paths, and keeps serving:
+
+```text
+--schemata: tests changed files inside the project tree and didn't put them back (src/pkg/out.json); fermut put them back, so forks keep running from the schema
+```
+
+The remaining mutants run the normal way (reason `tree changed`) when:
+
+- a changed file is one of the schematized sources (`… holds the schema`);
+- the copy has already been put back three times in this run
+  (`put back 3 times already`), or putting it back failed;
+- tests keep creating files that are gone again by the time fermut checks,
+  so each check pauses every fork for nothing.
+
+Verdicts don't change; only the speed-up is lost. To keep it, have the test
+write under `tmp_path` instead of the project tree.
+
+## Memory { #memory }
+
+The template holds your whole imported suite, and every fork starts as a copy
+of it. On Linux the [`--max-memory`](run.md#memory-cap) cap counts that
+inherited memory, so a mutant's tests get only what is left under the cap.
+fermut logs the split when the template starts:
+
+```text
+schemata: the template holds 2200 MiB, which each fork's --max-memory cap of 3072 MiB counts; 872 MiB left per mutant
+```
+
+Under 1 GiB left, this is a warning: tests that allocate can fail with
+`MemoryError` in a fork where a normal run passes, and the mutants they kill
+run normally. Raise `--max-memory`. With the default cap, which is sized from
+the baseline, this is rare. fermut measures and logs this on Linux only.
+
+## When the template won't start or dies { #template-failures }
+
+If the template can't start, every mutant runs the normal way and fermut warns
+once with the reason and the tail of the template's stderr. That tail usually
+holds the actual problem: the usage error or conftest import failure that
+stopped pytest, for example `template refused: pytest exited 4 before the test
+loop`. Run the same pytest command yourself to see it in full. A template that
+never became ready gets the same stderr tail.
+
+If the template dies during the run, the remaining mutants run normally and
+the warning includes its exit status and stderr tail. Killed by `SIGKILL`
+with no traceback usually means the OS ran out of memory: lower `--jobs` or
+set a smaller `--max-memory` so runaway mutants stop sooner.
+
+Either way the run's verdicts are still right, only slower. `--schemata`
+(required) doesn't make these an error; it only refuses a setup that can't
+fork at all.
 
 ## Django
 

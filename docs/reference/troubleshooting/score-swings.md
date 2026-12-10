@@ -15,4 +15,5 @@ find, not mutation testing.
 Set `hypothesis_seed` in `fermut.toml`. Re-run `fermut trend` to
 confirm the noise goes away. To rule schemata out, compare with
 `--no-schemata`; a verdict that only differs there, run after run, is a bug
-worth reporting.
+worth reporting. For flaky tests, see
+[Flaky tests](errored-outcomes.md#flaky-tests).

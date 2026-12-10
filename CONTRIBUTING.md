@@ -25,7 +25,7 @@ The bundled sample lives in `examples/sample/`. Smoke-test mutation generation:
 
 ```sh
 cargo run -- list examples/sample/src
-# 45 mutants across the bundled calculator.py
+# 39 mutants across the bundled calculator.py
 ```
 
 ## Required toolchain
@@ -48,7 +48,7 @@ src/
 ├── config/            runtime Config + TOML schema + walk-up loader
 ├── mutator/           AST visitor + operator catalog
 ├── emit.rs            byte-range source splice
-├── filter/            Filter trait + 11 implementations
+├── filter/            Filter trait + one file per filter
 ├── runner/            Runner trait + pytest (also drives rstest) + unittest
 ├── engine.rs          parallel orchestration
 ├── cache.rs           per-mutant result cache
@@ -305,7 +305,8 @@ Maintainers only.
 
 ```sh
 # 1. Roll Unreleased → x.y.z in CHANGELOG.md.
-# 2. Bump Cargo.toml `version`.
+# 2. Bump Cargo.toml `version` and the `fermut==` pin in
+#    examples/github-actions/pr-gate.yml (a test enforces they match).
 # 3. Open a release PR; merge after green CI.
 # 4. Tag the merge commit:
 git tag -a v0.2.0 -m "v0.2.0"

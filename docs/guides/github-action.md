@@ -77,6 +77,19 @@ Start with `blocking: "false"`. A failing gate becomes a warning, but a
 broken setup still fails. Remove the input once the score is stable.
 Avoid `continue-on-error`, because it also hides setup failures.
 
+### What the PR gate checks
+
+It gates on an absolute score (`fail-under`), or, with no threshold set
+anywhere, on any survivor. It never gates on a regression: the PR action
+runs `fermut run --no-history`, so `args: --fail-on-regression N` fails
+every run ("needs history enabled"). Gate regressions in the
+[Score trend](#score-trend) job instead.
+
+To cap the job's wall time, pass `args: --max-time <SECS>`. Mutants that
+would have run after the deadline are recorded as `skipped/time-budget` and
+left out of the score, so a capped run can pass with fewer mutants tested;
+see [Time-boxed runs](../reference/cli/run.md#time-boxed-runs-max-time).
+
 ### Keep PRs warm
 
 The caches are keyed per branch. Without a run on the default branch,
@@ -146,6 +159,47 @@ applies the gate. It needs no checkout. `fermut merge` fails if a shard
 is missing, so a crashed shard cannot inflate the combined score.
 
 To sweep without sharding, leave `shard` empty. That run gates directly.
+
+`merge` reads no `fermut.toml` (it needs no checkout), so an empty
+`fail-under` there fails on any survivor. Set it explicitly.
+
+### Cap each shard's wall time
+
+A shard that runs into the job's time limit is cancelled and uploads
+nothing, and `merge` then fails on the missing shard. To stay under the
+limit, give each shard a budget with `args: --max-time <SECS>`, and add a
+leftover job that tests what the shards didn't start:
+
+```yaml
+  shard:
+    # ... as above, plus:
+      - uses: KovantAI/fermut/sweep@v0.9.2
+        with:
+          shard: ${{ matrix.shard }}/4
+          args: --max-time 2400
+
+  leftovers:
+    needs: shard
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@<sha>
+      - uses: KovantAI/fermut/sweep@v0.9.2
+        with:
+          leftovers: "true"
+
+  trend:            # or merge
+    needs: [shard, leftovers]
+    # ...
+        with:
+          require-complete: "true"
+```
+
+The leftover job merges the shard reports, tests only the mutants a shard
+skipped at its deadline, and uploads `<artifact-name>-shard-leftover`,
+which `merge` and `trend` pick up with the shards. With nothing left it
+stops after installing the project. `require-complete: "true"` (trend only)
+refuses to record a run that still has untested mutants. Leftovers work for
+a single project only: `leftovers` refuses a `project`.
 
 ## Score trend
 
@@ -277,9 +331,59 @@ runs [`fermut merge DIR=REPORT`](../reference/cli/merge.md#projects-dirreport).
 It fails when a listed project has no report, or a report belongs to no
 listed project. The gate and outputs use the pooled score; the Markdown
 report adds a per-project table. With `trend`, the regression gate also
-checks every project on its own `config_hash`. Each project keeps its own
-coverage cache key. Projects can't share the PR-gate action's `warm-only`
-coverage DB.
+checks every project on its own `config_hash`.
+
+Each project caches its own coverage DB and verdicts, and the next run
+restores them, so only the first run builds coverage from scratch. A
+project sweep can't use a `warm` job: `warm-only` is a PR-gate input, and
+its cache key isn't per project. Leftover waves don't support projects
+either (see [Cap each shard's wall time](#cap-each-shards-wall-time)).
+
+### Monorepo PR gate
+
+The PR action has no `project` input. Run one job per package with
+`working-directory`, and give each its own `cache-key-prefix`: the PR
+gate's cache keys aren't per directory, so packages would otherwise
+restore each other's coverage. Every report starts with the same sticky
+marker, so with `comment: "true"` the packages overwrite one PR comment.
+Turn the action's comment off and post each package's report under its own
+marker:
+
+```yaml
+jobs:
+  fermut:
+    strategy:
+      fail-fast: false
+      matrix:
+        package: [packages/auth, packages/billing]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@<sha>
+      - id: fermut
+        uses: KovantAI/fermut@v0.9.2
+        with:
+          working-directory: ${{ matrix.package }}
+          cache-key-prefix: fermut-${{ strategy.job-index }}
+          artifact-name: fermut-report-${{ strategy.job-index }}
+          comment: "false"
+          fail-under: "80"
+      - if: ${{ !cancelled() && steps.fermut.outputs.scored != '' && steps.fermut.outputs.scored != '0' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: >
+          uvx fermut@0.9.2 pr-comment
+          --markdown "${{ steps.fermut.outputs.report-markdown }}"
+          --marker "<!-- fermut:${{ matrix.package }} -->"
+```
+
+A package the PR didn't touch reports N/A, passes, and posts nothing. Each
+job gates on its own score; there is no pooled PR score. To keep each
+package warm, run the `warm-only` push job per package with the same
+`working-directory` and `cache-key-prefix`.
 
 ## Inputs
 

@@ -7,9 +7,9 @@ what we ran to find out, and the settings to use.
 
 | Framework / plugin | Verdict | Use |
 |---|---|---|
-| [Django / pytest-django](#django) | Works, both modes | Nothing for migrations (skipped by default); macOS + Postgres: `PGGSSENCMODE=disable` |
+| [Django / pytest-django](#django) | Works, both modes | Nothing (migrations skipped by default; fermut sets `PGGSSENCMODE=disable` on macOS) |
 | [Flask (app factory)](#flask) | Works, both modes | Nothing; dirs the app creates on every start are fine |
-| [FastAPI / Starlette `TestClient`, anyio](#fastapi) | Works, both modes | Fix order-dependent tests, or `--no-smart-order` with `--no-schemata` |
+| [FastAPI / Starlette `TestClient`, anyio](#fastapi) | Works, both modes | Fix order-dependent tests; until then keep schemata on |
 | [pytest-asyncio](#pytest-asyncio) | Forks work | Prefer `tmp_path` for files tests write ([below](#tests-that-write-into-the-repo)) |
 | [trio](#trio) | Works, both modes | Pass the suite's own plugin flags as usual |
 | [C extensions](#c-extensions) | Works, both modes | Build the extension in place before `fermut coverage` and `fermut run` |
@@ -34,34 +34,45 @@ the time limit sized from the baseline (`--timeout-factor`), not
 
 | Row | Repo | Mutants run | Detection diffs, schemata vs spawn | Wall, schemata / spawn |
 |---|---|---|---|---|
-| Django | healthchecks v5.0.3, `hc/api` | 9341 | 0 | 839 s / 1249 s |
+| Django | healthchecks v5.0.3, `hc/api` | 9341 (migrations included) | 0 | 839 s / 1249 s |
 | Flask | flaskbb v3.0.0, `flaskbb/forum` | 1796 | 9, all slow tests at the time limit (both directions) | 251 s / 325 s |
 | FastAPI | fastapi 0.162.2, 10 % sample | 1125 | 0 apart from order-dependent tests (see below) | 670 s / 561 s |
 | Starlette | starlette (benchmark pin) | 5960 | 0 (Linux, 3 rounds) | 203 s / 469 s |
 | pytest-asyncio | aiofiles @9d1acc1 | 1664 | not measured: spawn runs still differ by 18, all one timing-flaky test | 29 s / 35 s |
-| trio | trio (benchmark pin), 30 % sample | 2330 | 0 (Linux, 3 rounds) | 224 s / 285 s |
+| trio | trio (benchmark pin), 30 % sample | 2330 | 1 (Linux, 3 rounds), fixed since, not re-run | 224 s / 285 s |
 | C extension | markupsafe 3.0.3 | 217 | 0 (Linux, 3 rounds) | 14 s / 12 s |
 | Hypothesis | attrs 26.1.0, 50 % sample | 1735 | 0 with a pinned seed (4 runs) | 138–150 s / 150–154 s |
 | xdist | typer (benchmark pin), `-n 4` in addopts | 209 | 0 | 198 s / 196 s |
 
-Their full numbers are in the
-[schemata Linux parity run](https://github.com/KovantAI/fermut/tree/main/benchmarks/schemata#linux-parity-2026-11-04-backlog-40).
+The Starlette, trio and markupsafe numbers are in the
+[schemata Linux parity run](https://github.com/KovantAI/fermut/tree/main/benchmarks/schemata#linux-parity-2026-11-04-backlog-40). Raw results for
+the other rows weren't checked in.
 
 ## Django / pytest-django { #django }
 
+- **Settings.** fermut runs pytest the way you do, so pytest-django finds
+  the settings the usual way: `DJANGO_SETTINGS_MODULE` in your pytest
+  config or exported in the shell (fermut passes it through; it strips only the
+  variables listed in [Environment variables](../reference/environment-variables.md)). For a settings module
+  just for mutation runs, set `pytest_args = ["--ds=myproject.settings.test"]`.
 - **Test database.** pytest-django builds the test DB in a session fixture.
-  Under schemata, fermut builds an in-memory SQLite test DB once in the
-  template, and every fork gets its own copy. healthchecks: 0.5 s per
-  mutant instead of 1.5 s, 0 diffs on 9341 mutants.
+  If every test DB is in-memory SQLite (the default for an SQLite
+  `DATABASES` entry without `TEST.NAME`), fermut builds it once in the
+  schemata template, and every fork gets its own copy. healthchecks: 839 s instead
+  of 1249 s spawning, 0 diffs on 9341 mutants. That run predates the
+  default migrations skip, so it includes the migrations (below); it isn't
+  comparable to the [benchmarks](../reference/benchmarks.md#application-repos-healthchecks-and-flaskbb)
+  table, which excludes them.
 - **File SQLite, Postgres, MySQL.** Each child builds its own test DB. Each
   worker gets its own DB name (pytest-django's `TOX_PARALLEL_ENV` suffix),
   so `--jobs > 1` doesn't share one database. Expect about a second per
   mutant for the DB build. `--nomigrations` cuts that further, but it
   builds the schema from your models and skips your migrations.
-- **macOS + Postgres.** libpq's GSSAPI setup crashes in forked children.
-  fermut detects the crashes and runs those mutants the normal way, so
-  verdicts are right but the forks are wasted. `export PGGSSENCMODE=disable`
-  stops the crashes.
+- **macOS + Postgres.** libpq's GSSAPI setup crashes in forked children, so
+  fermut starts the schemata template with `PGGSSENCMODE=disable` (test
+  databases don't need GSS encryption). A value you export wins; if you
+  export another one and forks crash, fermut runs those mutants the normal
+  way, so verdicts stay right but the forks are wasted.
 - **Migrations.** fermut skips Django migrations (`migrations/0001_*.py`
   in a package) and Alembic revisions (`versions/*.py` next to `env.py`) by
   default; they show as `migrations` in the run summary. In healthchecks
@@ -119,9 +130,11 @@ the same test lists fail in a plain pytest run.
   and fermut runs the mutant again in coverage order, close to the suite's
   own. On a 10 % sample of fastapi this changed 8 verdicts, all to what a
   run in collection order gives.
-- **`--no-schemata`** has no such check, so an order-dependent test can
-  record a kill that isn't the mutant's. `--no-smart-order` avoids that but
-  isn't a cure: one fastapi test,
+- **`--no-schemata`** checks kills the same way but doesn't retry in
+  another order: a kill whose tests also fail with no mutant becomes an
+  [`error`](../reference/troubleshooting/errored-outcomes.md), so it drops
+  out of the score instead of counting as detected. `--no-smart-order`
+  avoids that but isn't a cure: one fastapi test,
   `test_exception_is_logged_once_with_trace_context`, catches 61 mutants
   only when it runs first.
 
@@ -148,10 +161,11 @@ fails in a fork with no mutant, and the false kills are gone (score 51 % →
 
 trio loads its own pytest plugin. Pass the suite's flags as usual
 (`pytest_args = ["-p", "trio._tests.pytest_plugin", "--import-mode=importlib"]`
-when they aren't already in `addopts`). No diffs in any of 3 Linux rounds.
-One mutant used to differ: dropping `daemon=True` from a worker thread made
-a normal run hang at exit while a forked child exited at once. Forked
-children now wait for non-daemon threads too.
+when they aren't already in `addopts`). The 3 Linux rounds had one stable
+diff: dropping `daemon=True` from a worker thread
+(`_core/_thread_cache.py@5793`) made a normal run hang at exit while a
+forked child exited at once. Forked children now wait for non-daemon
+threads too; the rounds haven't been re-run since that fix.
 
 ## C extensions { #c-extensions }
 
@@ -202,7 +216,7 @@ project uses Hypothesis without a pinned seed.
 fermut already runs one mutant per CPU, so xdist inside each mutant's run
 adds processes and doesn't make the run faster. With `-n 4` in typer's
 `addopts`, both modes gave the same verdicts as without it, and the wall
-time barely changed (198 s vs 221 s for schemata). One mutant did differ: an
+time barely changed (schemata: 198 s with `-n 4`, 221 s without). One mutant did differ: an
 equivalent mutant whose surviving test run takes about 30 s timed out
 serially and finished under xdist.
 
@@ -233,14 +247,17 @@ fermut snapshots each mirror when it builds it and, after every mutant,
 puts back files that were moved, deleted, rewritten or added, warning once
 with the paths ([details](../reference/cli/run-isolation.md#tree-writes)).
 On aiofiles, whose `test_rename` moves `tests/resources/test_file1.txt`
-away and back, run-to-run diffs dropped from 128 to 18.
+away and back, run-to-run diffs between spawn runs dropped from 112–176
+to 18 (see [pytest-asyncio](#pytest-asyncio)).
 
 Files and dirs that a **passing** baseline run creates count as part of
 the clean tree, not as leftovers: an app that creates its instance or
 upload dirs on every start (Flask's `create_app`, above) is fine in both
 modes.
 
-Under schemata all forks share one mirror, which can't be put back while
-other forks run. Once a kill leaves it changed, the rest of the mutants
-run the normal way: verdicts stay right, the fork speedup is lost. Use
-`tmp_path` (or `tmp_path_factory`) for anything a test writes.
+Under schemata all forks share one mirror. When a kill leaves it changed,
+fermut waits for running forks, puts it back and keeps forking; after three
+restores, or when a schematized source changed, the rest of the mutants run
+the normal way: verdicts stay right, the fork speedup is lost (see
+[Files tests leave behind](../reference/cli/run-schemata.md#files-left-behind)).
+Use `tmp_path` (or `tmp_path_factory`) for anything a test writes.

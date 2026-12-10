@@ -55,6 +55,13 @@ generation set is captured without paying for full execution. For
 - Use the current `target/debug/fermut` (or a fresh release build) — fixture
   venvs may hold an older wheel without `--parity` / current operators.
 - click / starlette: mutmut 3.x can't cleanly instrument them; excluded.
+- `parity_all.py` rebuilds each fixture's coverage with `fermut coverage
+  --full`: an old fixture DB can be incomplete yet look current. Don't run
+  `fermut run` on a single file in a fixture with its auto-discovered
+  `.coverage`: the in-run refresh measures that file alone and drops most
+  contexts.
+- `parity_all.json` (the per-repo summary) is committed; the per-repo
+  `fermut-*.json` / `mutmut-*.json` inputs are regenerable and ignored.
 - more-itertools: full execution is slow (infinite-iterator mutants hit the
   per-mutant timeout). The catalogue view via sampled generation is fast and
   sufficient for the operator-gap measure.

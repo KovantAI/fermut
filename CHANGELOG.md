@@ -8,6 +8,19 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
 
 ## [Unreleased]
 
+### Changed
+- The workflow written by `fermut init --with-gha` pins exact versions
+  (the fermut release that wrote it, and `pytest-cov==7.1.0`) instead of
+  installing the latest: the job holds `GH_TOKEN`.
+
+### Fixed
+- `fermut init --profile pr-gate`, and plain `fermut init` on a large repo,
+  write an `ops` list that keeps the `minimal` profile's operators
+  (`ror-equality`, `ror-const`, `bool-op-swap`, `bool-operand-drop`,
+  `bool-const`). The old list named only `classic` operators, so under the
+  default `minimal` profile an ordering compare got one `boundary-shift`
+  mutant and an `and`/`or` condition got none.
+
 ## [0.9.2] - 2026-12-09
 
 ### Fixed
@@ -156,7 +169,8 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
 - Human-readable output (`run`, `list`, `show`, `baseline`'s worst files)
   prints source paths relative to the current directory
   (`src/calculator.py:14@216`) instead of the full checkout path. Mutant ids
-  and JSON reports still carry absolute paths.
+  and JSON reports still carry absolute paths, as does `show`'s
+  single-mutant detail view.
 - The unittest runner stops each mutant's run at the first failure
   (`unittest discover -f`). Verdicts don't change; a run that failed and then
   hung is now killed instead of timed out (both count as detected).

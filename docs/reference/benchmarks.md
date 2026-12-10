@@ -34,7 +34,9 @@ per-phase timing, mutant total, score, and return code.
 
 The numbers below are `cold`-scenario runs of fermut v0.7.0 (pre-release
 `main`, 2026-11-03) vs mutmut 3.8.1, **both re-run back-to-back on the same
-machine (2026-11-03)**, excluding clone / install. fermut runs its
+machine (2026-11-03)**. `Cold total` is the harness's wall-clock
+total, which includes cloning the repo and installing the tool and the
+repo (~3–6 s per run for both tools). fermut runs its
 defaults: coverage filter on, [schemata](cli/run-schemata.md) on,
 `--timeout-factor 3`, the `minimal` operator profile. mutmut runs its
 default.
@@ -79,7 +81,7 @@ The picture is **suite-shaped**:
   higher (90.2 vs 85.6). In June mutmut was ~2.6× faster here (~118s vs
   ~304s); schemata closed that gap.
 - **markupsafe:** a tiny suite, where mutmut's simpler model still wins
-  (~9s vs ~15s).
+  (~9s vs ~15s; without the ~5 s of clone/install each, ~4s vs ~10s).
 
 Because `coverage_prep` is a **one-time** cost, the *steady-state* cost is
 the `mutation` column; the cold totals are the conservative first-contact
@@ -122,6 +124,9 @@ its per-test coverage data.
 - **Different mutant sets.** The scored counts and scores aren't the
   same population. fermut's `minimal` profile and coverage filter pick
   which mutants to run differently from mutmut's operators.
+- The [full sweep](#full-fermut-sweep-coverage-on-cold) below shows
+  werkzeug at 71.9 on the same 7982 mutants: it is an earlier session
+  (2026-11-03), on an older `main`.
 
 Fixture notes: werkzeug pins `coverage==7.17.0` (7.17.1+ under
 `--cov-context=test` breaks `test_safe_join_windows_special`, which patches
@@ -174,6 +179,12 @@ app excluded from mutation for both tools; the whole suite still runs.
   `OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES` is set. Both are mutmut
   settings a user would set, not changes to flaskbb.
 
+Only the healthchecks fermut cold run has a raw result file checked in
+(`benchmarks/results/runs/20261110-162628-cold-fermut-healthchecks.json`;
+its total also counts ~255 s of tool install, left out above). The other
+numbers in this section were recorded in the same session but their raw
+files weren't kept.
+
 Fixture notes (`benchmarks/configs/repos.toml`): healthchecks runs under
 pytest-django with a `bench_settings.py` that re-applies its test-only
 settings (upstream gates them on `manage.py test`), plus a `pytest.ini`
@@ -186,8 +197,8 @@ excluded for both tools (fermut skips them by default).
 
 All ten suite repos, `cold`, same session (2026-11-03), sorted by mutant
 count. `Generated` counts every mutant fermut produced; `Scored` the ones
-it ran. `Cold total` runs ~2–3 s above the sum of the two phases (time
-spent outside them). `June total` is the June 2026 cold total, before
+it ran. `Cold total` runs ~3–5 s above the sum of the two phases: that
+is the clone and install time it includes. `June total` is the June 2026 cold total, before
 schemata (different operator catalogue, so mutant counts and scores
 aren't comparable; wall-clock is).
 
@@ -253,7 +264,7 @@ against the mutants that would otherwise run: `ty` drops ÷ (`ty` drops +
 scored). From the default-config runs in the memory-cap A/B
 (2026-11-01, Linux, schemata on, `benchmarks/schemata/results/memcap/`).
 That's a different session from the cold table, so some `Scored` counts
-differ from it (click, werkzeug, jinja2, flask, trio); read the share,
+differ from it (click, werkzeug, jinja2, flask, trio, pyjwt); read the share,
 not the counts:
 
 | Repo           | Scored | Dropped by `ty` | Share   |

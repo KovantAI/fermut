@@ -47,9 +47,10 @@ Fix what `doctor` reports. The usual ones:
 
 fermut finds the project's Python by itself: `--python`, else an active
 `$VIRTUAL_ENV`, else a `.venv` near the project. If the venv lives somewhere
-else, pass `--python /abs/path/to/venv` to `doctor`, `coverage`, `baseline`
-and `run`. Never prepend it to `PATH` instead; some sandboxes forbid that,
-and `--python` works everywhere.
+else, pass `--python /abs/path/to/venv` to `coverage` and `run`; `doctor`
+and `baseline` have no `--python` flag, so prefix them with
+`VIRTUAL_ENV=/abs/path/to/venv`. Never prepend the venv to `PATH` instead;
+some sandboxes forbid that.
 
 Run commands from the project root.
 
@@ -138,6 +139,12 @@ up and are usually poor value:
 - Generated code (OpenAPI clients and similar): regeneration overwrites
   anything you'd tune.
 
+**A survivor no test can kill** (equivalent: `x * 1` → `x / 1`) gets an
+inline marker for its operator, `# fermut: ignore[arith-op-swap]`. The marker
+hides the mutant from every later run: add one only when no test could tell
+the versions apart, never to reach a target, and list every marker you added
+in your summary to the user.
+
 ## 5. Kill it
 
 ```bash
@@ -177,8 +184,9 @@ Then:
 ## Cache
 
 `.fermut/cache.json` keys each verdict on the mutant, an AST-structural hash
-of its file (formatting and comment edits don't invalidate it), and the run
-settings plus the tests that cover it. Re-runs after a focused test are
+of its file, and the run settings plus the tests that cover it. Formatting
+and comment edits outside a mutant's function keep its verdict; inside the
+function above the mutant, they re-run it. Re-runs after a focused test are
 usually under a minute.
 
 - **Slow re-run after adding tests to a shared file.** Tests added to a file

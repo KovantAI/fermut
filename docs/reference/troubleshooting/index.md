@@ -4,8 +4,8 @@ The symptoms we see most often. Start with `fermut doctor --strict`
 — it catches most of these automatically.
 
 - **[Errored outcomes](errored-outcomes.md)** — many mutants come
-  back `errored`. Usually test-suite side-effects on the source
-  tree.
+  back `error`. Usually an order-dependent or flaky test, or coverage
+  naming tests pytest no longer collects.
 - **[Timeouts](timeouts.md)** — many mutants `timed_out`. Loop
   mutants or slow fixtures.
 - **[Phantom survivors](phantom-survivors.md)** — survivor doesn't
@@ -31,6 +31,7 @@ Search this page for the start of the message fermut printed.
 | Message starts with | What it means | Fix |
 |---|---|---|
 | `baseline test suite is not green — aborting before mutation` | The unmutated suite fails under fermut, which would make every mutant look killed. | Get `pytest` green first. If it passes when you run it yourself, the suite probably needs your real home directory: pass `--no-private-home` ([Isolation](../cli/run-isolation.md#private-home)). Otherwise fermut's copy of the project broke it: please report it. |
+| `baseline suite exceeded --baseline-timeout (300s)` | The whole-suite baseline run took longer than `--baseline-timeout` (default 300 s), so fermut stopped it before testing any mutant. | Raise it: `--baseline-timeout 900` or `baseline_timeout = 900`. If the suite normally finishes in time, a test is hanging: the message ends with the run's last lines. |
 | `could not start the test runner: … was not found on PATH` | fermut found no project Python (`--python`, an active `$VIRTUAL_ENV`, or a nearby `.venv`) and no `pytest` on `PATH`. | Pass `--python /path/to/venv`, or activate the venv. See [Choosing the interpreter](../cli/run.md#python-interpreter). |
 | `no tests collected: unittest discover … found 0 tests` | The `unittest` runner is configured, but the tests are pytest-style functions. | Set `runner = "pytest"` in `fermut.toml`. |
 | `environment not ready — run fermut doctor` | `fermut baseline` runs `doctor` first, and a check failed. | Run [`fermut doctor`](../cli/doctor.md) and fix each `[fail]`. |
@@ -41,6 +42,10 @@ Search this page for the start of the message fermut printed.
 | `coverage … looks stale` | Same, for a file you passed explicitly: fermut uses it anyway. | Run `fermut coverage`. |
 | `` `ty` not found in the project venv or on PATH `` | The embedded type checker is off or unavailable, and there's no `ty` binary. | [ty not found](ty-not-found.md). |
 | `` `--schemata` needs fork() `` | Schemata was required on a platform without `fork` (Windows). | Drop `--schemata` / `schemata = true`; mutants run the normal way. For schemata speed on Windows, run fermut inside WSL2 ([Windows support](../policies/windows.md)). |
+| `--schemata: the template couldn't start, running every mutant normally` | The [schemata](../cli/run-schemata.md) template, a pytest session, stopped before its test loop. Verdicts are still right, only slower. | Read the stderr tail in the warning (a usage error or conftest import failure) and run that pytest command yourself. See [When the template won't start or dies](../cli/run-schemata.md#template-failures). |
+| `--schemata: the template stopped answering, running the remaining mutants normally` | The schemata template died mid-run. `SIGKILL` with no traceback usually means out of memory. | Lower `--jobs` or set a smaller `--max-memory`. See [When the template won't start or dies](../cli/run-schemata.md#template-failures). |
+| `--schemata: tests changed files inside the project tree and didn't put them back` | A test changed files in the project under a mutant. fermut puts them back up to three times, then runs the rest normally. | Have the test write under `tmp_path`. See [Files tests leave behind](../cli/run-schemata.md#files-left-behind). |
+| `--schemata: the template holds … MiB` | On Linux, each fork's `--max-memory` cap counts the schemata template's memory, and under 1 GiB is left for the mutant's tests. Tests that allocate can fail with `MemoryError` in a fork. | Raise `--max-memory`. See [Schemata memory](../cli/run-schemata.md#memory). |
 | `config sets both diff_only and since; they are mutually exclusive` | Both keys are in the config. | Keep one. On the command line, `--diff-only <ref>` overrides a configured `diff_only`. |
 | `missing shard report(s)` | `fermut merge` got fewer shard reports than the run had shards. | Pass every shard's report; see [Sharded full sweep](../../guides/integrations.md#sharded-full-sweep). |
 | `--pr not given and could not infer from $PR_NUMBER or $GITHUB_REF` | `fermut pr-comment` ran outside a pull-request job. | [PR comment fails](pr-comment-fails.md). |

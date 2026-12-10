@@ -50,7 +50,7 @@ bottom for what fermut still doesn't do that the others do.
 | Dimension                        | fermut                                                                                  | mutmut                                              | cosmic-ray                                                |
 |----------------------------------|-----------------------------------------------------------------------------------------|-----------------------------------------------------|-----------------------------------------------------------|
 | Language                         | Rust (mutator) + Python (test runner)                                                    | Python (everything)                                  | Python (everything)                                        |
-| Parser                           | [`ruff_python_parser`](https://github.com/astral-sh/ruff)                                | `parso`                                              | `ast` (stdlib)                                            |
+| Parser                           | [`ruff_python_parser`](https://github.com/astral-sh/ruff)                                | `libcst` (3.0: `parso`)                                              | `ast` (stdlib)                                            |
 | Type-aware filter                | :material-check:{ .yes } [`ty`](https://github.com/astral-sh/ty) pre-filter, on by default, in-process | :material-check:{ .yes } optional `type_check_command` (opt-in; mypy, pyright, pyrefly or ty run as a subprocess over its trampolined `mutants/` tree, errors mapped back to mutated functions) | :material-close:{ .no }                                                          |
 | Operator catalogue (stable)      | 30                                                                                       | ~17 (mutmut's "default")                             | ~20 (configurable; cosmic-ray ships several "subjects")    |
 | Inline ignore markers            | :material-check:{ .yes } `# fermut: ignore[op-name]`                                                            | :material-check:{ .yes } `# pragma: no mutate`                              | :material-close:{ .no } (use config exclusions)                                  |
@@ -58,17 +58,17 @@ bottom for what fermut still doesn't do that the others do.
 | Diff-only mode                   | :material-check:{ .yes } `--diff-only main`                                                                     | partial (`mutmut run path`)                          | partial (manual filtering)                                 |
 | Coverage-based test selection    | :material-check:{ .yes } reads coverage.py's `.coverage` SQLite directly (auto-discovered at project root; per-test contexts via `--cov-context=test`) | :material-check:{ .yes } per mutated **function**: a stats run records which tests reach each function; opt-in `mutate_only_covered_lines` skips uncovered lines | :material-close:{ .no }                                                          |
 | Hypothesis seed pinning          | :material-check:{ .yes } `--hypothesis-seed`                                                                    | :material-close:{ .no }                                                    | :material-close:{ .no }                                                          |
-| Result cache                     | :material-check:{ .yes } `(mutant.id, ast_hash(file), scope)` keyed (AST-structural: code edits re-run the file; byte-offset ids mean even comment edits re-run mutants below them)        | :material-check:{ .yes } keyed on source-line hash                          | :material-check:{ .yes } (database-backed)                                       |
+| Result cache                     | :material-check:{ .yes } `(mutant.id, ast_hash(file), scope)` keyed (AST-structural: a function edit re-runs only mutants whose tests ran it; a comment edit re-runs only mutants below it in the same function)        | :material-check:{ .yes } per-function hashes                          | :material-check:{ .yes } (database-backed)                                       |
 | Distributed execution            | :material-check:{ .yes } `--shard i/n` (zero-coordination, GHA matrix)                                          | :material-close:{ .no }                                                    | :material-check:{ .yes } celery / sql worker pool                                  |
 | Watch mode                       | :material-check:{ .yes } `--watch`                                                                              | :material-close:{ .no }                                                    | :material-close:{ .no }                                                          |
-| Reports                          | JSON, JUnit XML, HTML, Markdown                                                          | text + HTML                                          | json / sqlite / cosmic-ray-html                            |
+| Reports                          | JSON, JUnit XML, HTML, Markdown                                                          | terminal, `browse` TUI, CI stats JSON + badge (2.x: HTML, JUnit)                                          | json / sqlite / cosmic-ray-html                            |
 | Sticky PR comments               | :material-check:{ .yes } `fermut pr-comment` (marker-based; updates in place)                                   | :material-close:{ .no }                                                    | :material-close:{ .no }                                                          |
 | Trend tracking                   | :material-check:{ .yes } `.fermut/history.jsonl` + `fermut trend` (sparkline + deltas)                          | :material-close:{ .no }                                                    | :material-close:{ .no }                                                          |
 | Curated profile templates        | :material-check:{ .yes } `fermut init --profile pr-gate\|nightly\|local\|library`                              | :material-close:{ .no }                                                    | :material-close:{ .no }                                                          |
 | Environment doctor               | :material-check:{ .yes } `fermut doctor`                                                                        | :material-close:{ .no }                                                    | :material-close:{ .no }                                                          |
 | Migration tooling                | :material-check:{ .yes } `fermut migrate {mutmut,cosmic-ray}` (config + pragma rewrite + unmapped-key report)   | :material-close:{ .no }                                                    | :material-close:{ .no }                                                          |
-| Test runners                     | pytest, rstest, unittest (trait-based, extensible)                                        | pytest, unittest                                     | pytest, unittest, nose                                     |
-| Worker isolation                  | Per-worker mirror, reflink/clonefile-aware, configurable (auto/copy/hardlink/reflink)    | edits file in place + restores                       | per-worker mutated copy                                    |
+| Test runners                     | pytest, rstest, unittest (trait-based, extensible)                                        | pytest (2.x: any runner command)                                     | pytest, unittest, nose                                     |
+| Worker isolation                  | Per-worker mirror, reflink/clonefile-aware, configurable (auto/copy/hardlink/reflink)    | mutated copy in `mutants/`, a fork per mutant (spawn on Windows); 2.x edited in place                       | per-worker mutated copy                                    |
 | Distribution                     | PyPI                                                                                    | PyPI                                                 | PyPI                                                       |
 
 ## When to pick which
@@ -180,11 +180,12 @@ for the warm and edit-loop numbers.
 **Detection parity vs mutmut is now measured** — see
 [Reference → Parity](../reference/parity.md). Across four repos (pyjwt,
 markupsafe, typer, more-itertools) fermut's operator catalogue covers ~99% of
-the source lines mutmut mutates, with **zero detection-loss** on the mutations
-both tools generate identically. The residual ~1% is cosmetic string edge cases
-(case-swaps fermut skips on docstrings/escaped strings), not missed test gaps.
-It is not a strict *superset* — the catalogues differ both ways — but switching
-from mutmut does not lose detection on these repos.
+the source lines mutmut mutates. The residual ~1% is mostly string edge cases
+(case-swaps fermut skips on docstrings/escaped strings). Of the 3,073
+mutations both tools generate identically and run, mutmut kills 2 that fermut
+lets survive on an unambiguous line: one is a fermut test-selection gap for
+default-argument values, one is unconfirmed. It is not a strict *superset*:
+the catalogues differ both ways.
 
 Migrators on other codebases can still confirm locally:
 `fermut migrate {mutmut,cosmic-ray}` translates the config, then diff the two
@@ -218,10 +219,11 @@ review" instead of getting silently dropped.
 ### Before you migrate — known gotchas
 
 - **`# pragma: no mutate` is not recognized.** `fermut migrate
-  mutmut` rewrites every occurrence to `# fermut: ignore`. If you
+  mutmut` rewrites it to `# fermut: ignore` (combined pragmas such as
+  `# pragma: no cover, no mutate` need a hand edit). If you
   skip the migrator, you must rewrite by hand or accept that those
   lines mutate.
-- **Operator names differ.** mutmut's are positional indices,
+- **Operator names differ.** mutmut turns off operator groups by type,
   cosmic-ray's are path-like (`core/ReplaceBinaryOperator_Add_Sub`),
   fermut's are kebab-case (`arith-op-swap`). The migrator maps the
   obvious cases; check the "operator name table" section of each

@@ -14,8 +14,10 @@ for GitLab CI and Jenkins.
 
 `fermut run` exits `1` when the gate fails (a survivor, or a score under
 `--fail-under`) and `3` when the run itself errors out (bad config, red
-baseline, git failure); see [exit codes](../reference/cli/run.md). `merge`
-and `trend --fail-on-regression` follow the same split. A shared CI template
+baseline, git failure); see [exit codes](../reference/cli/run.md).
+`trend --fail-on-regression` follows the same split. `merge` has no score
+gate: every merge failure, including a tripped `--max-errored`, exits `3`
+([merge](../reference/cli/merge.md)). A shared CI template
 can branch on the code directly. To keep the gate in its own step instead,
 run with `--no-fail` so a non-zero exit can only mean the run broke, then
 gate on the [JSON report](../reference/json.md):
@@ -26,14 +28,15 @@ python - <<'EOF'                                              # non-zero = gate 
 import json, sys
 s = json.load(open("report.json"))["summary"]
 if s["scored"] == 0:
-    sys.exit(0)                      # nothing to score: N/A, not a failure
+    sys.exit(1 if s["errored"] else 0)  # all errored = fail; nothing to score = N/A
 print(f"mutation score {s['mutation_score']}% over {s['scored']} mutants")
 sys.exit(1 if s["mutation_score"] < 80 else 0)
 EOF
 ```
 
 Read `scored` before `mutation_score`: with nothing scored the score is a
-placeholder `100.0`. Both scripts below use this split.
+placeholder `100.0`, and a run where every mutant errored must still fail
+(fermut's own gate does the same). Both scripts below use this split.
 
 ## GitLab CI
 
@@ -107,7 +110,7 @@ fermut-shard:
     - pip install fermut pytest coverage pytest-cov -e .
     - fermut coverage
     - fermut run src/ --tests tests/ --shard "$CI_NODE_INDEX/$CI_NODE_TOTAL"
-        --no-fail --json "shard-$CI_NODE_INDEX.json"
+        --no-diff-only --no-fail --json "shard-$CI_NODE_INDEX.json"
   artifacts:
     paths: ["shard-*.json"]
 
@@ -152,7 +155,9 @@ full sweep on branch builds.
 pipeline {
   agent { docker { image 'python:3.12' } }
   environment {
-    FERMUT_CACHE_KEY = credentials('fermut-cache-key')   // optional: signs the cache
+    // Signs the cache. Delete this line if you don't use a signing key:
+    // a missing credential ID fails the whole pipeline.
+    FERMUT_CACHE_KEY = credentials('fermut-cache-key')
   }
   stages {
     stage('Install') {
@@ -168,7 +173,7 @@ pipeline {
         script {
           def scope = env.CHANGE_TARGET
             ? "--diff-only origin/${env.CHANGE_TARGET}"
-            : ''
+            : '--no-diff-only'   // full sweep even under a pr-gate fermut.toml
           if (env.CHANGE_TARGET) {
             sh "git fetch origin ${env.CHANGE_TARGET}:refs/remotes/origin/${env.CHANGE_TARGET}"
           }

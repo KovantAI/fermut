@@ -77,9 +77,9 @@ TOML primitives: `string`, `bool`, `int`, `float`, `array<string>`.
 | `pytest_plugin`    | `bool`          | `true`                                          | Load fermut's result reporter plugin (`-p _fermut_reporter`, injected via `PYTHONPATH`) into per-mutant pytest/rstest runs, so fermut knows the killing test and whether a mutant broke an import (exit 4) without parsing output. The exit code still decides other verdicts; with no result fermut falls back to exit codes and output parsing. CLI `--no-pytest-plugin` overrides. See [Result reporter plugin](cli/run.md#result-reporter-plugin). |
 | `schemata`         | `bool`          | unset (on where supported)                      | Fork a pytest process that already imported and collected the suite for each mutant instead of starting a fresh one. On by default with the pytest and rstest runners on Unix, opt-in (`true`) with unittest; `false` turns it off, `true` makes an unsupported runner or platform an error. CLI `--no-schemata` / `--schemata`. See [Schemata](cli/run-schemata.md). |
 | `kill_order_path`  | `path`          | `<project root>/.fermut/kill-order.json`        | Location of the advisory smart-ordering sidecar. Relative paths resolve against the config file's directory. Advisory — losing or relocating it only costs a slow run. |
-| `max_time`         | `int`           | unset (whole catalogue)                         | Wall-clock ceiling (seconds) on the testing phase. Mutants are evaluated highest-value first (covered before uncovered); once the deadline passes, untested mutants are recorded as `skipped`/`time-budget` and excluded from the score. Bounds the testing phase only — not baseline, generation, or the `ty` pre-filter. CLI `--max-time` overrides. See [Time-boxed runs](cli/run.md#time-boxed-runs-max-time). |
+| `max_time`         | `int`           | unset (whole catalogue)                         | Wall-clock ceiling (seconds) on the testing phase. Mutants are evaluated highest-value first (covered before uncovered); once the deadline passes, mutants that would still have run are recorded as `skipped`/`time-budget` and excluded from the score (shard- and coverage-skipped mutants keep those filters). Bounds the testing phase only — not baseline, generation, or the `ty` pre-filter. CLI `--max-time` overrides. See [Time-boxed runs](cli/run.md#time-boxed-runs-max-time). |
 | `timeout_factor`   | `float`         | `3.0` (`0` = flat `timeout`)                    | Per-mutant timeout of `min(timeout, timeout_factor × baseline wall + 5 s)`. At least 2, or 0 to turn it off. Needs the baseline run, or with it skipped `--baseline-secs` / `FERMUT_BASELINE_SECS` (which `pytest --fermut` sets). CLI `--timeout-factor` overrides. See [Timeout budgets](cli/run.md#timeout-budgets). |
-| `max_memory`       | `string`        | auto                                            | Per-mutant memory cap, e.g. `"4G"`, `"512M"`; `"0"` = off. Unset = 4 × the baseline's peak memory, at least 2 GiB. Linux, macOS and Windows. CLI `--max-memory` / `--no-max-memory` override. See [Memory cap](cli/run.md#memory-cap). |
+| `max_memory`       | `string`        | auto                                            | Per-mutant memory cap, e.g. `"4G"`, `"512M"`; `"0"` = off. Unset = 4 × the baseline's peak memory, at least 2 GiB; off when no baseline ran. Linux, macOS and Windows. CLI `--max-memory` / `--no-max-memory` override. See [Memory cap](cli/run.md#memory-cap). |
 
 ## Examples
 
@@ -92,7 +92,7 @@ jobs = 4
 timeout = 30
 ty_filter = true
 experimental = false
-ops = ["arith-op-swap", "boundary-shift", "return-value-to-none"]
+ops = ["arith-op-swap", "compare-op-swap", "boundary-shift", "ror-equality", "ror-const", "return-value-to-none"]
 skip_ops = ["number-shift"]
 diff_only = "main"
 coverage = ".coverage"
@@ -125,7 +125,7 @@ against the prior run instead of an absolute floor, use
 
 ```toml
 [tool.fermut]
-ops = ["arith-op-swap", "compare-op-swap", "boundary-shift"]
+ops = ["arith-op-swap", "compare-op-swap", "boundary-shift", "ror-equality", "ror-const"]
 diff_only = "main"
 coverage = ".coverage"
 ```
@@ -146,7 +146,7 @@ elided):
     coverage = ".coverage"
     diff_only = "main"
     hypothesis_seed = 12345   # only when Hypothesis is a dependency
-    ops = ["arith-op-swap", "compare-op-swap", "boundary-shift", "return-value-to-none"]
+    ops = ["arith-op-swap", "compare-op-swap", "boundary-shift", "ror-equality", "ror-const", "bool-op-swap", "bool-operand-drop", "bool-const", "return-value-to-none"]
     ```
 
 === "nightly"
@@ -180,6 +180,7 @@ elided):
     runner = "pytest"
     ty_filter = true
     timeout = 30
+    coverage = ".coverage"  # only when coverage is detected in the project
     experimental = false
     hypothesis_seed = 12345   # only when Hypothesis is a dependency
     ```

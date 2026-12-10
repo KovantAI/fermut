@@ -61,8 +61,8 @@ the source tree — see
 
 Composable stack of pre-flight checks every mutant runs through
 before pytest sees it. Order is cheap → expensive: experimental →
-parity → profile → operator → shard → sample → diff-only → since →
-coverage → ruff → ty → tce. Skipping a
+migrations → parity → profile → operator → shard → sample → diff-only →
+since → coverage → selection → ruff → ty → tce. Skipping a
 mutant via a filter is dramatically cheaper than running pytest
 against it. See
 [filter chain overview](mutation-testing.md#the-filter-chain).
@@ -113,7 +113,7 @@ string (not a hash) so caching works across runs.
 
 Stable identifier for a single mutant. Grammar:
 `<file>@<byte-offset>:<operator>:<original>-><replacement>`, e.g.
-`src/calculator.py@216:boundary-shift:<=-><`. Used as the cache key, the
+`/home/me/proj/src/calculator.py@216:boundary-shift:<=-><`. Used as the cache key, the
 dedup key for sharded runs, and the JSON output's primary key. Stable
 across runs as long as the source file hasn't changed. Note `<file>` is
 the path fermut was invoked with — typically **absolute**, so ids are not
@@ -138,7 +138,7 @@ See [mutation score on the concept page](mutation-testing.md#the-mutation-score)
 ## Operator (`op`)
 
 A *kind* of mutation. Examples: `arith-op-swap` (replace `+` with
-`-`), `boundary-shift` (`<` → `<=`), `return-to-none`. fermut ships
+`-`), `boundary-shift` (`<` → `<=`), `return-value-to-none`. fermut ships
 30 stable operators and 8 experimental. Select with `--ops`, skip
 with `--skip-ops`, enable experimental with `--experimental`. See
 [operator catalogue](../reference/operators/index.md).
@@ -147,7 +147,7 @@ with `--skip-ops`, enable experimental with `--experimental`. See
 
 A named starter template for `fermut.toml`. Four profiles ship:
 `pr-gate` (narrow ops, diff-only, fast), `nightly` (every op incl.
-experimental, no coverage, slower), `local` (25% sample, dev loop), `library`
+experimental, no `coverage` key, slower), `local` (25% sample, dev loop), `library`
 (every stable op, no experimental). Pick with
 `fermut init --profile <name>`. Profiles are templates, not modes —
 after `init` the config is plain text and you hand-edit. See
@@ -158,7 +158,7 @@ after `init` the config is plain text and you hand-edit. See
 Fast Python linter (Rust-based). fermut's optional ruff filter rejects
 mutants that introduce *new* lint diagnostics — a cheap signal that
 the mutant produces obviously wrong code. Enable with `--ruff-filter`
-(off by default; on when ruff is on `$PATH` and the profile opts in).
+or `ruff_filter = true` (off by default; no `init` profile turns it on).
 
 ## Score swings
 
@@ -191,12 +191,13 @@ behavioral gap in your tests.
 
 ## Timed out
 
-Outcome: pytest ran longer than `--timeout` against the mutant.
+Outcome: pytest ran past the per-mutant limit, `min(--timeout,
+3 × baseline + 5 s)` by default (see `--timeout-factor`).
 Usually means the mutant introduced an infinite loop (a boundary
 shift flipped a `<` to `<=` and broke loop termination). Counted as
 killed for scoring — the mutant changed behavior enough to wedge the
-test. Raise `--timeout` if you're getting timeouts on legitimately
-slow tests.
+test. On legitimately slow tests, raise `--timeout-factor` when the
+baseline budget is the smaller limit, or `--timeout` when the 30 s cap is.
 
 ## ty
 

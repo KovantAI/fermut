@@ -10,7 +10,7 @@ guide or reference page.
 ## Mutation testing core
 
 - **30 stable operators + 8 experimental.** Arithmetic / compare /
-  boundary / boolean / constant / return-to-none / slice / sentinel /
+  boundary / boolean / constant / return-value-to-none / slice / sentinel /
   decorator / and more. See the **[Operators reference](../reference/operators/index.md)**.
 - **Inline ignore markers.** `# fermut: ignore[op-name]` on a line
   drops one or all operators from that line. Useful for
@@ -30,18 +30,21 @@ guide or reference page.
   normal way. See **[Schemata](../reference/cli/run-schemata.md)**.
 - **`ty` pre-filter.** Type-invalid mutants are dropped via
   [`ty`](https://github.com/astral-sh/ty) before they cost a pytest
-  invocation. Removed 28–39% of covered mutants across 9 benchmarked
+  invocation. Removed about 30–40% of covered mutants across 9 benchmarked
   libraries ([benchmarks](../reference/benchmarks.md#ty-filter)).
 - **Per-mutant result cache.** Keyed on `(mutant.id, ast_hash(file), scope)`.
-  Any code change to a file invalidates every mutant in that file (the
-  AST hash changes). Whitespace/comment edits keep the AST hash, but the
-  id embeds the mutant's byte offset, so mutants below such an edit
-  still miss; only mutants above it keep their hits. `scope` covers the run-shape inputs that change the
+  With coverage (the default `cache_scope = "coverage"`), editing a
+  function re-runs only the mutants whose covering tests ran it, in any
+  file; editing import-time code (imports, module constants, decorators)
+  re-runs everything. Without coverage, a code edit re-runs the whole
+  file's mutants. The hash is AST-structural, so whitespace and comment
+  edits keep it; the cache locates each mutant by its offset within its
+  function, so such an edit re-runs only mutants below it in the same
+  function (or below it at module level). `scope` covers the run-shape inputs that change the
   outcome without changing the AST: runner kind (schemata on or off shares
   it), timeout, hypothesis
   seed, pytest args, and the per-mutant test selection set when
-  coverage-driven selection is on. Edits to one file only re-run
-  that file's mutants. See **[Caching](../concepts/caching.md)**.
+  coverage-driven selection is on. See **[Caching](../concepts/caching.md)**.
 - **`--shard i/n`.** Zero-coordination CI matrix parallelism.
 - **`--watch`.** Re-runs on every `.py` change.
 

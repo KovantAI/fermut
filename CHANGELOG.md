@@ -28,6 +28,10 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
   installing the latest: the job holds `GH_TOKEN`.
 
 ### Fixed
+- The GitHub Actions cut `report.md` in the job summary to stay under
+  GitHub's 1 MiB step-summary limit. A larger summary was dropped whole,
+  so big runs showed no summary at all. The full report stays in the
+  run's artifacts.
 - `fermut run <file.py>` no longer erases the coverage database. The stale
   check and in-run refresh measured the run's PATH instead of the tree the
   database was built from, so every other file looked deleted, the refresh

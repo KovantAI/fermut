@@ -403,6 +403,7 @@ Inputs shared by `KovantAI/fermut` and `sweep` (`merge` takes only
 | `cache` | `true` | Cache verdicts, smart-ordering kill history and the coverage DB |
 | `cache-key-hash` / `cache-key-prefix` | auto / `fermut` | Cache key control |
 | `artifact-name` | `fermut-report` | Report artifact name |
+| `verify-baseline` | `false` | `true` runs the suite once, unmutated, first: it sizes each mutant's timeout as min(30 s, 3 × its time + 5 s) and fails the job on a red suite. That only beats the flat 30 s for a suite under about 8 s, so turn it on for a short suite with hanging mutants. Leave it off for a long suite: the extra run saves nothing, and one slower than `--baseline-timeout` (300 s by default) fails the job |
 | `args` | — | Extra `fermut run` flags, e.g. `--ops arith-op-swap,compare-op-swap` |
 
 PR gate only: `base-ref` (default `origin/<PR base>`), `comment`

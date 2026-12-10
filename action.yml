@@ -120,6 +120,10 @@ inputs:
     description: "Name of the uploaded report artifact."
     required: false
     default: "fermut-report"
+  verify-baseline:
+    description: '"true" runs the test suite once, unmutated, before testing mutants, and sizes each mutant''s timeout from it: min(30 s, 3 × its wall time + 5 s). That only beats the flat 30 s for a suite under about 8 s, so turn it on for a short suite with hanging mutants. A red baseline then fails the job. A suite slower than `--baseline-timeout` (300 s by default) fails the job; leave this off for long suites.'
+    required: false
+    default: "false"
   args:
     description: 'Extra arguments appended to `fermut run`, e.g. "--ops arith-op-swap,compare-op-swap --timeout 20".'
     required: false
@@ -283,6 +287,7 @@ runs:
         SHARD: ""
         FAIL_UNDER: ${{ inputs.fail-under }}
         EXTRA_ARGS: ${{ inputs.args }}
+        VERIFY_BASELINE: ${{ inputs.verify-baseline }}
         OUT: ${{ steps.setup.outputs.out_abs }}
       run: bash "$GITHUB_ACTION_PATH/scripts/action/run.sh"
 

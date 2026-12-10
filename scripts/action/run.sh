@@ -9,16 +9,24 @@
 #      MUTANTS_FROM optional merged report: a leftover wave, never gates
 #      FAIL_UNDER  optional threshold
 #      EXTRA_ARGS  word-split extra flags
+#      VERIFY_BASELINE "true" runs the unmutated baseline first, which sizes
+#                  per-mutant timeouts from it; anything else skips it
 # out: rc
 source "$(dirname "$0")/lib.sh"
 
-args=(--no-verify-baseline --no-history
+args=(--no-history
       --json "$OUT/report.json" --markdown "$OUT/report.md")
 # `--no-coverage` in args conflicts with `--coverage`; let the caller's win.
 case " $EXTRA_ARGS " in
   *" --no-coverage "*) ;;
   *) args+=(--coverage .coverage) ;;
 esac
+# History is off above, so the baseline's only job here is sizing timeouts
+# (and failing fast on a red suite); `--timeout-factor` needs it.
+# Off by default: the budget is capped by `--timeout` (30 s), so it only
+# helps a suite under ~8 s, and a long suite would pay a full extra run (or
+# hit `--baseline-timeout`) for nothing.
+if [ "${VERIFY_BASELINE:-false}" != "true" ]; then args+=(--no-verify-baseline); fi
 if [ -n "$SOURCE" ]; then args=("$SOURCE" "${args[@]}"); fi
 if [ -n "$PY" ]; then args+=(--python "$PY"); fi
 if [ -n "$TESTS" ]; then args+=(--tests "$TESTS"); fi

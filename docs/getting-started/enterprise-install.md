@@ -45,7 +45,7 @@ repo; prefer the wheels.
 
 **Pin the version.** fermut is pre-1.0: the CLI, config schema and JSON
 report may change in any `0.MINOR` release
-([versioning](../reference/policies/versioning.md)). Pin `fermut==0.7.*`
+([versioning](../reference/policies/versioning.md)). Pin `fermut==0.9.*`
 in your shared template and bump deliberately after reading the
 [changelog](https://github.com/KovantAI/fermut/blob/main/CHANGELOG.md). A
 minor release can also change default operators and therefore scores;
@@ -134,7 +134,7 @@ A Linux container with Python, your project's dependencies, `pytest`,
 - Start every team non-blocking and diff-scoped, then gate; see
   [Rolling out to a team](../guides/projects.md).
 - Teams on `unittest` work, but slower: [schemata](../reference/cli/run-schemata.md)
-  is pytest-only, and the `unittest` runner runs the full suite for each
-  mutant regardless of coverage ([caching](../concepts/caching.md)).
+  is on by default only for pytest (opt-in for `unittest`), and the `unittest`
+  runner runs the full suite for each mutant regardless of coverage ([caching](../concepts/caching.md)).
 - Dashboards should read the [JSON report](../reference/json.md), never
   stdout, and ignore fields they don't know.

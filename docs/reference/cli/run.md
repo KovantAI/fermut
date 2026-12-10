@@ -8,7 +8,7 @@ fermut run [PATH] [flags...]
 
 | Flag                        | Default                          | Effect                                                              |
 |-----------------------------|----------------------------------|---------------------------------------------------------------------|
-| `PATH`                      | `.`                              | Python source root.                                                 |
+| `PATH`                      | config `source_root`, else `.`   | Python source root.                                                 |
 | `--tests <dir>`             | `<PATH>/tests`                   | Test directory.                                                     |
 | `--jobs <n>`                | num CPUs                         | Parallel workers (one mutant per worker at a time).                  |
 | `--timeout <s>`             | `30`                             | Per-mutant test timeout.                                            |
@@ -18,7 +18,7 @@ fermut run [PATH] [flags...]
 | `--hypothesis-seed <N>`     | none                             | Pin Hypothesis seed across mutants. Ignored (with a warning) when the test interpreter can't import `hypothesis`, since pytest would reject the flag. See [mutation testing concepts](../../concepts/mutation-testing.md#vocabulary). |
 | `--pytest-arg <ARG>`        | none, repeatable                 | Forward arbitrary args to pytest.                                   |
 | `--no-cache`                | cache on                         | Disable the result cache.                                           |
-| `--cache-path <p>`          | `<project-root>/.fermut/cache.json`     | Custom cache file location. Project root = nearest `pyproject.toml`/`setup.cfg` ancestor. |
+| `--cache-path <p>`          | `<project-root>/.fermut/cache.json`     | Custom cache file location. Project root = nearest ancestor holding `pyproject.toml`, `setup.cfg`, `pytest.ini`, `.pytest.ini`, `tox.ini`, `setup.py` or `.git`; failing that, the nearest ancestor with a `.fermut/` directory. |
 | `--cache-audit-rate <r>`    | `0.05`                           | Fraction (0–1) of killer-keyed cache hits re-verified against their killing test (at least one when any occur). |
 | `--no-cache-audit`          | audit on                         | Skip the killer-hit audit (same as `--cache-audit-rate 0`).         |
 | `--no-history`              | history on                       | Skip the run-history log append for this run.                        |
@@ -62,12 +62,12 @@ fermut run [PATH] [flags...]
 | `--no-pytest-plugin`        | on                               | Don't load fermut's reporter plugin into per-mutant pytest/rstest runs; infer outcomes from exit codes and output instead. See [Result reporter plugin](#result-reporter-plugin). |
 | `--no-schemata`             | schemata on                      | Start a fresh pytest per mutant instead of forking one that already imported and collected the suite. Schemata is on by default with the pytest and rstest runners on Unix. See [Schemata](run-schemata.md). |
 | `--schemata`                | on where supported               | Require schemata: an unsupported runner or platform is an error instead of a silent normal run. Overrides `schemata = false`. |
-| `--max-time <SECS>`         | off (whole catalogue)            | Wall-clock ceiling on the testing phase. Evaluates highest-value mutants first (covered before uncovered); once the deadline passes, untested mutants are recorded as `skipped`/`time-budget` (excluded from the score) instead of run — in-flight mutants finish. A predictable time ceiling for PR gates. See [Time-boxed runs](#time-boxed-runs-max-time). |
-| `--timeout-factor <F>`      | `3` (`0` = flat `--timeout`)     | Size each mutant's timeout from the baseline run: `min(--timeout, F × baseline wall + 5 s)`, so hung mutants stop in seconds. Needs the baseline; without one, the flat `--timeout` applies. See [Timeout budgets](#timeout-budgets). |
+| `--max-time <SECS>`         | off (whole catalogue)            | Wall-clock ceiling on the testing phase. Evaluates highest-value mutants first (covered before uncovered); once the deadline passes, mutants that would still have run are recorded as `skipped`/`time-budget` (excluded from the score) — in-flight mutants finish; mutants another shard owns or no test covers keep their `shard`/`coverage` skip. A predictable time ceiling for PR gates. See [Time-boxed runs](#time-boxed-runs-max-time). |
+| `--timeout-factor <F>`      | `3` (`0` = flat `--timeout`)     | Size each mutant's timeout from the baseline run: `min(--timeout, F × baseline wall + 5 s)`, so hung mutants stop in seconds. `F` must be at least `2` (or `0`). Needs the baseline; without one, the flat `--timeout` applies. See [Timeout budgets](#timeout-budgets). |
 | `--no-timeout-factor`       | off                              | Use the flat `--timeout` for every mutant. Same as `--timeout-factor 0` / `timeout_factor = 0`. |
 | `--max-memory <SIZE>`       | auto                             | Cap each mutant's memory, e.g. `512M`, `4G`; `0` for off. A mutant past it fails with `MemoryError` and counts as killed. See [Memory cap](#memory-cap). |
 | `--no-max-memory`           | off                              | Don't cap mutant memory. Same as `max_memory = "0"`. |
-| `--baseline-secs <SECS>`    | none                             | Wall time of a green whole-suite run you already did. When fermut's baseline is skipped it sizes `--timeout-factor` timeouts in its place (fermut's own baseline wins when it runs). Ignored without `--timeout-factor`. A whole-suite `pytest --fermut` session passes its session time in `FERMUT_BASELINE_SECS`. |
+| `--baseline-secs <SECS>`    | none                             | Wall time of a green whole-suite run you already did. When fermut's baseline is skipped it sizes `--timeout-factor` timeouts in its place (fermut's own baseline wins when it runs). Used whenever the timeout factor is on (the default); ignored with `--timeout-factor 0` / `--no-timeout-factor`. A whole-suite `pytest --fermut` session passes its session time in `FERMUT_BASELINE_SECS`. |
 | `--record-kill-sets <PATH>` | off                              | [experimental] Write each mutant's full kill-set (every covering test that fails) to `PATH` as JSONL, the input to [`subsume`](subsume.md) and [`hom`](hom.md). Drops pytest's `-x`, so it is much slower. Pytest/rstest only. Pair with `--no-cache`: a cache hit runs nothing and records nothing. |
 | `--only-dominators`         | off                              | [experimental] Run dominator mutants from `.fermut/dominators.json` and infer the kills they imply; for nightly sweeps, refused with `--diff-only`/`--since`/`--record-kill-sets`. See [`fermut subsume`](subsume.md#fermut-run-only-dominators-experimental). |
 | `--audit-inferred <RATE>`   | `0.05`                           | Requires `--only-dominators` (the parser rejects it otherwise). Under `--only-dominators`: fraction of inferred kills re-run against their killing test; any that survives fails the run. |
@@ -246,6 +246,17 @@ counts as killed — usually long before its timeout.
   memory; the baseline's job measures its peak for the default. If Windows
   refuses the job (fermut itself runs in a job that forbids nesting), fermut
   warns once and runs uncapped.
+- **Schemata.** On Linux a forked mutant inherits the
+  [schemata](run-schemata.md) template's memory, and the cap counts it, so the
+  mutant's tests get only what is left. fermut logs the split and warns under
+  1 GiB left: see [Schemata memory](run-schemata.md#memory).
+
+- **Sizing `--jobs`.** The cap is per mutant, and `--jobs` (default: the
+  number of CPUs) mutants run at once, so a bad moment can take up to
+  `--jobs` × the cap, plus one copy of your loaded suite under
+  [schemata](run-schemata.md#memory). Keep that under the machine's RAM:
+  on a 16 GB laptop with 8 CPUs and a 2 GiB cap, lower `--jobs` to 6 or
+  pass `--max-memory 1G` (if the suite fits in it).
 
 Set it in config as `max_memory` under `[tool.fermut]`.
 
@@ -272,20 +283,29 @@ How it works:
   rather than strictly serializing, but since uncovered mutants are cheap
   coverage-skips the expensive budget still lands on covered mutants — so the
   mutants left untested at the deadline are the least informative.
-- Once the deadline passes, every mutant **not yet started** is recorded as
-  `skipped` with filter `time-budget`. Mutants already **in flight finish** —
-  the ceiling is soft by one slowest-mutant.
+- Once the deadline passes, every mutant **not yet started** that would have
+  run is recorded as `skipped` with filter `time-budget`. Mutants another
+  shard owns or no test covers keep their `shard` / `coverage` skip, so the
+  "not tested" count and `merge`'s never-tested count cover only real work
+  left undone. Mutants already **in flight finish** — the ceiling is soft by
+  one slowest-mutant.
 - Budget-skipped mutants are **excluded from the score denominator** (like a
   coverage or shard skip), so the reported score is over the mutants that
   actually ran. The count surfaces in the summary line
   (`skipped: N (time-budget N)`) and as a `WARN` log, so a truncated run never
   looks like a clean full sweep. A run where the budget expired before *any*
   mutant ran scores **N/A**, not a vacuous 100%.
+- A run the budget cut short is recorded as **partial** in history and
+  never compared for a regression: `--fail-on-regression` prints
+  "skipped: this run hit the --max-time budget" and doesn't gate. Gate a
+  time-boxed run on `--fail-under` instead.
 
 The budget covers the testing phase only. Baseline verification, mutant
 generation, and the `ty` pre-filter are separate fixed costs it does not
 bound — the same floor `--sample` has. Pair with `--no-verify-baseline` in
-CI (where the suite already ran) to keep the whole job under budget.
+CI (where the suite already ran) to keep the whole job under budget, and
+pass that run's time as `--baseline-secs`: without a baseline, the
+[timeout budget](#timeout-budgets) falls back to the flat `--timeout`.
 
 Set it in config as `max_time` under `[tool.fermut]`.
 

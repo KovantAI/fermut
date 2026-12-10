@@ -55,7 +55,7 @@ uv tool install fermut
 cargo install --git https://github.com/KovantAI/fermut --locked
 ```
 
-Full prereqs (Python ≥ 3.10, pytest, coverage, pytest-cov, ty) and
+Full prereqs (Python ≥ 3.10, pytest, coverage, pytest-cov; `ty` is embedded) and
 venv layout in **[Installation](getting-started/installation.md)**.
 
 ## Why fermut over mutmut or cosmic-ray?
@@ -108,7 +108,8 @@ incrementally. See **[Coverage](guides/coverage.md)** for the details.
 Expected output — a line per survivor/timeout, then a one-line summary:
 
 ```
-SURVIVED  src/auth.py:42@1187 [boundary-shift] `age >= 18` → `age > 18`
+SURVIVED  src/auth.py:42@1187 [boundary-shift] `>=` → `>`
+TIMEOUT   src/slow.py:88@2306 [arith-op-swap] `*` → `/`
 
 152 mutants — killed: 140, survived: 8, timeout: 1, skipped: 3 (coverage 3), equivalent: 0, errored: 0  | score: 94.6%
 ```

@@ -47,8 +47,9 @@ and the optional bytecode check (`--tce`). A dropped mutant is reported as
 `skipped` with the filter's name, and never counts toward the score
 ([JSON output → filter values](../reference/json.md#outcomes)).
 
-On a typical run most mutants stop here. On pyjwt, 4,525 of 6,475 were
-skipped; the coverage and `ty` filters alone removed about 1,400.
+On a typical run most mutants stop here. On pyjwt, only 1,730 of 6,475
+generated mutants were scored
+([benchmarks](../reference/benchmarks.md)); the rest were skipped.
 
 **In the code:** `src/filter/` (`build_chain`, `migrations.rs`, one file per filter; order in `CANONICAL_ORDER`).
 
@@ -69,8 +70,8 @@ and finishes in well under a second ([Caching](caching.md)).
 
 Before the first mutant runs, fermut runs your unmutated suite once. If it
 fails, fermut stops: a red suite would make every mutant look killed. The
-baseline's wall time also sizes the per-mutant timeout when a
-`--timeout-factor` budget is on.
+baseline's wall time also sizes the per-mutant timeout: `3 × baseline
++ 5 s` by default, capped at `--timeout` (`--timeout-factor 0` turns it off).
 
 **In the code:** `Runner::baseline` in `src/runner/mod.rs` (pytest and unittest implement it).
 

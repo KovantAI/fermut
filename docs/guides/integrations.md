@@ -35,10 +35,10 @@ jobs:
   gate:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10  # v6.0.3
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           fetch-depth: 0
-      - uses: astral-sh/setup-uv@fac544c07dec837d0ccb6301d7b5580bf5edae39  # v8.2.0
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2  # v10.3.3
         with:
           python-version: "3.12"
       - run: |
@@ -47,18 +47,22 @@ jobs:
           uv tool install fermut
       - run: uv tool run fermut coverage --source src --tests tests/
       - name: restore nightly history (read-only)
-        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae  # v5.0.5
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
           path: .fermut/history.jsonl
           key: fermut-history-main
           restore-keys: |
             fermut-history-main-
-      - uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae  # v5.0.5
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
-          path: .fermut/cache.json
+          # Same paths as the nightly's cache, so a PR can restore it.
+          path: |
+            .fermut/cache.json
+            .fermut/kill-order.json
           key: fermut-cache-${{ runner.os }}-${{ hashFiles('uv.lock', 'src/**/*.py', 'tests/**/*.py') }}
           restore-keys: |
             fermut-cache-${{ runner.os }}-
+            fermut-nightly-cache-
       - run: |
           uv tool run fermut run src/ \
               --tests tests/ \
@@ -81,8 +85,13 @@ Key points:
   fermut also auto-discovers it.
 - `fetch-depth: 0` is required so `--diff-only` can compute the
   merge base.
-- `actions/cache` keyed on lockfile + sources persists the result
-  cache across PRs.
+- `actions/cache` keyed on lockfile + sources persists the verdict cache
+  and smart-ordering history across PRs. With no PR cache yet it falls back
+  to the [nightly's](#pr-gate-nightly) (`fermut-nightly-cache-`). That only
+  works because both cache the same `path` list: `actions/cache` won't
+  restore an entry saved with different paths. A nightly verdict is reused
+  only when the PR runs with the same settings (operators, timeout, pytest
+  args); the kill-order history helps either way.
 - `actions/cache/restore` loads the history the nightly job saved, so
   `--trend` has earlier runs to compare against. It never saves, so PR
   runs don't overwrite the main-branch history.
@@ -109,11 +118,12 @@ jobs:
         shard: [1, 2, 3, 4]
     runs-on: ubuntu-latest
     steps:
+      - run: fermut coverage --source src --tests tests/
       - run: |
           fermut run src/ --tests tests/ \
               --shard ${{ matrix.shard }}/4 \
               --json shard-${{ matrix.shard }}.json
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         if: always()  # shards with survivors exit 1; still upload
         with:
           name: shard-${{ matrix.shard }}
@@ -124,17 +134,20 @@ jobs:
     if: always()            # shards exit 1 on survivors; merge must still run
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c  # v8.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
         with:
           path: shards
           merge-multiple: true   # flatten shard-N/ dirs into shards/
       - run: fermut merge shards/shard-*.json --markdown report.md
 ```
 
-A complete version (checkout, install, per-shard cache) lives in
+A complete version (checkout, install, coverage) lives in
 [`examples/github-actions/sharded-matrix.yml`](https://github.com/KovantAI/fermut/blob/main/examples/github-actions/sharded-matrix.yml).
 If `fermut.toml` sets `diff_only` (the `pr-gate` profile does), add
 `--no-diff-only` to the shard `run` so the sweep covers the whole tree.
+`pr-gate` also pins `coverage = ".coverage"`, and fermut errors when that
+file is missing: keep the `fermut coverage` step, or pass `--no-coverage`
+to run every test against every mutant.
 
 Shards are deterministic per `mutant.id` — no coordination, no
 overlap.
@@ -183,10 +196,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 180
     steps:
-      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10  # v6.0.3
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           fetch-depth: 0
-      - uses: astral-sh/setup-uv@fac544c07dec837d0ccb6301d7b5580bf5edae39  # v8.2.0
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2  # v10.3.3
         with:
           python-version: "3.12"
       - run: |
@@ -198,7 +211,7 @@ jobs:
       # Verdict cache + smart-ordering history: without them every nightly
       # runs cold. Unchanged files are answered from cache.json.
       - name: restore fermut cache
-        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae  # v5.0.5
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
           path: |
             .fermut/cache.json
@@ -208,12 +221,12 @@ jobs:
             fermut-nightly-cache-
 
       - name: restore fermut history
-        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae  # v5.0.5
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
           path: .fermut/history.jsonl
           key: fermut-history-main
           restore-keys: |
-            fermut-history-
+            fermut-history-main-
 
       - name: full sweep (override pr-gate narrowing)
         run: |
@@ -229,21 +242,21 @@ jobs:
 
       - name: save fermut history
         if: always()
-        uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae  # v5.0.5
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
           path: .fermut/history.jsonl
           key: fermut-history-main-${{ github.run_id }}
 
       - name: save fermut cache
         if: always()
-        uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae  # v5.0.5
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
           path: |
             .fermut/cache.json
             .fermut/kill-order.json
           key: fermut-nightly-cache-${{ github.run_id }}
 
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         if: always()
         with:
           name: fermut-nightly
@@ -279,8 +292,9 @@ History persistence shared across both jobs:
 - The nightly job saves a fresh history entry under
   `fermut-history-main-${{ github.run_id }}`, which becomes the new
   baseline for PR comments via the `restore-keys` prefix match.
-- See [History persistence](#history-persistence) for the general
-  pattern and alternatives.
+- If the nightly uses the packaged `trend` action instead, the history
+  lives on the `fermut-history` branch; see
+  [History persistence](#history-persistence) for the PR-side read step.
 
 Notifications on nightly failure — pick one:
 
@@ -320,7 +334,7 @@ and save it only from `main`:
 
 ```yaml
 - name: restore fermut history
-  uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae  # v5.0.5
+  uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
   with:
     path: .fermut/history.jsonl
     key: fermut-history-main
@@ -332,7 +346,7 @@ and save it only from `main`:
 
 - name: save fermut history
   if: always() && github.ref == 'refs/heads/main'
-  uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae  # v5.0.5
+  uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
   with:
     path: .fermut/history.jsonl
     key: fermut-history-main-${{ github.sha }}
@@ -344,6 +358,28 @@ which is why the restore uses `actions/cache/restore`. Caches can be
 evicted; for a history that's never lost, the packaged
 [`trend` action](github-action.md#score-trend) keeps it on an orphan
 branch instead.
+
+Use one store per repo. A nightly on the packaged `trend` action writes
+the `fermut-history` branch, not the `fermut-history-main` cache, so a
+hand-written PR job restoring the cache finds nothing. Read the branch
+instead: each run is one file under `entries/`, and `history.jsonl` is
+those files in name order, one line each. This replaces the cache restore
+step (the checkout needs `fetch-depth: 0` or a fetch of the branch):
+
+```yaml
+- name: read fermut history (fermut-history branch)
+  run: |
+    mkdir -p .fermut
+    : > .fermut/history.jsonl
+    if git fetch -q --depth 1 origin fermut-history; then
+      git archive FETCH_HEAD entries | tar -x -C "$RUNNER_TEMP"
+      find "$RUNNER_TEMP/entries" -name '*.json' -print0 | sort -z \
+        | xargs -0 -r awk 1 > .fermut/history.jsonl
+    fi
+```
+
+Never write to the branch from a PR job; only the `trend` action on the
+default branch appends to it.
 
 ## Pre-commit
 

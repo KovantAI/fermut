@@ -12,7 +12,8 @@ The short version:
    honest baseline.
 2. Pick a profile that matches *one* scenario you want to support
    first; usually `pr-gate`.
-3. Wire it into CI behind `continue-on-error`. Watch the score for a week.
+3. Wire it into CI in warn-only mode (`blocking: "false"`). Watch the score
+   for a week.
 4. Flip the gate on for new code only (`--diff-only`).
 5. Slowly tighten: add operators, add the nightly variant, raise the
    target.
@@ -49,7 +50,9 @@ A few things you might see:
   [`--isolation` modes](../reference/cli/run-isolation.md#isolation-modes); usually
   switching to `copy` mode fixes it.
 - **Lots of timeouts.** Some test fixtures don't terminate well under
-  arithmetic mutants. Raise `--timeout`; tune later.
+  arithmetic mutants. Each mutant gets `min(--timeout, factor × baseline + 5 s)`:
+  raise `--timeout-factor` if the budget is the lower limit, `--timeout` if
+  the flat cap is; tune later.
 
 Keep `baseline.json` — it's the "before" snapshot you'll
 compare future runs to.
@@ -69,8 +72,10 @@ optimize for different starting points:
     ```
 
     Defaults: diff-restricted to the merge base, per-test coverage
-    selection, narrow op set (arith / compare / boundary / return-value-to-none),
-    `--timeout 15`, Hypothesis seed pinned.
+    selection, narrow op set (arith, compare, boundary, `ror-*`, `bool-*`,
+    return-value-to-none),
+    `--timeout 15`, Hypothesis seed pinned when Hypothesis is a declared
+    dependency.
 
     Best first profile for most teams. Doesn't surface existing
     survivors — only flags new ones the PR introduces.
@@ -116,7 +121,7 @@ optimize for different starting points:
     ```
 
     Defaults: every stable op (no experimental noise), Hypothesis seed
-    pinned, `--timeout 30`.
+    pinned when Hypothesis is a declared dependency, `--timeout 30`.
 
 You can switch profiles at any time:
 
@@ -167,8 +172,8 @@ After the gate has been stable for a few weeks, you can start tightening:
   `--experimental` for exception/loop ops.
 - **Add a nightly variant.** Same `fermut.toml`, different CLI flags.
   See the [nightly override pattern](../reference/cli/run.md#cli-overrides-vs-config).
-- **Lower `--timeout`** as you optimize slow tests — most teams can
-  drop from 30s to 15s as they tune.
+- **Lower `--timeout`** as you optimize slow tests — profiles that write
+  30s (`library`) can usually drop to 15s, `pr-gate`'s default, as you tune.
 - **Track the trend.** `fermut trend` shows whether the score is moving
   in the right direction over time, which is more useful than chasing
   a fixed target. The PR comment's `--trend` block surfaces the delta
@@ -176,17 +181,21 @@ After the gate has been stable for a few weeks, you can start tightening:
 
 ## CI integration
 
-The full [CI playbook](../reference/cli/run.md#cli-overrides-vs-config) is in the
-CLI reference. The most common shapes:
+Workflow files are in **[CI recipes](integrations.md#pr-gate-nightly)** and,
+with the packaged actions, **[GitHub Action](github-action.md)**; config vs CLI
+precedence is in the [CLI reference](../reference/cli/run.md#cli-overrides-vs-config).
+The most common shapes:
 
 | Job                | Trigger        | Profile (config)    | CLI overrides                                                                 |
 |--------------------|----------------|---------------------|------------------------------------------------------------------------------|
 | PR gate            | every PR       | `pr-gate`           | `--coverage .coverage --markdown report.md --trend`                           |
 | Nightly sweep      | cron / manual  | `pr-gate` (default) | `--no-diff-only --experimental --ops "" --timeout 60` (whole tree, all ops)  |
-| Sharded full sweep | push to main   | `pr-gate`           | `--no-diff-only --shard <i>/<n> --json shard-<i>.json`, plus a merge job     |
+| Sharded full sweep | cron / push to main | `pr-gate`           | `--no-diff-only --shard <i>/<n> --json shard-<i>.json`, plus a merge job     |
 
 `pr-gate` writes `diff_only = "main"`; full sweeps need `--no-diff-only`
-or a run on `main` diffs against itself and mutates nothing.
+or a run on `main` diffs against itself and mutates nothing. It also pins
+`coverage = ".coverage"`, which fermut requires to exist: run
+`fermut coverage` before the sweep, or pass `--no-coverage`.
 
 The "one config file + per-job overrides" pattern keeps everything in
 one place; the `--profile` template just opinionates the defaults.

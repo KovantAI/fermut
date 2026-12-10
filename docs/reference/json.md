@@ -94,6 +94,7 @@ Values of `filter` on a `skipped` outcome, in the order filters run:
 | `filter` | Skipped because |
 |---|---|
 | `experimental` | An experimental operator, without `--experimental`. |
+| `migrations` | A migration file (Django `migrations/0001_*.py`, Alembic `versions/*.py`), without `--mutate-migrations`. |
 | `parity` | A parity-only operator, without `--parity`. |
 | `profile` | The `--operators` profile (`minimal` by default) leaves it out. |
 | `operator` | `--ops` / `--skip-ops` excluded the operator. |
@@ -111,27 +112,28 @@ Values of `filter` on a `skipped` outcome, in the order filters run:
 
 | Field | Meaning |
 |---|---|
-| `id` | `<file>@<byte offset>:<operator>:<original>-><replacement>`, with `exp:` before the operator for an experimental one. Unique within a run. |
+| `id` | `<file>@<byte offset>:<operator>:<original>-><replacement>`, with `exp:` before the operator for an experimental one and `parity:` for a parity one. Unique within a run. |
 | `file` | Absolute path of the source file. |
-| `operator` | Operator name, as in `--ops`. See [Operators](operators/index.md). |
+| `operator` | Operator name in kebab case, without the `exp:` / `parity:` prefix the id carries (e.g. `numeric-type-swap`). See [Operators](operators/index.md). |
 | `range` | `[start, end]` byte offsets of the replaced text; `start` is the id's `@offset`. |
-| `original`, `replacement` | The replaced text and what replaced it: the operator token, not the whole expression. |
+| `original`, `replacement` | The replaced text (the `range` span) and what replaced it. Operator swaps replace just the token (`<` → `<=`); `ror-const`, `bool-const`, `bool-operand-drop`, `not-insertion`, `region-rest`, `return-value-to-none` and `assign-value-to-none` replace the whole expression or value (`a < b` → `False`). |
 | `line` | 1-based line of `range.start`. |
 | `stmt_line` | First line of the enclosing statement; differs from `line` on a continuation line. |
-| `site` | Present on compare and `and`/`or` mutants that the [operator profiles](operators/profiles.md) model. |
+| `site` | Present on compare and `and`/`or` mutants that the [operator profiles](operators/profiles.md) model: `start` (byte offset of the whole compare / boolean expression, shared by the site's mutants), `mask` (bitmask of the input regions where the mutant's truth differs from the original's), `minimal` (`true` when it is in the site's dominator set). |
 
 ## `fermut next`
 
 A JSON array, best target first. Each entry is one cluster: a representative
-survivor and the other survivors in the same `(file, operator)`.
+survivor and the other survivors in the same `(file, operator)`, each within
+2 lines of a neighbour (clusters chain, so one can span more than 2 lines).
 
 | Field | Meaning |
 |---|---|
 | `rank` | 1 = write this test first. |
-| `id`, `file`, `line`, `operator`, `original`, `replacement` | The representative survivor, as in the run report. |
+| `id`, `file`, `line`, `operator`, `original`, `replacement` | The representative survivor, as in the run report, except `operator` keeps the `exp:` / `parity:` prefix (as `explain` does). |
 | `cluster_size` | Survivors in the cluster, the representative included. |
 | `ease` | `high`, `medium` or `low`: how directly a test can observe this operator's change. |
-| `min_gain_pts` | Score points gained by killing the representative alone. |
+| `min_gain_pts` | Score points gained by killing the representative alone, counting the survivors it subsumes (they die with it). |
 | `max_gain_pts` | Score points gained if one test kills the whole cluster. |
 | `hint` | How to kill this operator's mutants. |
 | `sibling_ids` | The cluster's other survivors. A test for the representative often kills these too. |
@@ -146,7 +148,7 @@ many on stderr.
 | Field | Meaning |
 |---|---|
 | `mutant` | `id`, `file`, `line`, `operator`, `original`, `replacement`. |
-| `status` | The outcome's `status`. `filter` or `error` is added for a skipped or errored mutant. |
+| `status` | The outcome's status, except that a timed-out mutant reads `timeout` (not `timed_out`). `filter` or `error` is added for a skipped or errored mutant. |
 | `source_context` | `start_line`, `mutant_line`, and `lines`: the source around the mutant (`--context N` widens it). |
 | `enclosing` | `kind` (`def`, `class`, …) and `name` of the enclosing definition, when there is one. |
 | `hint` | Operator-specific advice. |
@@ -160,12 +162,12 @@ many on stderr.
 | Field | Meaning |
 |---|---|
 | `score`, `killed`, `survived`, `timed_out`, `timestamp` | The latest comparable run. |
-| `baseline_score`, `baseline_timestamp` | The run compared against (`--baseline N` runs back); `null` when there's none. |
-| `delta` | `score - baseline_score`; `null` without a baseline. |
+| `baseline_score`, `baseline_timestamp` | The run compared against (`--baseline N` runs back); omitted when there's none. |
+| `delta` | `score - baseline_score`; omitted without a baseline. |
 | `new_survivors` | Mutants that survive now but were killed in the baseline run. |
 | `newly_killed` | Mutants that survived in the baseline run and are killed now. |
 | `regressed` | `true` when the score dropped or a new survivor appeared: consider reverting the last change. |
-| `survivor_ids_compared` | `false` when either run predates survivor ids in history; the id lists are then empty and `regressed` reflects the score alone. |
+| `survivor_ids_compared` | Present only as `false`, when either run predates survivor ids in history; the id lists are then empty and `regressed` reflects the score alone. |
 
 ## `fermut baseline --format json`
 
@@ -180,7 +182,7 @@ run, read by `trend`, `score` and `dashboard`.
 |---|---|
 | `v` | Entry schema version. |
 | `timestamp` | When the run finished (RFC 3339). |
-| `mutation_score`, `killed`, `survived`, `timed_out`, `skipped`, `errored`, `equivalent`, `total` | As in the run summary. |
+| `mutation_score`, `killed`, `survived`, `timed_out`, `skipped`, `errored`, `equivalent`, `total` | As in the run summary, except `total` excludes `equivalent` and `mutation_score` is not rounded. |
 | `duration_ms` | Wall time of the run. |
 | `config_hash` | As in the run report. Runs are compared only with runs of the same hash and `fermut_version`. |
 | `fermut_version`, `git_sha`, `git_branch` | Where the run came from, when known. |

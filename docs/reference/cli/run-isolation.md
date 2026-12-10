@@ -60,6 +60,8 @@ Paths a passing baseline adds count as part of the clean tree: an app that
 creates its gitignored instance or upload dirs on every start (Flask's
 `os.makedirs(app.instance_path, exist_ok=True)`) isn't skipping cleanup.
 
-Under `--schemata` every fork shares one mirror, so it can't be put back
-while other forks run: once a kill leaves it changed, the rest of the
-mutants run the normal way. Prefer `tmp_path` for files a test writes.
+Under `--schemata` every fork shares one mirror: fermut waits for running
+forks before putting it back, and after three restores (or when a
+schematized source changed) the rest of the mutants run the normal way. See
+[Files tests leave behind](run-schemata.md#files-left-behind). Prefer
+`tmp_path` for files a test writes.

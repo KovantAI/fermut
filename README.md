@@ -22,8 +22,8 @@ _Line coverage tells you which lines run. fermut tells you which lines your test
 ```text
 $ fermut run src/ --tests tests/
 
-SURVIVED  src/auth.py:42@1187 [boundary-shift] `age >= 18` → `age > 18`
-TIMEOUT   src/slow.py:88@2304 [arith-op-swap] `n * 2` → `n / 2`
+SURVIVED  src/auth.py:42@1187 [boundary-shift] `>=` → `>`
+TIMEOUT   src/slow.py:88@2306 [arith-op-swap] `*` → `/`
 
 152 mutants — killed: 140, survived: 8, timeout: 1, skipped: 3 (coverage 3), equivalent: 0, errored: 0  | score: 94.6%
 ```
@@ -64,8 +64,13 @@ fermut init                     # detect source/tests/runner, write fermut.toml
 fermut baseline                 # where you stand: checks the env, builds .coverage,
                                 # line coverage vs a sampled mutation score + worst files
 fermut run src/ --tests tests/  # full mutation report (add -q to silence progress logs)
-fermut next                     # the survivor worth a test first
+fermut show                     # list survivors; `fermut show 3` prints one as a diff
+# ...write a test that fails on that diff, then:
+fermut coverage                 # refresh per-test coverage after editing tests
+fermut run src/ --tests tests/  # re-run: cached verdicts are reused, the score goes up
 ```
+
+`fermut next` ranks survivors for an agent (JSON; `--format human` to read it).
 
 For a CI gate, generate the opinionated profile instead — diff-only +
 coverage + a narrow operator set, tuned to fail fast on pull requests:
@@ -98,7 +103,7 @@ fermut is **faster at a similar score** here: per-test coverage selection
 and a fork server that collects the suite once (schemata) cut wall-clock
 without dropping rigor. The win is suite-shaped: on more-itertools the two
 tie (~123s vs ~119s), and on a tiny suite like markupsafe mutmut's simpler
-model still wins (~9s vs ~15s). On the larger suites fermut finishes
+model still wins (~9s vs ~15s including clone and install; ~4s vs ~10s without). On the larger suites fermut finishes
 werkzeug (41k generated mutants, 8k run) in under 3 minutes. Full numbers and methodology:
 **[benchmarks](docs/reference/benchmarks.md)**.
 

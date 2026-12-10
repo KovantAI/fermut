@@ -13,13 +13,13 @@ specifically to make those loops fast and reliable.
 
 | Need an agent has                                                          | What fermut gives it                                                                                                                              |
 |----------------------------------------------------------------------------|---------------------------------------------------------------------------------------------------------------------------------------------------|
-| Short iteration cycles (write → measure → write)                            | Per-mutant result cache keyed on `(mutant.id, ast_hash(file), scope)`. Note the mutant id embeds the byte offset, so any edit that shifts bytes (including a comment) re-runs the mutants below it. See [Cache strategy](#cache-strategy). |
+| Short iteration cycles (write → measure → write)                            | Per-mutant result cache keyed on `(mutant.id, ast_hash(file), scope)`. Editing a function re-runs only the mutants whose tests ran it. See [Cache strategy](#cache-strategy). |
 | Machine-readable output                                                    | `--format json`, `--json <path>`, `--junit`, structured fields in every report writer.                                                            |
 | Deterministic results across runs                                          | Pinnable Hypothesis seed, deterministic `--sample`, content-hash cache keys. Two runs of the same commit produce the same survivor list.            |
 | Knowing *which test to write next*                                          | `fermut next` ranks survivors by cluster leverage + kill-ease and names the single best target; survivor JSON lines carry file:line, operator, original → replacement for the concrete assertion. |
 | Knowing *if my work is helping*                                             | `.fermut/history.jsonl` + `fermut trend`. Score delta vs the previous iteration is the agent's reward signal.                                       |
-| Targeting only the code the agent just touched                              | `--diff-only` for branch-relative diffs (merge base → working tree), `--since <SPEC>` for "since I last ran" (fixed point → working tree). Both **include uncommitted** edits. |
-| Narrowing tests per mutant so each iteration runs in seconds, not minutes  | Coverage-driven test selection from `.coverage` (per-test contexts). fermut reads coverage.py's native `.coverage` SQLite DB directly and auto-discovers it at the project root; `pytest --cov=src --cov-context=test` is all it takes. |
+| Targeting only the code the agent just touched                              | `--diff-only` for branch-relative diffs (merge base → working tree), `--since <SPEC>` for "since I last ran" (fixed point → working tree). Both **include uncommitted** edits, but neither sees **untracked** files: `git add` a new file first. |
+| Narrowing tests per mutant so each iteration runs in seconds, not minutes  | Coverage-driven test selection from `.coverage` (per-test contexts). fermut reads coverage.py's native `.coverage` SQLite DB directly and auto-discovers it at the project root. `fermut coverage` builds it; re-run it after you edit tests. |
 | Failing loud when the environment is broken                                 | `fermut doctor` returns exit code 1 with a remediation hint per failed check.                                                                       |
 
 ## One concrete cycle
@@ -29,16 +29,22 @@ seconds in steady state.
 
 **1. Edit one file** — say `src/auth.py`, tightening a boundary check.
 
+This cycle is for edits to **source**. `--diff-only HEAD` mutates only lines
+changed since the last commit, so a loop that only writes **tests** scores
+nothing: `summary.scored` is `0` and `mutation_score` reads `100.0`. To raise
+the score of existing code, run on its path instead (`fermut run
+src/billing/`) and let the cache skip what didn't change. Either way, never
+accept a score when `summary.scored` is `0`.
+
 **2. Run fermut, write JSON** — `--diff-only HEAD` scopes mutants to
 lines edited since the last commit; cache reuses verdicts for everything
-else. (`--diff-only HEAD` behaves like `--since HEAD` but also overrides a
-`diff_only = "main"` key from a `pr-gate` config; `--since` would collide
-with that key and error out.)
+else. (A CLI `--diff-only HEAD` or `--since HEAD` replaces a
+`diff_only = "main"` key from a `pr-gate` config; only a config that sets
+both `diff_only` and `since` is rejected.)
 
 ```sh
 fermut run src/ --tests tests/ \
     --diff-only HEAD \
-    --coverage .coverage \
     --json .fermut/last.json \
     --history-path .fermut/agent-history.jsonl --quiet
 ```
@@ -50,20 +56,14 @@ fermut run src/ --tests tests/ \
 Stderr prints one progress line. Score and survivors land in
 `.fermut/last.json`.
 
-**3. Pick the next survivor** — agent parses JSON, sorts by operator,
-takes the first.
+**3. Pick the next survivor** — `fermut next` ranks the survivors and
+returns the best target as JSON ([fields](../reference/cli/next.md)):
 
 ```sh
-jq '[.outcomes[] | select(.status == "survived")]
-    | sort_by(.mutant.operator) | first | .mutant' .fermut/last.json
+fermut next .fermut/last.json
 ```
 
-Returns:
-```json
-{ "id": "/abs/repo/src/auth.py@812:boundary-shift:>=->>", "file": "/abs/repo/src/auth.py",
-  "line": 42, "operator": "boundary-shift",
-  "original": ">=", "replacement": ">" }
-```
+Its `id` looks like `/abs/repo/src/auth.py@812:boundary-shift:>=->>`.
 
 The `id` grammar is `<file>@<byte-offset>:<operator>:<original>-><replacement>`
 (with `exp:` before the operator for an experimental one; see [JSON output](../reference/json.md#mutant)).
@@ -84,8 +84,16 @@ re-evaluate (cache hit on the rest). Boundary mutant moves from
 `survived` → `killed`. `fermut score --history-path .fermut/agent-history.jsonl` reports
 `"delta": 0.7`.
 
-Loop on step 1 until the score clears the target or every survivor
-is justified as equivalent / acceptable. On pyjwt, a cycle after editing
+Loop on step 1 until `summary.scored > 0` and the score clears the target,
+or every survivor left is justified as equivalent.
+
+**A survivor no test can kill** (an
+[equivalent mutant](equivalent-mutants.md): `x * 1` → `x / 1`) gets an
+inline marker for its operator on that line,
+`# fermut: ignore[arith-op-swap]` ([Inline ignore](../reference/operators/inline-ignore.md)).
+A marker hides the mutant from every later run, so add one only when no
+test could tell the two versions apart, never to reach a target, and list
+every marker you added in your summary to the user. On pyjwt, a cycle after editing
 one function took about 11 seconds with `--diff-only HEAD`, nearly all of
 it the baseline run of the unmutated suite; the cycle cost tracks your
 suite's run time, not the repo's size.
@@ -99,7 +107,7 @@ flowchart LR
     C -- yes --> F[parse out.json → pick survivor]
     F --> G[write killing test]
     G --> A
-    C -- no --> D[score >= target?]
+    C -- no --> D[scored > 0 and score >= target?]
     D -- no --> A
     D -- yes --> E[gate run: fermut run --diff-only origin/main --markdown report.md --trend]
     E --> Z[fermut pr-comment --markdown report.md]
@@ -114,7 +122,9 @@ Key invariants:
 
 1. **Don't re-run the full sweep every iteration.** Use `--diff-only`
    (CI workflow) or `--diff-only HEAD` (local, uncommitted edits), so the agent only burns
-   wall-clock on lines it changed.
+   wall-clock on lines it changed. When the agent writes only tests, run on
+   the target path instead: a diff with no source lines scores nothing
+   (`summary.scored == 0`), and that 100.0 is not a pass.
 2. **Always read `out.json`, not stdout.** Stdout is for humans. JSON is
    stable across releases per the [versioning policy](https://github.com/KovantAI/fermut/blob/main/VERSIONING.md).
 3. **Cache is the single biggest performance lever.** Default cache path
@@ -131,15 +141,23 @@ Key invariants:
    every mutant runs the whole suite and uncovered lines count as
    survivors: on pyjwt, one edited function turned a 38 s run into 311 s
    and nearly doubled the survivors. Never commit the coverage file.
+   Both behaviours apply only to the auto-discovered `.coverage` at the
+   project root: a path passed with `--coverage` (or the `coverage`
+   config key) is used as-is, with only a `looks stale` warning. Leave
+   it unset in the agent loop.
 
 ## Cache strategy
 
 The cache is what makes iterating cheap. Every verdict is stored under
 `(mutant.id, ast_hash(file), scope)`: the file hash is AST-structural, so
-reformatting and comment edits keep it, and `scope` covers the run
-settings plus the tests that run against the mutant. An agent editing one
-file pays only for that file's mutants, and adding a killing test re-runs
-only the mutants that test covers.
+reformatting and comment edits keep it (an edit inside a mutant's function,
+above the mutant, re-runs that mutant: see
+[Caching](../concepts/caching.md)), and `scope` covers the run
+settings plus the tests that run against the mutant. With coverage (the
+default `cache_scope = "coverage"`), editing a function re-runs only the
+mutants whose tests ran it, in any file, and editing import-time code
+(imports, module constants) re-runs everything. Adding a killing test
+re-runs only the mutants that test covers.
 
 For an agent that means:
 
@@ -206,6 +224,18 @@ fermut run src/ --tests tests/ \
     --trend \
     --json .fermut/last.json
 ```
+
+### Exit codes { #exit-codes }
+
+| Command | `0` | `1` | `2` | `3` |
+|---|---|---|---|---|
+| `run` | passed; also a run that scored nothing (check `summary.scored`) | survivors, or score under `--fail-under`, or a tripped `--fail-on-regression` | usage error | fermut itself failed: bad config, red baseline, git failure (even with `--no-fail`) |
+| `next`, `explain`, `show` | success, survivors or not | — | usage error | bad report path or selector |
+| `score` | success | score dropped past `--fail-on-regression` | usage error | no history or other failure |
+| `doctor` | every check ok (warnings allowed without `--strict`) | a `[fail]`, or a `[warn]` with `--strict` | usage error | — |
+
+With `run --no-fail`, any non-zero exit means fermut broke, not that
+survivors remain; read the JSON report for the result.
 
 ### JSON size and context budget
 
@@ -367,9 +397,11 @@ no API key: the tools wrap the same local engine the CLI uses.
 - **Calling `suggest` from inside an LLM-driven agent.** Doubles the
   LLM round-trip and loses the agent's repo context. Prefer
   `explain --format json` and let the agent write the test itself.
-- **Ignoring `errored` outcomes.** Errors are not survivors but they
-  *are* signal — the test suite has hidden side-effects on the source
-  tree or a transient failure. Don't sweep them under the rug.
+- **Ignoring `error` outcomes.** The status string is `error` (the summary
+  counts them as `errored`). They're left out of the score, but they are
+  signal: usually an order-dependent test or coverage naming tests pytest no
+  longer collects. `fermut show <id>` prints why; see
+  [Errored outcomes](../reference/troubleshooting/errored-outcomes.md).
 - **Touching `history.jsonl` between runs.** The trend log is the
   agent's reward signal; if the agent fiddles with it, the trend
   becomes meaningless.
@@ -394,22 +426,22 @@ history = true
 hypothesis_seed = 12345
 
 # Narrow ops to start. The agent can widen as the score climbs.
-ops = ["arith-op-swap", "compare-op-swap", "boundary-shift", "return-value-to-none"]
+ops = ["arith-op-swap", "compare-op-swap", "boundary-shift", "ror-equality", "ror-const", "bool-op-swap", "bool-operand-drop", "bool-const", "return-value-to-none"]
 
 # ty filter drops type-invalid mutants before they cost a pytest run.
 ty_filter = true
 
-# Per-mutant test selection. Big speedup once .coverage exists.
-# fermut reads the native .coverage SQLite DB directly and auto-discovers
-# it at the project root, so this line is optional — set it to pin the path.
-coverage = ".coverage"
+# Per-mutant test selection: no `coverage` key. fermut auto-discovers the
+# .coverage at the project root and refreshes it when sources or tests
+# change; a pinned path is used as-is, with only a staleness warning.
 
 # Keep timeouts tight in the inner loop — slow mutants slow the agent.
 timeout = 15
 ```
 
 Use `fermut init --profile pr-gate` to get a config close to this — then
-hand-edit. Note `pr-gate` also writes `diff_only = "main"`: pass
-`--diff-only <ref>` to re-scope a run, `--no-diff-only` for a full sweep.
-`--since` on top of that key is rejected (`--diff-only` and `--since` are
-mutually exclusive).
+hand-edit: delete the `coverage = ".coverage"` line it writes, so the
+loop keeps auto-refresh. Note `pr-gate` also writes `diff_only = "main"`: pass
+`--diff-only <ref>` or `--since <ref>` to re-scope a run (either CLI flag
+replaces the key), `--no-diff-only` for a full sweep. Passing both flags
+together, or setting both `diff_only` and `since` in config, is rejected.

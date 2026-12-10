@@ -1116,7 +1116,11 @@ y = 2
              z = 3  # pragma: no cover\n",
         )
         .unwrap();
+        // "no mutate" outside a pragma comment: not a marker, file untouched.
+        let prose = tmp.path().join("b.py");
+        fs::write(&prose, "# these lines have no mutate pragma\n").unwrap();
         let touched = rewrite_pragmas(tmp.path(), false).unwrap();
+        assert_eq!(touched.len(), 1, "{touched:?}");
         assert_eq!(touched[0].1, 3);
         assert_eq!(
             fs::read_to_string(&a).unwrap(),

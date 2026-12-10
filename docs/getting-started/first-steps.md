@@ -100,7 +100,9 @@ with the most survivors:
 The gap between the two numbers is the point: covered lines whose
 behavior no test checks. The run is logged as run zero in the
 [trend](#5-watch-the-trend). `--full` gives the exact score instead of
-the 10% sample. See [`fermut baseline`](../reference/cli/baseline.md).
+the 10% sample. On a small project the sample can hold no mutants at all,
+and the score reads `N/A`: run `fermut baseline --full`. See
+[`fermut baseline`](../reference/cli/baseline.md).
 
 The rest of this section does the same by hand with a full
 `fermut run`, which you need for the per-survivor report in step 3.
@@ -245,6 +247,10 @@ The most common surprises, in roughly the order people hit them:
   to `--ignore=` (e.g. `pytest --ignore=mutants`) or delete it before
   generating coverage. `fermut doctor` flags this under
   `legacy-artifacts` when it detects the dir.
+- **`baseline suite exceeded --baseline-timeout (300s)`.** Before
+  mutating anything, fermut runs your whole suite once, and stops it after
+  5 minutes. For a longer suite, raise it: `--baseline-timeout 900`, or
+  `baseline_timeout = 900` in `fermut.toml`.
 - **Score is 100% with thousands of `skipped` and no tests actually
   running.** Coverage was produced with `coverage run
   --context=test` (a static label, not per-test contexts) or with

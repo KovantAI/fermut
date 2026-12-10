@@ -31,6 +31,7 @@ Search this page for the start of the message fermut printed.
 | Message starts with | What it means | Fix |
 |---|---|---|
 | `baseline test suite is not green — aborting before mutation` | The unmutated suite fails under fermut, which would make every mutant look killed. | Get `pytest` green first. If it passes when you run it yourself, the suite probably needs your real home directory: pass `--no-private-home` ([Isolation](../cli/run-isolation.md#private-home)). Otherwise fermut's copy of the project broke it: please report it. |
+| `baseline suite exceeded --baseline-timeout (300s)` | The whole-suite baseline run took longer than `--baseline-timeout` (default 300 s), so fermut stopped it before testing any mutant. | Raise it: `--baseline-timeout 900` or `baseline_timeout = 900`. If the suite normally finishes in time, a test is hanging: the message ends with the run's last lines. |
 | `could not start the test runner: … was not found on PATH` | fermut found no project Python (`--python`, an active `$VIRTUAL_ENV`, or a nearby `.venv`) and no `pytest` on `PATH`. | Pass `--python /path/to/venv`, or activate the venv. See [Choosing the interpreter](../cli/run.md#python-interpreter). |
 | `no tests collected: unittest discover … found 0 tests` | The `unittest` runner is configured, but the tests are pytest-style functions. | Set `runner = "pytest"` in `fermut.toml`. |
 | `environment not ready — run fermut doctor` | `fermut baseline` runs `doctor` first, and a check failed. | Run [`fermut doctor`](../cli/doctor.md) and fix each `[fail]`. |

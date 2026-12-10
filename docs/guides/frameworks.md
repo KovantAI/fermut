@@ -50,6 +50,11 @@ the other rows weren't checked in.
 
 ## Django / pytest-django { #django }
 
+- **Settings.** fermut runs pytest the way you do, so pytest-django finds
+  the settings the usual way: `DJANGO_SETTINGS_MODULE` in your pytest
+  config or exported in the shell (fermut passes it through; it strips only the
+  variables listed in [Environment variables](../reference/environment-variables.md)). For a settings module
+  just for mutation runs, set `pytest_args = ["--ds=myproject.settings.test"]`.
 - **Test database.** pytest-django builds the test DB in a session fixture.
   If every test DB is in-memory SQLite (the default for an SQLite
   `DATABASES` entry without `TEST.NAME`), fermut builds it once in the

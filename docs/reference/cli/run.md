@@ -251,6 +251,13 @@ counts as killed — usually long before its timeout.
   mutant's tests get only what is left. fermut logs the split and warns under
   1 GiB left: see [Schemata memory](run-schemata.md#memory).
 
+- **Sizing `--jobs`.** The cap is per mutant, and `--jobs` (default: the
+  number of CPUs) mutants run at once, so a bad moment can take up to
+  `--jobs` × the cap, plus one copy of your loaded suite under
+  [schemata](run-schemata.md#memory). Keep that under the machine's RAM:
+  on a 16 GB laptop with 8 CPUs and a 2 GiB cap, lower `--jobs` to 6 or
+  pass `--max-memory 1G` (if the suite fits in it).
+
 Set it in config as `max_memory` under `[tool.fermut]`.
 
 ## Schemata { #schemata }
@@ -288,11 +295,17 @@ How it works:
   (`skipped: N (time-budget N)`) and as a `WARN` log, so a truncated run never
   looks like a clean full sweep. A run where the budget expired before *any*
   mutant ran scores **N/A**, not a vacuous 100%.
+- A run the budget cut short is recorded as **partial** in history and
+  never compared for a regression: `--fail-on-regression` prints
+  "skipped: this run hit the --max-time budget" and doesn't gate. Gate a
+  time-boxed run on `--fail-under` instead.
 
 The budget covers the testing phase only. Baseline verification, mutant
 generation, and the `ty` pre-filter are separate fixed costs it does not
 bound — the same floor `--sample` has. Pair with `--no-verify-baseline` in
-CI (where the suite already ran) to keep the whole job under budget.
+CI (where the suite already ran) to keep the whole job under budget, and
+pass that run's time as `--baseline-secs`: without a baseline, the
+[timeout budget](#timeout-budgets) falls back to the flat `--timeout`.
 
 Set it in config as `max_time` under `[tool.fermut]`.
 

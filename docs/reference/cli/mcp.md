@@ -32,7 +32,7 @@ exposes the same JSON shapes the CLI subcommands emit.
 | `fermut_baseline`        | [`baseline`](baseline.md)            | `path?`, `full?`, `sample?`, `top?`                              |
 | `fermut_coverage`        | [`coverage`](coverage.md)            | `path?`, `full?`, `python?`                                      |
 | `fermut_run`             | [`run`](run.md)                      | `path?`, `tests?`, `coverage?`, `since?`, `diff_only?`, `jobs?`, `timeout?`, `max_time?`, `python?`, `report_path?`, `history_path?` |
-| `fermut_next`            | [`next`](next.md)                    | `report` (required), `limit?`, `max_tokens?`                     |
+| `fermut_next`            | [`next`](next.md)                    | `report` (required), `limit?` (default: every survivor, unlike the CLI's `1`), `max_tokens?` |
 | `fermut_explain`         | [`explain`](explain.md)              | `report` (required), `target` (required), `context?`, `tests?`, `coverage?` |
 | `fermut_score`           | [`score`](score.md)                  | `path?`, `baseline?`, `branch?`, `history_path?`                 |
 | `fermut_list_survivors`  | [`show`](show.md) (list mode)        | `report` (required)                                              |

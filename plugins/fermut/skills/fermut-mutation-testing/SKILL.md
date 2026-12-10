@@ -139,6 +139,12 @@ up and are usually poor value:
 - Generated code (OpenAPI clients and similar): regeneration overwrites
   anything you'd tune.
 
+**A survivor no test can kill** (equivalent: `x * 1` → `x / 1`) gets an
+inline marker for its operator, `# fermut: ignore[arith-op-swap]`. The marker
+hides the mutant from every later run: add one only when no test could tell
+the versions apart, never to reach a target, and list every marker you added
+in your summary to the user.
+
 ## 5. Kill it
 
 ```bash

@@ -18,7 +18,7 @@ specifically to make those loops fast and reliable.
 | Deterministic results across runs                                          | Pinnable Hypothesis seed, deterministic `--sample`, content-hash cache keys. Two runs of the same commit produce the same survivor list.            |
 | Knowing *which test to write next*                                          | `fermut next` ranks survivors by cluster leverage + kill-ease and names the single best target; survivor JSON lines carry file:line, operator, original → replacement for the concrete assertion. |
 | Knowing *if my work is helping*                                             | `.fermut/history.jsonl` + `fermut trend`. Score delta vs the previous iteration is the agent's reward signal.                                       |
-| Targeting only the code the agent just touched                              | `--diff-only` for branch-relative diffs (merge base → working tree), `--since <SPEC>` for "since I last ran" (fixed point → working tree). Both **include uncommitted** edits. |
+| Targeting only the code the agent just touched                              | `--diff-only` for branch-relative diffs (merge base → working tree), `--since <SPEC>` for "since I last ran" (fixed point → working tree). Both **include uncommitted** edits, but neither sees **untracked** files: `git add` a new file first. |
 | Narrowing tests per mutant so each iteration runs in seconds, not minutes  | Coverage-driven test selection from `.coverage` (per-test contexts). fermut reads coverage.py's native `.coverage` SQLite DB directly and auto-discovers it at the project root. `fermut coverage` builds it; re-run it after you edit tests. |
 | Failing loud when the environment is broken                                 | `fermut doctor` returns exit code 1 with a remediation hint per failed check.                                                                       |
 
@@ -84,8 +84,16 @@ re-evaluate (cache hit on the rest). Boundary mutant moves from
 `survived` → `killed`. `fermut score --history-path .fermut/agent-history.jsonl` reports
 `"delta": 0.7`.
 
-Loop on step 1 until the score clears the target or every survivor
-is justified as equivalent / acceptable. On pyjwt, a cycle after editing
+Loop on step 1 until `summary.scored > 0` and the score clears the target,
+or every survivor left is justified as equivalent.
+
+**A survivor no test can kill** (an
+[equivalent mutant](equivalent-mutants.md): `x * 1` → `x / 1`) gets an
+inline marker for its operator on that line,
+`# fermut: ignore[arith-op-swap]` ([Inline ignore](../reference/operators/inline-ignore.md)).
+A marker hides the mutant from every later run, so add one only when no
+test could tell the two versions apart, never to reach a target, and list
+every marker you added in your summary to the user. On pyjwt, a cycle after editing
 one function took about 11 seconds with `--diff-only HEAD`, nearly all of
 it the baseline run of the unmutated suite; the cycle cost tracks your
 suite's run time, not the repo's size.
@@ -216,6 +224,18 @@ fermut run src/ --tests tests/ \
     --trend \
     --json .fermut/last.json
 ```
+
+### Exit codes { #exit-codes }
+
+| Command | `0` | `1` | `2` | `3` |
+|---|---|---|---|---|
+| `run` | passed; also a run that scored nothing (check `summary.scored`) | survivors, or score under `--fail-under`, or a tripped `--fail-on-regression` | usage error | fermut itself failed: bad config, red baseline, git failure (even with `--no-fail`) |
+| `next`, `explain`, `show` | success, survivors or not | — | usage error | bad report path or selector |
+| `score` | success | score dropped past `--fail-on-regression` | usage error | no history or other failure |
+| `doctor` | every check ok (warnings allowed without `--strict`) | a `[fail]`, or a `[warn]` with `--strict` | usage error | — |
+
+With `run --no-fail`, any non-zero exit means fermut broke, not that
+survivors remain; read the JSON report for the result.
 
 ### JSON size and context budget
 
@@ -377,9 +397,11 @@ no API key: the tools wrap the same local engine the CLI uses.
 - **Calling `suggest` from inside an LLM-driven agent.** Doubles the
   LLM round-trip and loses the agent's repo context. Prefer
   `explain --format json` and let the agent write the test itself.
-- **Ignoring `errored` outcomes.** Errors are not survivors but they
-  *are* signal — the test suite has hidden side-effects on the source
-  tree or a transient failure. Don't sweep them under the rug.
+- **Ignoring `error` outcomes.** The status string is `error` (the summary
+  counts them as `errored`). They're left out of the score, but they are
+  signal: usually an order-dependent test or coverage naming tests pytest no
+  longer collects. `fermut show <id>` prints why; see
+  [Errored outcomes](../reference/troubleshooting/errored-outcomes.md).
 - **Touching `history.jsonl` between runs.** The trend log is the
   agent's reward signal; if the agent fiddles with it, the trend
   becomes meaningless.

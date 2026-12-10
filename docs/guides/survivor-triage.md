@@ -88,10 +88,17 @@ there.
 
 Survivor:
 
-```
-[1] SURVIVED  src/parser.py:18  arith-op-swap
-    -     return n * factor
-    +     return n + factor
+```text
+$ fermut show
+[   1] SURVIVED  /home/me/proj/src/parser.py:18@412 [arith-op-swap] `*` → `+`
+
+$ fermut show 1
+/home/me/proj/src/parser.py:18
+operator : arith-op-swap
+status   : survived
+…
+-    return n * factor
++    return n + factor
 ```
 
 Step 1: open the file at `src/parser.py:18`. Find the function:

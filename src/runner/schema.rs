@@ -458,7 +458,7 @@ const MAX_EMPTY_PAUSES: u32 = 10;
 #[derive(Deserialize)]
 struct SchematizeOutput {
     mutants: HashMap<String, SchematizeEntry>,
-    functions: serde_json::Value,
+    functions: serde_json::Map<String, serde_json::Value>,
 }
 
 #[derive(Deserialize)]
@@ -568,10 +568,7 @@ impl<R: SchemaInner> SchemaRunner<R> {
         );
 
         let schema_json = mirror.plugin_dir.join("schema.json");
-        let functions = match parsed.functions {
-            serde_json::Value::Object(map) => map,
-            _ => serde_json::Map::new(),
-        };
+        let functions = parsed.functions;
         write_schema_json(&schema_json, &functions)?;
         let mut serve_args = vec![script.clone().into()];
         serve_args.extend(self.inner.serve_args(&mirror, &schema_json));
@@ -2377,6 +2374,71 @@ fi"#,
         let e = format!("{:#}", start_putting_back(&schema).err().unwrap());
         assert!(e.contains("template refused: e"), "{e}");
         assert!(schema.unimportable.read().unwrap().is_empty());
+
+        // A mirror file the schema never switched has nothing to put back.
+        let tmp = tempfile::tempdir().unwrap();
+        let mut schema = fake_schema(tmp.path(), "");
+        let file = schema.mirror.root.join("tests/plain.py");
+        std::fs::write(&file, "plain\n").unwrap();
+        schema.serve_args = vec![
+            "-c".into(),
+            format!(
+                r#"echo '{{"ready":false,"error":"e","files":["{}"]}}'"#,
+                file.canonicalize().unwrap().display()
+            )
+            .into(),
+        ];
+        let e = format!("{:#}", start_putting_back(&schema).err().unwrap());
+        assert!(e.contains("template refused: e"), "{e}");
+        assert!(schema.unimportable.read().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_put_back_whose_original_is_gone_fails_the_start() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut schema = fake_schema(tmp.path(), "");
+        // Schematized in the mirror, but missing from the project.
+        let file = schema.mirror.root.join("tests/gone.py");
+        std::fs::write(&file, "schematized\n").unwrap();
+        let real = file.canonicalize().unwrap();
+        lock_recover(&schema.functions)
+            .insert(real.display().to_string(), serde_json::json!([[1, 5, 7]]));
+        schema.serve_args = vec![
+            "-c".into(),
+            format!(
+                r#"echo '{{"ready":false,"error":"e","files":["{}"]}}'"#,
+                real.display()
+            )
+            .into(),
+        ];
+        let e = format!("{:#}", start_putting_back(&schema).err().unwrap());
+        assert!(
+            e.contains("template refused: e"),
+            "the refusal is the context: {e}"
+        );
+        assert!(schema.unimportable.read().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_mutant_of_a_put_back_file_runs_normally() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (runner, m) = serving(tmp.path(), r#"{"status":0}"#);
+        runner
+            .schema
+            .get()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .unimportable
+            .write()
+            .unwrap()
+            .push((5, 5));
+        let _ = runner.run(&m);
+        assert_eq!(runner.spawned.load(Ordering::Relaxed), 1);
+        assert_eq!(
+            lock_recover(&runner.normal).get(&Normal::Unimportable),
+            Some(&1)
+        );
     }
 
     #[test]
@@ -3031,6 +3093,7 @@ done"#
             Normal::TreeChanged,
             Normal::NoTemplate,
             Normal::Unsafe,
+            Normal::Unimportable,
             Normal::Unconfirmed,
             Normal::ChildBroke,
             Normal::Crashed,

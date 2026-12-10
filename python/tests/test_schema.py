@@ -954,7 +954,33 @@ def test_serve_refuses_on_collection_errors(tmp_path):
     (tmp_path / "schema.json").write_text(json.dumps({"functions": {}}))
     server = Server(tmp_path, tmp_path / "schema.json")
     msg = server.recv()
-    assert msg["ready"] is False and "collection" in msg["error"]
+    assert msg["ready"] is False
+    # Names the module and pytest's reason: stdout carries the protocol, so
+    # pytest's own collection report is lost.
+    assert msg["error"].startswith("1 errors during collection"), msg
+    assert "tests/test_bad.py" in msg["error"], msg
+    assert "No module named 'does_not_exist'" in msg["error"], msg
+    assert msg["files"] == [], msg
+    server.close()
+
+
+def test_a_refusal_names_the_schematized_files_in_the_first_error(tmp_path):
+    # `bad.py` is schematized and raises while imported; `helper.py` is
+    # schematized and only on the way. The test file itself isn't in it.
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests/helper.py").write_text("import bad\n")
+    (tmp_path / "tests/bad.py").write_text("raise ValueError('reads its own source')\n")
+    (tmp_path / "tests/test_bad.py").write_text("import helper\n")
+    (tmp_path / "tests/test_echo.py").write_text("import helper\n")
+    (tmp_path / "tests/test_ok.py").write_text("def test_ok(): pass\n")
+    real = lambda p: os.path.realpath(tmp_path / "tests" / p)
+    functions = {real("bad.py"): [], real("helper.py"): []}
+    (tmp_path / "schema.json").write_text(json.dumps({"functions": functions}))
+    server = Server(tmp_path, tmp_path / "schema.json")
+    msg = server.recv()
+    assert msg["ready"] is False
+    assert msg["error"].startswith("2 errors during collection"), msg
+    assert msg["files"] == [real("helper.py"), real("bad.py")], msg
     server.close()
 
 
@@ -1147,7 +1173,11 @@ def test_serve_unittest_dies_of_sigint_on_a_keyboardinterrupt(served_unittest):
 def test_serve_unittest_refuses_a_suite_with_import_errors(served_unittest):
     server, _ = served_unittest({"tests/test_broken.py": "import nope\n"})
     ready = server.recv()
-    assert ready == {"ready": False, "error": "1 errors during collection"}, ready
+    assert ready == {
+        "ready": False,
+        "error": "1 errors during collection",
+        "files": [],
+    }, ready
 
 
 def test_serve_unittest_takes_a_top_level_dir_and_cwd(served_unittest):

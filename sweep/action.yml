@@ -116,9 +116,9 @@ inputs:
     required: false
     default: "fermut-report"
   verify-baseline:
-    description: '"true" runs the test suite once, unmutated, before testing mutants, and sizes each mutant''s timeout from it (3 × its wall time + 5 s instead of the flat 30 s). A red baseline then fails the job instead of scoring every mutant against a broken suite. "false" skips that run, for a suite where one extra full run per job costs more than the timeouts save.'
+    description: '"true" runs the test suite once, unmutated, before testing mutants, and sizes each mutant''s timeout from it: min(30 s, 3 × its wall time + 5 s). That only beats the flat 30 s for a suite under about 8 s, so turn it on for a short suite with hanging mutants. A red baseline then fails the job. A suite slower than `--baseline-timeout` (300 s by default) fails the job; leave this off for long suites.'
     required: false
-    default: "true"
+    default: "false"
   args:
     description: "Extra arguments appended to `fermut run`."
     required: false

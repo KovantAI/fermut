@@ -13,7 +13,7 @@ specifically to make those loops fast and reliable.
 
 | Need an agent has                                                          | What fermut gives it                                                                                                                              |
 |----------------------------------------------------------------------------|---------------------------------------------------------------------------------------------------------------------------------------------------|
-| Short iteration cycles (write → measure → write)                            | Per-mutant result cache keyed on `(mutant.id, ast_hash(file), scope)`. Note the mutant id embeds the byte offset, so any edit that shifts bytes (including a comment) re-runs the mutants below it. See [Cache strategy](#cache-strategy). |
+| Short iteration cycles (write → measure → write)                            | Per-mutant result cache keyed on `(mutant.id, ast_hash(file), scope)`. Editing a function re-runs only the mutants whose tests ran it. See [Cache strategy](#cache-strategy). |
 | Machine-readable output                                                    | `--format json`, `--json <path>`, `--junit`, structured fields in every report writer.                                                            |
 | Deterministic results across runs                                          | Pinnable Hypothesis seed, deterministic `--sample`, content-hash cache keys. Two runs of the same commit produce the same survivor list.            |
 | Knowing *which test to write next*                                          | `fermut next` ranks survivors by cluster leverage + kill-ease and names the single best target; survivor JSON lines carry file:line, operator, original → replacement for the concrete assertion. |
@@ -145,9 +145,11 @@ The cache is what makes iterating cheap. Every verdict is stored under
 reformatting and comment edits keep it (an edit inside a mutant's function,
 above the mutant, re-runs that mutant: see
 [Caching](../concepts/caching.md)), and `scope` covers the run
-settings plus the tests that run against the mutant. An agent editing one
-file pays only for that file's mutants, and adding a killing test re-runs
-only the mutants that test covers.
+settings plus the tests that run against the mutant. With coverage (the
+default `cache_scope = "coverage"`), editing a function re-runs only the
+mutants whose tests ran it, in any file, and editing import-time code
+(imports, module constants) re-runs everything. Adding a killing test
+re-runs only the mutants that test covers.
 
 For an agent that means:
 

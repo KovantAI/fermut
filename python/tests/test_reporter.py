@@ -23,6 +23,8 @@ def report(pytester, monkeypatch, tmp_path):
     # An outer `--cov` run (fermut coverage) exports COVERAGE_FILE; the inner
     # pytest-cov would erase the outer's live data file and corrupt it.
     monkeypatch.delenv("COVERAGE_FILE", raising=False)
+    # Likewise its children's config, which would point at the outer data file.
+    monkeypatch.delenv("COVERAGE_PROCESS_CONFIG", raising=False)
 
     def run(*args):
         if result_path.exists():
@@ -212,6 +214,55 @@ def test_collect_context_attributes_import_time_lines_then_restores(
     by_line = data.contexts_by_lineno(str(pytester.path / "proj.py"))
     assert by_line[1] == ["test_a.py|collect"]
     assert by_line[5] == [""]
+
+
+CHILD_TESTS = """\
+import os
+import subprocess
+import sys
+
+
+def _run(*argv):
+    env = {**os.environ, "PYTHONPATH": os.getcwd()}
+    subprocess.run([sys.executable, *argv], check=True, env=env)
+
+
+def test_plain():
+    _run("-c", "import proj; proj.plain()")
+
+
+def test_coverage_run():
+    _run("-m", "coverage", "run", "--parallel-mode", "--context=x", "child.py")
+"""
+
+
+def test_collect_context_credits_child_processes_to_their_test(
+    pytester, report, monkeypatch
+):
+    pytest.importorskip("pytest_cov")
+    coverage = pytest.importorskip("coverage")
+    if not hasattr(coverage.Coverage, "current"):
+        pytest.skip("coverage too old to switch contexts")
+    monkeypatch.setenv("FERMUT_COLLECT_CONTEXT", "1")
+    pytester.makepyfile(
+        proj="def plain():\n    return 1\n\n\ndef explicit():\n    return 2\n",
+        child="import proj\n\nproj.explicit()\n",
+    )
+    pytester.makepyfile(test_a=CHILD_TESTS)
+    ret, _ = report("--cov=.", "--cov-context=test", "--cov-report=")
+    assert ret == 0
+    data = coverage.CoverageData(str(pytester.path / ".coverage"))
+    data.read()
+    by_line = data.contexts_by_lineno(str(pytester.path / "proj.py"))
+    # A child started by the test itself with `coverage run` is credited even
+    # though its own `--context` says otherwise.
+    assert by_line[6] == ["test_a.py::test_coverage_run|run"]
+    # A plain child is measured only where coverage's `.pth` hook is installed.
+    import importlib.metadata
+
+    files = importlib.metadata.files("coverage") or []
+    if any(f.name == "a1_coverage.pth" for f in files):
+        assert by_line[2] == ["test_a.py::test_plain|run"]
 
 
 def _long_str_ids_or_skip():

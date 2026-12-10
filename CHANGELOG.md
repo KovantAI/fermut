@@ -22,6 +22,13 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
   installing the latest: the job holds `GH_TOKEN`.
 
 ### Fixed
+- `fermut coverage` credits lines a test runs in a child Python process
+  (`subprocess.run([sys.executable, ...])`, `python -m coverage run ...`) to
+  that test. Before, they landed in the shared `""` context, so fermut never
+  selected such a test and its mutants could survive though the suite kills
+  them (typer: 2 of them). A plain child is measured with coverage.py 7.13+
+  (its `.pth` hook); a child that runs coverage itself, with any version. An
+  existing `.coverage` built by fermut is rebuilt once.
 - `--schemata`: a template that refuses over collection errors now names
   them (test id and the end of each error) instead of only counting them:
   pytest reports them on stdout, which the template uses to talk to fermut,

@@ -77,7 +77,10 @@ use crate::runner::python::absolute_program;
 /// v3: recorded with a core that keeps per-test contexts (see
 /// [`set_coverage_core`]). A v2 DB built on Python 3.14 credits each line to
 /// only the first test that ran it, so it must be rebuilt, not trusted.
-const CURRENT_FP_V: u32 = 3;
+/// v4: lines run by a test's child processes are credited to that test
+/// (the reporter plugin relabels their data files); a v3 DB left them under
+/// `""`, so tests that drive the code through a subprocess were never selected.
+const CURRENT_FP_V: u32 = 4;
 
 /// Content fingerprints of the test AND source trees, stored beside the
 /// `.coverage` DB so the incremental refresh can tell what actually changed by

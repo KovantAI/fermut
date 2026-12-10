@@ -40,6 +40,11 @@ REPOS = (
     if "--repos" in sys.argv
     else ["pyjwt", "markupsafe", "more-itertools", "typer"]
 )
+TIMEOUT = (
+    ["--timeout", sys.argv[sys.argv.index("--timeout") + 1]]
+    if "--timeout" in sys.argv
+    else []
+)
 CFG = tomllib.loads((BENCH / "configs" / "repos.toml").read_text())
 
 
@@ -96,6 +101,7 @@ def gen_fermut(repo: str) -> pathlib.Path | None:
         "--json",
         str(out),
         "-q",
+        *TIMEOUT,
     ]
     for ex in c.get("pytest_extra_args", []):
         argv.append(f"--pytest-arg={ex}")

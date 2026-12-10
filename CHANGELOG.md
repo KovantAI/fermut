@@ -20,6 +20,31 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
   installing the latest: the job holds `GH_TOKEN`.
 
 ### Fixed
+- `fermut run <file.py>` no longer erases the coverage database. The stale
+  check and in-run refresh measured the run's PATH instead of the tree the
+  database was built from, so every other file looked deleted, the refresh
+  ran pytest with `--cov=<file>`, and the re-run tests lost their coverage
+  (markupsafe: 81 contexts down to 5, then a fake 23.6% score). The
+  fingerprint sidecar now records the measured source, and `fermut coverage`
+  rebuilds fully when asked to measure a different tree instead of refreshing
+  in place.
+- A config `coverage = ".coverage"` (what `fermut init` writes) is refreshed
+  when stale, like an auto-discovered database. It used to be kept stale, so
+  a new killing test didn't run against its mutant. A stale coverage file
+  kept for any other reason now also prints a note after the summary, which
+  `-q` doesn't hide.
+- `fermut score` prints `N/A` and warns on stderr when the latest run scored
+  nothing, instead of a bare `100.0` an agent could take for success.
+- `fermut baseline` on a small project: when the default sample tests no
+  mutant, it tests all of them instead of printing `N/A`.
+- `fermut next` no longer warns "no coverage selection" for a run that used
+  coverage and covered every line.
+- `fermut migrate mutmut` rewrites combined pragmas such as
+  `# pragma: no cover, no mutate` to `# fermut: ignore  # pragma: no cover`;
+  they were left alone and started mutating. The marker goes first because
+  fermut only reads a marker at the start of a comment.
+- `fermut init` suggests `fermut coverage` and `pytest-cov` (which it needs)
+  instead of a hand-written `pytest --cov` command and plain `coverage`.
 - `--schemata`: a template that refuses over collection errors now names
   them (test id and the end of each error) instead of only counting them:
   pytest reports them on stdout, which the template uses to talk to fermut,

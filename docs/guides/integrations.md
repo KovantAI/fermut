@@ -55,10 +55,14 @@ jobs:
             fermut-history-main-
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
-          path: .fermut/cache.json
+          # Same paths as the nightly's cache, so a PR can restore it.
+          path: |
+            .fermut/cache.json
+            .fermut/kill-order.json
           key: fermut-cache-${{ runner.os }}-${{ hashFiles('uv.lock', 'src/**/*.py', 'tests/**/*.py') }}
           restore-keys: |
             fermut-cache-${{ runner.os }}-
+            fermut-nightly-cache-
       - run: |
           uv tool run fermut run src/ \
               --tests tests/ \
@@ -81,8 +85,13 @@ Key points:
   fermut also auto-discovers it.
 - `fetch-depth: 0` is required so `--diff-only` can compute the
   merge base.
-- `actions/cache` keyed on lockfile + sources persists the result
-  cache across PRs.
+- `actions/cache` keyed on lockfile + sources persists the verdict cache
+  and smart-ordering history across PRs. With no PR cache yet it falls back
+  to the [nightly's](#pr-gate-nightly) (`fermut-nightly-cache-`). That only
+  works because both cache the same `path` list: `actions/cache` won't
+  restore an entry saved with different paths. A nightly verdict is reused
+  only when the PR runs with the same settings (operators, timeout, pytest
+  args); the kill-order history helps either way.
 - `actions/cache/restore` loads the history the nightly job saved, so
   `--trend` has earlier runs to compare against. It never saves, so PR
   runs don't overwrite the main-branch history.
@@ -283,8 +292,9 @@ History persistence shared across both jobs:
 - The nightly job saves a fresh history entry under
   `fermut-history-main-${{ github.run_id }}`, which becomes the new
   baseline for PR comments via the `restore-keys` prefix match.
-- See [History persistence](#history-persistence) for the general
-  pattern and alternatives.
+- If the nightly uses the packaged `trend` action instead, the history
+  lives on the `fermut-history` branch; see
+  [History persistence](#history-persistence) for the PR-side read step.
 
 Notifications on nightly failure — pick one:
 
@@ -348,6 +358,28 @@ which is why the restore uses `actions/cache/restore`. Caches can be
 evicted; for a history that's never lost, the packaged
 [`trend` action](github-action.md#score-trend) keeps it on an orphan
 branch instead.
+
+Use one store per repo. A nightly on the packaged `trend` action writes
+the `fermut-history` branch, not the `fermut-history-main` cache, so a
+hand-written PR job restoring the cache finds nothing. Read the branch
+instead: each run is one file under `entries/`, and `history.jsonl` is
+those files in name order, one line each. This replaces the cache restore
+step (the checkout needs `fetch-depth: 0` or a fetch of the branch):
+
+```yaml
+- name: read fermut history (fermut-history branch)
+  run: |
+    mkdir -p .fermut
+    : > .fermut/history.jsonl
+    if git fetch -q --depth 1 origin fermut-history; then
+      git archive FETCH_HEAD entries | tar -x -C "$RUNNER_TEMP"
+      find "$RUNNER_TEMP/entries" -name '*.json' -print0 | sort -z \
+        | xargs -0 -r awk 1 > .fermut/history.jsonl
+    fi
+```
+
+Never write to the branch from a PR job; only the `trend` action on the
+default branch appends to it.
 
 ## Pre-commit
 

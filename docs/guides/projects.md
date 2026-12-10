@@ -181,14 +181,16 @@ After the gate has been stable for a few weeks, you can start tightening:
 
 ## CI integration
 
-The full [CI playbook](../reference/cli/run.md#cli-overrides-vs-config) is in the
-CLI reference. The most common shapes:
+Workflow files are in **[CI recipes](integrations.md#pr-gate-nightly)** and,
+with the packaged actions, **[GitHub Action](github-action.md)**; config vs CLI
+precedence is in the [CLI reference](../reference/cli/run.md#cli-overrides-vs-config).
+The most common shapes:
 
 | Job                | Trigger        | Profile (config)    | CLI overrides                                                                 |
 |--------------------|----------------|---------------------|------------------------------------------------------------------------------|
 | PR gate            | every PR       | `pr-gate`           | `--coverage .coverage --markdown report.md --trend`                           |
 | Nightly sweep      | cron / manual  | `pr-gate` (default) | `--no-diff-only --experimental --ops "" --timeout 60` (whole tree, all ops)  |
-| Sharded full sweep | push to main   | `pr-gate`           | `--no-diff-only --shard <i>/<n> --json shard-<i>.json`, plus a merge job     |
+| Sharded full sweep | cron / push to main | `pr-gate`           | `--no-diff-only --shard <i>/<n> --json shard-<i>.json`, plus a merge job     |
 
 `pr-gate` writes `diff_only = "main"`; full sweeps need `--no-diff-only`
 or a run on `main` diffs against itself and mutates nothing. It also pins

@@ -180,11 +180,12 @@ for the warm and edit-loop numbers.
 **Detection parity vs mutmut is now measured** — see
 [Reference → Parity](../reference/parity.md). Across four repos (pyjwt,
 markupsafe, typer, more-itertools) fermut's operator catalogue covers ~99% of
-the source lines mutmut mutates, with **zero detection-loss** on the mutations
-both tools generate identically. The residual ~1% is cosmetic string edge cases
-(case-swaps fermut skips on docstrings/escaped strings), not missed test gaps.
-It is not a strict *superset* — the catalogues differ both ways — but switching
-from mutmut does not lose detection on these repos.
+the source lines mutmut mutates. The residual ~1% is mostly string edge cases
+(case-swaps fermut skips on docstrings/escaped strings). Of the 3,073
+mutations both tools generate identically and run, mutmut kills 2 that fermut
+lets survive on an unambiguous line: one is a fermut test-selection gap for
+default-argument values, one is unconfirmed. It is not a strict *superset*:
+the catalogues differ both ways.
 
 Migrators on other codebases can still confirm locally:
 `fermut migrate {mutmut,cosmic-ray}` translates the config, then diff the two

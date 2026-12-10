@@ -21,8 +21,8 @@ every key, every operator.
 - **[Benchmarks](benchmarks.md)** — wall-clock comparison vs
   mutmut, cosmic-ray, poodle; methodology + reproduction.
 - **[Parity](parity.md)** — detection parity vs mutmut: catalogue
-  coverage (~99% of mutmut's mutation lines) + zero detection-loss,
-  across four repos. Methodology + reproduction.
+  coverage (~99% of mutmut's mutation lines) and detection-loss on the
+  mutations both tools run (2 of 3,073), across four repos. Methodology + reproduction.
 - **[Policies](policies/index.md)** — versioning, MSRV, supported
   Python, distribution channels, security.
 - **[License](license.md)** — MIT OR Apache-2.0.

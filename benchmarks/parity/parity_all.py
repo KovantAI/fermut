@@ -35,7 +35,11 @@ FIX = BENCH / "fixtures"
 VENVS = FIX / ".venvs"
 FERMUT = ROOT / "target" / "debug" / "fermut"
 REUSE = "--reuse" in sys.argv
-REPOS = ["pyjwt", "starlette", "markupsafe", "more-itertools", "click", "typer"]
+REPOS = (
+    sys.argv[sys.argv.index("--repos") + 1].split(",")
+    if "--repos" in sys.argv
+    else ["pyjwt", "markupsafe", "more-itertools", "typer"]
+)
 CFG = tomllib.loads((BENCH / "configs" / "repos.toml").read_text())
 
 
@@ -46,9 +50,27 @@ def gen_fermut(repo: str) -> pathlib.Path | None:
     c = CFG[repo]
     wt = FIX / f"fermut-{repo}"
     venv = VENVS / f"fermut-{repo}"
-    cov = wt / "coverage.json"
-    if not cov.exists():
-        print(f"  [{repo}] no coverage.json — skip")
+    env = {**os.environ, "PATH": f"{venv}/bin:{os.environ['PATH']}"}
+    # Fresh per-test coverage, rebuilt from scratch: a fixture's old DB can be
+    # incomplete (markupsafe's held 5 of 81 contexts) and still look current.
+    cov_argv = [
+        str(FERMUT),
+        "coverage",
+        "--source",
+        c["src_path"],
+        "--tests",
+        c["test_path"],
+        "--python",
+        str(venv),
+        "--full",
+    ]
+    cov_argv += [f"--pytest-arg={ex}" for ex in c.get("pytest_extra_args", [])]
+    r = subprocess.run(
+        cov_argv, cwd=wt, env=env, capture_output=True, text=True, check=False
+    )
+    cov = wt / ".coverage"
+    if r.returncode != 0 or not cov.exists():
+        print(f"  [{repo}] fermut coverage failed: {r.stderr[-300:]}")
         return None
     excl = c.get("fermut_exclude")
     if excl:
@@ -63,10 +85,12 @@ def gen_fermut(repo: str) -> pathlib.Path | None:
         c["test_path"],
         "--coverage",
         str(cov.resolve()),
-        "--no-verify-baseline",
-        # Parity compares mutmut's catalogue with fermut's classic operators.
+        # Parity compares mutmut's catalogue with fermut's classic operators
+        # plus the opt-in parity ones. The baseline sizes per-mutant timeouts
+        # (without it every hang waits the flat 30 s).
         "--operators",
         "classic",
+        "--parity",
         "--no-history",
         "--no-cache",
         "--json",
@@ -75,7 +99,6 @@ def gen_fermut(repo: str) -> pathlib.Path | None:
     ]
     for ex in c.get("pytest_extra_args", []):
         argv.append(f"--pytest-arg={ex}")
-    env = {**os.environ, "PATH": f"{venv}/bin:{os.environ['PATH']}"}
     r = subprocess.run(
         argv, cwd=wt, env=env, capture_output=True, text=True, check=False
     )
@@ -87,7 +110,7 @@ def gen_fermut(repo: str) -> pathlib.Path | None:
 
 def gen_mutmut(repo: str) -> pathlib.Path | None:
     out = HERE / f"mutmut-{repo}.json"
-    if out.exists() and REUSE:
+    if out.exists():  # a finished mutmut run's verdicts don't change
         return out
     wt = FIX / f"mutmut-{repo}"
     venvbin = VENVS / f"mutmut-{repo}" / "bin"
@@ -167,14 +190,14 @@ def main() -> None:
     print("\n## Per-repo summary (generation-level catalogue gap)\n")
     print(
         f"{'repo':<16}{'fermut_gen':>11}{'mutmut':>8}{'true_holes':>11}"
-        f"{'hole%':>7}{'det_loss':>9}"
+        f"{'hole%':>7}{'shared':>8}{'det_loss':>9}"
     )
     agg_kind = collections.defaultdict(lambda: [0, 0])
     for repo, r in results.items():
         hp = 100 * r["true_holes"] // max(1, r["mutmut_total"])
         print(
             f"{repo:<16}{r['fermut_gen']:>11}{r['mutmut_total']:>8}"
-            f"{r['true_holes']:>11}{hp:>6}%{r['detection_loss']:>9}"
+            f"{r['true_holes']:>11}{hp:>6}%{r['shared_exec']:>8}{r['detection_loss']:>9}"
         )
         for k, (t, h) in r["by_kind"].items():
             agg_kind[k][0] += t

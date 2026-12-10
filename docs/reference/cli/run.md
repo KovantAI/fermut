@@ -246,6 +246,10 @@ counts as killed — usually long before its timeout.
   memory; the baseline's job measures its peak for the default. If Windows
   refuses the job (fermut itself runs in a job that forbids nesting), fermut
   warns once and runs uncapped.
+- **Schemata.** On Linux a forked mutant inherits the
+  [schemata](run-schemata.md) template's memory, and the cap counts it, so the
+  mutant's tests get only what is left. fermut logs the split and warns under
+  1 GiB left: see [Schemata memory](run-schemata.md#memory).
 
 Set it in config as `max_memory` under `[tool.fermut]`.
 

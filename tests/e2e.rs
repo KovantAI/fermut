@@ -1774,6 +1774,60 @@ fn baseline_reports_grade_and_anchors_trend() {
 
 #[test]
 #[ignore = "requires pytest + coverage on PATH; enable once env is set up"]
+fn baseline_tests_every_mutant_when_the_default_sample_scores_none() {
+    // One covered mutant, which the default 10% sample leaves out: an explicit
+    // `--sample` keeps the user's choice and scores nothing, while the default
+    // falls back to testing every mutant rather than reporting N/A.
+    let tmp = tempfile::tempdir().unwrap();
+    let proj = tmp.path();
+    std::fs::create_dir_all(proj.join("src")).unwrap();
+    std::fs::create_dir_all(proj.join("tests")).unwrap();
+    std::fs::write(
+        proj.join("pyproject.toml"),
+        "[project]\nname = \"tiny\"\nversion = \"0\"\n\
+         [tool.pytest.ini_options]\npythonpath = [\"src\"]\n",
+    )
+    .unwrap();
+    std::fs::write(
+        proj.join("fermut.toml"),
+        "source_root = \"src\"\ntests = \"tests\"\nty_filter = false\n\
+         ops = [\"arith-op-swap\"]\n",
+    )
+    .unwrap();
+    std::fs::write(
+        proj.join("src/tiny.py"),
+        "def add(a, b):\n    return a + b\n",
+    )
+    .unwrap();
+    std::fs::write(
+        proj.join("tests/test_tiny.py"),
+        "from tiny import add\n\n\ndef test_add():\n    assert add(2, 3) == 5\n",
+    )
+    .unwrap();
+
+    let scored = |extra: &[&str]| -> u64 {
+        let out = Command::cargo_bin("fermut")
+            .unwrap()
+            .arg("baseline")
+            .arg(proj)
+            .args(["--format", "json"])
+            .args(extra)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        v["scored"].as_u64().unwrap()
+    };
+    assert_eq!(scored(&["--sample", "0.1"]), 0, "explicit sample is kept");
+    assert_eq!(scored(&[]), 1, "default sample falls back to every mutant");
+}
+
+#[test]
+#[ignore = "requires pytest + coverage on PATH; enable once env is set up"]
 fn mcp_stdout_stays_json_rpc_while_a_tool_runs_pytest() {
     // `fermut_baseline` builds coverage, which runs pytest. Every line the
     // server writes to stdout must still be a JSON-RPC message: one stray

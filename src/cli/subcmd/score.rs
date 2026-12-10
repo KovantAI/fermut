@@ -28,8 +28,12 @@ const SCORE_NOISE: f64 = 0.05;
 /// comparable prior run (first recorded run on the branch).
 #[derive(Debug, Serialize)]
 pub(crate) struct ScoreReport {
-    /// Latest run's mutation score, percent.
+    /// Latest run's mutation score, percent. `100.0` (the placeholder) when
+    /// `scored` is 0: check `scored` before treating it as a result.
     score: f64,
+    /// Mutants the latest run scored (killed + survived + timed out). `0`
+    /// means nothing was tested and `score` carries no information.
+    scored: usize,
     killed: usize,
     survived: usize,
     timed_out: usize,
@@ -122,6 +126,12 @@ pub(crate) fn score(args: ScoreArgs) -> Result<()> {
         };
     };
 
+    if report.scored == 0 {
+        eprintln!(
+            "warning: the latest run scored no mutants (nothing changed in scope, or \
+             every mutant was skipped); its score of 100 is a placeholder, not a result"
+        );
+    }
     match format {
         Format::Json => println!("{}", serde_json::to_string_pretty(&report)?),
         Format::Human => print_human(&report),
@@ -231,6 +241,7 @@ fn build_report(current: &HistoryEntry, baseline: Option<&HistoryEntry>) -> Scor
     };
     ScoreReport {
         score: current.mutation_score,
+        scored: current.killed + current.survived + current.timed_out,
         killed: current.killed,
         survived: current.survived,
         timed_out: current.timed_out,
@@ -246,10 +257,14 @@ fn build_report(current: &HistoryEntry, baseline: Option<&HistoryEntry>) -> Scor
 }
 
 fn print_human(r: &ScoreReport) {
-    println!(
-        "score: {:.1}%  ({} killed, {} survived, {} timed out)",
-        r.score, r.killed, r.survived, r.timed_out
-    );
+    if r.scored == 0 {
+        println!("score: N/A  (no mutant was scored)");
+    } else {
+        println!(
+            "score: {:.1}%  ({} killed, {} survived, {} timed out)",
+            r.score, r.killed, r.survived, r.timed_out
+        );
+    }
     match r.delta {
         Some(d) => {
             let sign = if d >= 0.0 { "+" } else { "" };
@@ -321,6 +336,19 @@ mod tests {
         assert_eq!(r.newly_killed, vec!["a"]);
         assert!(r.new_survivors.is_empty());
         assert!(!r.regressed);
+    }
+
+    #[test]
+    fn scoreless_run_reports_scored_zero() {
+        let mut empty = entry("t1", 100.0, Some("main"), &[]);
+        empty.killed = 0;
+        let r = build_report(&empty, None);
+        assert_eq!(r.scored, 0);
+        let json = serde_json::to_value(&r).unwrap();
+        assert_eq!(json["scored"], 0);
+
+        let r = build_report(&entry("t2", 50.0, Some("main"), &["a"]), None);
+        assert_eq!(r.scored, 2);
     }
 
     #[test]
@@ -577,6 +605,11 @@ mod tests {
         base.survivor_ids = None;
         let (_d3, partial) = write_history(&[base, entry("t2", 85.0, Some("main"), &["a"])]);
         assert!(score(human(partial)).is_ok());
+        // Scoreless latest run: warns, prints N/A rather than the placeholder.
+        let mut empty = entry("t1", 100.0, Some("main"), &[]);
+        empty.killed = 0;
+        let (_d4, scoreless) = write_history(&[empty]);
+        assert!(score(human(scoreless)).is_ok());
     }
 }
 

@@ -324,6 +324,8 @@ enum Normal {
     NoTemplate,
     /// Its function already ran in the template, before the fork.
     Unsafe,
+    /// Its file broke the template's import, so it was put back unschematized.
+    Unimportable,
     /// Its kill or hang also happens with no mutant active (or the tree changed).
     Unconfirmed,
     /// The forked child broke itself (exit 3 with a traceback).
@@ -348,6 +350,7 @@ impl Normal {
             Self::TreeChanged => "tree changed",
             Self::NoTemplate => "no template",
             Self::Unsafe => "ran in the template",
+            Self::Unimportable => "file broke the template's import",
             Self::Unconfirmed => "kill or hang not confirmed",
             Self::ChildBroke => "fork broke",
             Self::Crashed => "fork crashed",
@@ -429,7 +432,16 @@ struct Schema {
     /// what the build left, so drift there can't be put back.
     schematized: HashSet<PathBuf>,
     isolation: IsolationMode,
+    /// What the template reads: `{"functions": {realpath: [[first, lo, hi]]}}`.
+    schema_json: PathBuf,
+    functions: Mutex<serde_json::Map<String, serde_json::Value>>,
+    /// Index ranges of files [`unschematize`] put back: their mutants spawn.
+    unimportable: RwLock<Vec<(u64, u64)>>,
 }
+
+/// How many times a refusing template is restarted with the files it blamed
+/// put back (see [`unschematize`]) before every mutant runs normally.
+const MAX_UNSCHEMATIZE: u32 = 3;
 
 /// How many times one run puts the shared mirror back before it gives up on
 /// serving: a test that keeps leaving files behind would otherwise stall
@@ -556,12 +568,12 @@ impl<R: SchemaInner> SchemaRunner<R> {
         );
 
         let schema_json = mirror.plugin_dir.join("schema.json");
-        std::fs::write(
-            &schema_json,
-            serde_json::to_vec(&serde_json::json!({"functions": parsed.functions}))?,
-        )
-        .with_context(|| format!("writing {}", schema_json.display()))?;
-        let mut serve_args = vec![script.into()];
+        let functions = match parsed.functions {
+            serde_json::Value::Object(map) => map,
+            _ => serde_json::Map::new(),
+        };
+        write_schema_json(&schema_json, &functions)?;
+        let mut serve_args = vec![script.clone().into()];
         serve_args.extend(self.inner.serve_args(&mirror, &schema_json));
         Ok(Schema {
             pristine: RwLock::new(Pristine::take(&mirror.root, &mirror.project_root)),
@@ -586,6 +598,9 @@ impl<R: SchemaInner> SchemaRunner<R> {
             template: OnceLock::new(),
             template_starting: AtomicBool::new(false),
             template_dead: AtomicBool::new(false),
+            schema_json,
+            functions: Mutex::new(functions),
+            unimportable: RwLock::new(Vec::new()),
         })
     }
 
@@ -653,6 +668,15 @@ impl<R: SchemaInner> SchemaRunner<R> {
                 if !schema.verified.passed() {
                     return Ok(Some(Err(Normal::Checking)));
                 }
+            }
+            if in_ranges(
+                &schema
+                    .unimportable
+                    .read()
+                    .unwrap_or_else(PoisonError::into_inner),
+                idx,
+            ) {
+                return Ok(Some(Err(Normal::Unimportable)));
             }
             if template.is_unsafe(idx) {
                 return Ok(Some(Err(Normal::Unsafe)));
@@ -1331,7 +1355,26 @@ struct Ready {
     /// it, and its `RLIMIT_DATA` cap counts it.
     #[serde(default)]
     data: Option<u64>,
+    /// On a refusal: the schematized files in the traceback of the first
+    /// collection error.
+    #[serde(default)]
+    files: Vec<PathBuf>,
 }
+
+/// A template that refused to serve, and the schematized files it blames.
+#[derive(Debug)]
+struct Refused {
+    message: String,
+    files: Vec<PathBuf>,
+}
+
+impl std::fmt::Display for Refused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for Refused {}
 
 /// Read only to keep replies in step: the template does any killing.
 #[derive(Deserialize)]
@@ -1460,10 +1503,15 @@ impl Template {
             // pytest says why it stopped (usage error, conftest import
             // failure) on stderr; stdout went to /dev/null.
             let error = ready.error.unwrap_or_default();
-            match stderr_tail() {
-                t if t.trim().is_empty() => bail!("template refused: {error}"),
-                t => bail!("template refused: {error}; its stderr:\n{t}"),
+            let message = match stderr_tail() {
+                t if t.trim().is_empty() => format!("template refused: {error}"),
+                t => format!("template refused: {error}; its stderr:\n{t}"),
+            };
+            return Err(Refused {
+                message,
+                files: ready.files,
             }
+            .into());
         }
         if let (Some(data), Some(cap)) = (ready.data, schema.mem_cap) {
             match fork_headroom(data, cap) {
@@ -1650,7 +1698,7 @@ fn with_template<T>(schema: &Schema, f: impl FnOnce(&Template) -> Result<Option<
             if schema.template_starting.swap(true, Ordering::AcqRel) {
                 return None;
             }
-            let started = Template::start(schema)
+            let started = start_putting_back(schema)
                 .map_err(|e| {
                     warn_once(&format!(
                         "the template couldn't start, running every mutant normally: {e:#}"
@@ -1676,6 +1724,105 @@ fn with_template<T>(schema: &Schema, f: impl FnOnce(&Template) -> Result<Option<
             None
         }
     }
+}
+
+/// [`Template::start`], and when the template refuses blaming schematized
+/// files (code that reads its own source while importing sees every mutant's
+/// variant there), put those back as the project has them and start again: one
+/// such file costs its own mutants a normal run, not the whole schema.
+fn start_putting_back(schema: &Schema) -> Result<Template> {
+    let mut tries = 0;
+    loop {
+        let e = match Template::start(schema) {
+            Ok(t) => return Ok(t),
+            Err(e) => e,
+        };
+        let files = match e.downcast_ref::<Refused>() {
+            Some(r) if !r.files.is_empty() && tries < MAX_UNSCHEMATIZE => r.files.clone(),
+            _ => return Err(e),
+        };
+        tries += 1;
+        let (put_back, n) = unschematize(schema, &files).with_context(|| format!("{e:#}"))?;
+        if put_back == 0 {
+            return Err(e);
+        }
+        let first = e.to_string();
+        let first = first.lines().take(8).collect::<Vec<_>>().join("\n");
+        warn!(
+            "--schemata: the template couldn't import the schema; running {n} mutant(s) of {} \
+             normally and starting it again: {first}",
+            files
+                .iter()
+                .filter_map(|f| mirror_rel(schema, f))
+                .map(|f| f.display().to_string())
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+    }
+}
+
+/// Put `files` (realpaths in the mirror) back as the project has them and drop
+/// them from the schema the template reads; their mutants spawn from now on.
+/// Returns how many files it put back and how many mutants that moves.
+fn unschematize(schema: &Schema, files: &[PathBuf]) -> Result<(usize, u64)> {
+    let mut functions = lock_recover(&schema.functions);
+    let mut unimportable = schema
+        .unimportable
+        .write()
+        .unwrap_or_else(PoisonError::into_inner);
+    let (mut put_back, mut moved) = (0, 0);
+    for file in files {
+        let Some(rel) = mirror_rel(schema, file) else {
+            continue;
+        };
+        let Some(fns) = functions.remove(&file.to_string_lossy().into_owned()) else {
+            continue;
+        };
+        // Reflink and hardlink won't overwrite: drop the schematized copy first.
+        let at = schema.mirror.root.join(&rel);
+        std::fs::remove_file(&at).with_context(|| format!("removing {}", at.display()))?;
+        super::clone_file(
+            &schema.mirror.project_root.join(&rel),
+            &at,
+            schema.isolation,
+        )?;
+        put_back += 1;
+        for f in fns.as_array().into_iter().flatten() {
+            if let (Some(lo), Some(hi)) = (f[1].as_u64(), f[2].as_u64()) {
+                unimportable.push((lo, hi));
+                moved += hi - lo + 1;
+            }
+        }
+    }
+    write_schema_json(&schema.schema_json, &functions)?;
+    *schema
+        .pristine
+        .write()
+        .unwrap_or_else(PoisonError::into_inner) =
+        Pristine::take(&schema.mirror.root, &schema.mirror.project_root);
+    Ok((put_back, moved))
+}
+
+/// `file`, a realpath the template reported, relative to the mirror root
+/// (which may itself be a symlinked path: macOS `/var` → `/private/var`).
+fn mirror_rel(schema: &Schema, file: &Path) -> Option<PathBuf> {
+    let root = &schema.mirror.root;
+    let real = std::fs::canonicalize(root).unwrap_or_else(|_| root.clone());
+    file.strip_prefix(&real)
+        .or_else(|_| file.strip_prefix(root))
+        .ok()
+        .map(Path::to_path_buf)
+}
+
+fn write_schema_json(
+    path: &Path,
+    functions: &serde_json::Map<String, serde_json::Value>,
+) -> Result<()> {
+    std::fs::write(
+        path,
+        serde_json::to_vec(&serde_json::json!({"functions": functions}))?,
+    )
+    .with_context(|| format!("writing {}", path.display()))
 }
 
 fn warn_once(msg: &str) {
@@ -1964,6 +2111,9 @@ mod tests {
             template: OnceLock::new(),
             template_starting: AtomicBool::new(false),
             template_dead: AtomicBool::new(false),
+            schema_json: dir.join("schema.json"),
+            functions: Mutex::new(serde_json::Map::new()),
+            unimportable: RwLock::new(Vec::new()),
         }
     }
 
@@ -2168,6 +2318,65 @@ done"#,
         assert!(e.contains("never became ready"), "{e}");
         assert!(e.contains("ImportError: boom"), "stderr tail is shown: {e}");
         assert!(e.contains("the template exited"), "{e}");
+    }
+
+    #[test]
+    fn a_refusal_blaming_schematized_files_puts_them_back_and_starts_again() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut schema = fake_schema(tmp.path(), "");
+        // A reflink, unlike a copy, fails onto an existing file.
+        schema.isolation = crate::config::IsolationMode::Reflink;
+        let rel = Path::new("tests/tools.py");
+        std::fs::write(schema.mirror.project_root.join(rel), "original\n").unwrap();
+        let file = schema.mirror.root.join(rel);
+        std::fs::write(&file, "schematized\n").unwrap();
+        let real = file.canonicalize().unwrap();
+        lock_recover(&schema.functions).insert(
+            real.display().to_string(),
+            serde_json::json!([[1, 5, 7], [9, 9, 10]]),
+        );
+        // Refuses while the file is schematized, blaming it; serves once not.
+        schema.serve_args = vec![
+            "-c".into(),
+            format!(
+                r#"{FAKE}if grep -q schematized '{f}'; then
+  echo '{{"ready":false,"error":"1 errors during collection","files":["{f}"]}}'
+else
+  echo '{{"ready":true}}'; while read req; do :; done
+fi"#,
+                f = real.display()
+            )
+            .into(),
+        ];
+        let log = crate::util::logged(|| assert!(start_putting_back(&schema).is_ok()));
+        assert!(
+            log.contains("running 5 mutant(s) of tests/tools.py normally"),
+            "{log}"
+        );
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "original\n");
+        assert_eq!(
+            *schema.unimportable.read().unwrap(),
+            [(5, 7), (9, 10)],
+            "its mutants spawn"
+        );
+        let json = std::fs::read_to_string(&schema.schema_json).unwrap();
+        assert!(
+            !json.contains("tools.py"),
+            "the template no longer switches it: {json}"
+        );
+        assert!(!drifted(&schema), "the put-back file is the new pristine");
+    }
+
+    #[test]
+    fn a_refusal_blaming_nothing_new_does_not_restart() {
+        let tmp = tempfile::tempdir().unwrap();
+        let schema = fake_schema(
+            tmp.path(),
+            r#"echo '{"ready":false,"error":"e","files":["/not/in/the/mirror.py"]}'"#,
+        );
+        let e = format!("{:#}", start_putting_back(&schema).err().unwrap());
+        assert!(e.contains("template refused: e"), "{e}");
+        assert!(schema.unimportable.read().unwrap().is_empty());
     }
 
     #[test]

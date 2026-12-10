@@ -8,6 +8,21 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
 
 ## [Unreleased]
 
+### Fixed
+- `--schemata`: a template that refuses over collection errors now names
+  them (test id and the end of each error) instead of only counting them:
+  pytest reports them on stdout, which the template uses to talk to fermut,
+  so the reason never reached the warning.
+- `--schemata`: when a schematized file breaks the template's import, that
+  file is put back as the project has it and the template starts again (up to
+  3 times), so only its mutants run normally instead of every mutant in the
+  shard. Code that reads its own source while importing (a decorator that
+  checks a function's body with `inspect.getsource`) sees every mutant's
+  variant in a schematized function: agent-library's tool registry rejected
+  an inactive `record_tool_outcome(None)` variant, and its affected shards ran
+  every mutant normally and hit `--max-time`. The end-of-run summary counts
+  those mutants as "file broke the template's import".
+
 ## [0.9.2] - 2026-12-09
 
 ### Fixed

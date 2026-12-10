@@ -583,6 +583,18 @@ def schematize(mirror_root, mutants):
 # --- serve -----------------------------------------------------------------------
 
 
+def collect_errors(count, reports, shown=3, lines=15):
+    """`N errors during collection`, then the first `shown` failed collectors'
+    node ids and the last `lines` lines of each error, a blank line apart."""
+    parts = [f"{count} errors during collection"]
+    for r in reports[:shown]:
+        text = "\n".join(r.longreprtext.strip().splitlines()[-lines:])
+        parts.append(f"{r.nodeid}:\n{text}")
+    if len(reports) > shown:
+        parts.append(f"... and {len(reports) - shown} more")
+    return "\n\n".join(parts)
+
+
 class Template:
     def __init__(self, mirror_root, schema_path):
         self.mirror_root = mirror_root
@@ -596,6 +608,8 @@ class Template:
             for first, lo, hi in fns:
                 by_first[first].append((lo, hi))
         self.by_filename = {}  # co_filename -> switched map (realpath memo)
+        # Schematized files in the traceback of the error that refused.
+        self.culprits = []
         self.ran = set()
         self.allowed_threads = []
         # Protocol on the original stdin/stdout; pytest's stdout goes to
@@ -711,14 +725,26 @@ class Template:
             pass
 
         template = self
+        broken = []
 
         class Plugin:
+            def pytest_collectreport(self, report):
+                # pytest prints these on stdout, which carries the protocol
+                # here, so the refusal has to name them itself.
+                if report.failed:
+                    broken.append(report)
+
+            def pytest_exception_interact(self, node, call, report):
+                # The first collection error only: the rest are usually its
+                # echo (a registry half-filled by the import that failed).
+                if report.when == "collect" and not template.culprits:
+                    template.culprits = template.schematized_in(call.excinfo.value)
+
             @pytest.hookimpl(tryfirst=True)
             def pytest_runtestloop(self, session):
                 # Collection errors: a cold run would stop here too.
-                error = (
-                    session.testsfailed
-                    and f"{session.testsfailed} errors during collection"
+                error = session.testsfailed and collect_errors(
+                    session.testsfailed, broken
                 )
                 template.ready(
                     PytestDriver(template, session),
@@ -752,10 +778,26 @@ class Template:
             UnittestDriver(items), broken and f"{broken} errors during collection"
         )
 
+    def schematized_in(self, exc):
+        """The schematized files with a frame in `exc`'s traceback, its causes'
+        and contexts' (pytest's `ConftestImportFailure` keeps the import error
+        as `cause`): code that reads its own source while importing (a
+        decorator checking a function's body with `inspect.getsource`) sees
+        every mutant's variant there, and fermut puts those files back."""
+        files, seen = [], set()
+        while exc is not None and id(exc) not in seen:
+            seen.add(id(exc))
+            for frame, _ in traceback.walk_tb(exc.__traceback__):
+                path = os.path.realpath(frame.f_code.co_filename)
+                if path in self.switched and path not in files:
+                    files.append(path)
+            exc = getattr(exc, "cause", None) or exc.__cause__ or exc.__context__
+        return files
+
     def refuse(self, error):
         # fermut shows stderr's tail with the refusal: pytest's reason is there.
         sys.stderr.flush()
-        self.send({"ready": False, "error": error})
+        self.send({"ready": False, "error": error, "files": self.culprits})
         os._exit(0)
 
     def ready(self, driver, error=None):

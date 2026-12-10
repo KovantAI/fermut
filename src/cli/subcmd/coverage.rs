@@ -107,6 +107,12 @@ struct Fingerprints {
     /// base-dir-relative source-file path (forward slashes) → hex sha256.
     #[serde(default)]
     sources: BTreeMap<String, String>,
+    /// The source tree the DB measures (`--cov`), base-dir-relative with
+    /// forward slashes (`.` for the base dir), or absolute outside it. A
+    /// refresh must measure the same tree: a narrower one re-runs tests
+    /// whose new contexts miss every other file. `None` from older fermut.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    source: Option<String>,
 }
 
 /// What a [`coverage`] call left behind: the database path, and whether pytest
@@ -186,9 +192,21 @@ pub(crate) fn coverage(opts: CoverageArgs) -> Result<Refreshed> {
     // fermut, or a `.coverage` from a bare pytest-cov run). Without the sidecar
     // we can't tell what changed, so rebuilding is the only sound option and it
     // seeds the baseline every later run is incremental against.
-    let full = opts.full || !db_path.exists() || prior.is_none();
+    // A DB measured over another source tree can't be refreshed in place: the
+    // re-run tests would record only the new tree's lines and lose the rest.
+    let other_source = prior
+        .as_ref()
+        .and_then(|p| p.source.as_deref())
+        .filter(|recorded| Some(*recorded) != current.source.as_deref());
+    let full = opts.full || !db_path.exists() || prior.is_none() || other_source.is_some();
     if full {
-        if db_path.exists() && prior.is_none() && !opts.full {
+        if let (Some(recorded), false) = (other_source, opts.full) {
+            eprintln!(
+                "{} was measured over {recorded}, not {}; rebuilding fully.",
+                shown(&db_path),
+                current.source.as_deref().unwrap_or("?")
+            );
+        } else if db_path.exists() && prior.is_none() && !opts.full {
             eprintln!(
                 "{} has no current fermut fingerprint sidecar (missing, or written by \
                  another fermut version); rebuilding fully to establish an incremental \
@@ -688,7 +706,28 @@ fn current_fingerprints(tests: &Path, source: &Path, base_dir: &Path) -> Fingerp
         v: CURRENT_FP_V,
         tests: tests_fp,
         sources,
+        source: Some(source_key(source, base_dir)),
     }
+}
+
+/// `source` as [`Fingerprints::source`] records it.
+fn source_key(source: &Path, base_dir: &Path) -> String {
+    match rel_to(source, base_dir) {
+        Some(rel) if rel.as_os_str().is_empty() => ".".to_string(),
+        Some(rel) => rel.to_string_lossy().replace('\\', "/"),
+        None => source.to_string_lossy().into_owned(),
+    }
+}
+
+/// The source tree `db_path` was measured with, from its sidecar. `None`
+/// without a current sidecar or one from a fermut that didn't record it.
+pub(crate) fn recorded_source(db_path: &Path, base_dir: &Path) -> Option<PathBuf> {
+    let key = load_fingerprints(db_path)?.source?;
+    Some(if key == "." {
+        base_dir.to_path_buf()
+    } else {
+        base_dir.join(key)
+    })
 }
 
 /// Hash every `.py` file under `dir`, keyed by base-dir-relative forward-slash
@@ -1633,6 +1672,7 @@ mod tests {
             v: CURRENT_FP_V,
             tests: BTreeMap::from([("tests/t.py".to_string(), "h".to_string())]),
             sources: BTreeMap::from([("src/s.py".to_string(), "h2".to_string())]),
+            source: Some("src".to_string()),
         };
         save_fingerprints(&db, &fp).unwrap();
         assert!(fingerprints_path(&db).exists());
@@ -2037,6 +2077,23 @@ mod tests {
         assert_eq!(count(&conn, "SELECT count(*) FROM file WHERE id = 30"), 0);
     }
 
+    #[test]
+    fn sidecar_records_the_measured_source_tree() {
+        let tmp = tempfile::tempdir().unwrap();
+        let base = tmp.path();
+        let (src, tests) = (base.join("src/pkg"), base.join("tests"));
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::create_dir_all(&tests).unwrap();
+        std::fs::write(src.join("m.py"), "x = 1\n").unwrap();
+        let db = base.join(".coverage");
+        assert_eq!(recorded_source(&db, base), None, "no sidecar");
+        save_fingerprints(&db, &current_fingerprints(&tests, &src, base)).unwrap();
+        assert_eq!(recorded_source(&db, base), Some(base.join("src/pkg")));
+        // The project root itself is recorded as `.`.
+        save_fingerprints(&db, &current_fingerprints(&tests, base, base)).unwrap();
+        assert_eq!(recorded_source(&db, base), Some(base.to_path_buf()));
+    }
+
     fn fp(tests: &[&str], sources: &[&str]) -> Fingerprints {
         let m = |ks: &[&str]| {
             ks.iter()
@@ -2047,6 +2104,7 @@ mod tests {
             v: CURRENT_FP_V,
             tests: m(tests),
             sources: m(sources),
+            source: None,
         }
     }
 
@@ -2489,6 +2547,37 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         std::fs::write(path, format!("#!/bin/sh\nexit {code}\n")).unwrap();
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    /// A DB measured over one source tree is rebuilt, not refreshed in place,
+    /// when asked for another: an append run would only record the new tree.
+    #[cfg(unix)]
+    #[test]
+    fn other_source_tree_forces_full_rebuild() {
+        let tmp = tempfile::tempdir().unwrap();
+        let base = tmp.path().canonicalize().unwrap();
+        std::fs::write(base.join("fermut.toml"), "").unwrap();
+        let db = make_db_with_files(&base);
+        write_sources(&base, false);
+        std::fs::create_dir_all(base.join("src/sub")).unwrap();
+        std::fs::create_dir(base.join("tests")).unwrap();
+        std::fs::write(base.join("tests/test_foo.py"), "def test_t(): pass\n").unwrap();
+        let py = base.join("python");
+        fake_python(&py, 0);
+        let args = |source: &str, full: bool| CoverageArgs {
+            path: base.clone(),
+            source: Some(base.join(source)),
+            tests: Some(base.join("tests")),
+            full,
+            output: None,
+            python: Some(py.clone()),
+            pytest_args: vec![],
+        };
+        coverage(args("src", true)).unwrap();
+        assert_eq!(recorded_source(&db, &base), Some(base.join("src")));
+
+        coverage(args("src/sub", false)).unwrap();
+        assert_eq!(recorded_source(&db, &base), Some(base.join("src/sub")));
     }
 
     /// A changed `conftest.py` re-runs its directory, never the conftest as a

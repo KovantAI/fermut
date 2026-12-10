@@ -279,6 +279,18 @@ mod tests {
     }
 
     #[test]
+    fn marker_must_lead_the_comment() {
+        // One comment token runs to end of line: a marker after another
+        // comment isn't seen, one before it is (`fermut migrate` relies on it).
+        let m = build(
+            "x = 1 + 2  # pragma: no cover  # fermut: ignore\n\
+             y = 1 + 2  # fermut: ignore  # pragma: no cover\n",
+        );
+        assert!(!m.is_ignored(1, Operator::ArithOpSwap));
+        assert!(m.is_ignored(2, Operator::ArithOpSwap));
+    }
+
+    #[test]
     fn multiple_markers_on_same_line_merge() {
         // Token stream gives one comment per `#` run, so split as two
         // separate-line comments and verify merging across an explicit add.

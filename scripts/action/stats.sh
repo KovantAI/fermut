@@ -26,5 +26,16 @@ echo "score=${score:-N/A} scored=$scored killed=$killed survived=$survived error
     echo "No mutants were scored — the score is N/A, not 100%. Changed lines may be untested or not mutable."
     echo
   fi
-  if [ -f "$OUT/report.md" ]; then cat "$OUT/report.md"; fi
+  if [ -f "$OUT/report.md" ]; then
+    # GitHub drops a step summary over 1 MiB whole. Cut at a line boundary
+    # under the cap, leaving room for the heading and this note.
+    max=1000000
+    if [ "$(wc -c < "$OUT/report.md")" -gt "$max" ]; then
+      head -c "$max" "$OUT/report.md" | sed '$d'
+      echo
+      echo "_Report truncated to fit GitHub's 1 MiB job-summary limit. The full report.md is in the run's artifacts._"
+    else
+      cat "$OUT/report.md"
+    fi
+  fi
 } >> "$GITHUB_STEP_SUMMARY"

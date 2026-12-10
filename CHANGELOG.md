@@ -8,15 +8,19 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
 
 ## [Unreleased]
 
-### Changed
-- GitHub Action (`KovantAI/fermut` and `sweep`): `fermut run` now runs the
-  unmutated suite first, so mutant timeouts are sized from it (3 × its time
-  + 5 s) instead of a flat 30 s, and a red suite fails the job. Locally,
-  without cache: more-itertools 269 → 93 s, markupsafe 34 → 12 s, pyjwt
-  47 → 34 s, same scores. `verify-baseline: "false"` restores the old
-  behavior for a suite where one more full run per job costs more.
+### Added
+- The JSON report records `coverage_selection`: whether the run loaded
+  per-test coverage. `merge` sets it when any input did.
+- `fermut score` (and MCP `fermut_score`) report `scored`, the mutants the
+  latest run scored.
 
 ### Changed
+- GitHub Action (`KovantAI/fermut` and `sweep`): new `verify-baseline`
+  input, off by default. `"true"` runs the unmutated suite first, so mutant
+  timeouts are sized from it (min(30 s, 3 × its time + 5 s)) and a red suite
+  fails the job. It helps a suite under about 8 s with hanging mutants;
+  locally, without cache: more-itertools 269 → 93 s, markupsafe 34 → 12 s,
+  pyjwt 47 → 34 s, same scores. A longer suite gains nothing from it.
 - The workflow written by `fermut init --with-gha` pins exact versions
   (the fermut release that wrote it, and `pytest-cov==7.1.0`) instead of
   installing the latest: the job holds `GH_TOKEN`.
@@ -29,6 +33,35 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
   them (typer: 2 of them). A plain child is measured with coverage.py 7.13+
   (its `.pth` hook); a child that runs coverage itself, with any version. An
   existing `.coverage` built by fermut is rebuilt once.
+- The GitHub Actions cut `report.md` in the job summary to stay under
+  GitHub's 1 MiB step-summary limit. A larger summary was dropped whole,
+  so big runs showed no summary at all. The full report stays in the
+  run's artifacts.
+- `fermut run <file.py>` no longer erases the coverage database. The stale
+  check and in-run refresh measured the run's PATH instead of the tree the
+  database was built from, so every other file looked deleted, the refresh
+  ran pytest with `--cov=<file>`, and the re-run tests lost their coverage
+  (markupsafe: 81 contexts down to 5, then a fake 23.6% score). The
+  fingerprint sidecar now records the measured source, and `fermut coverage`
+  rebuilds fully when asked to measure a different tree instead of refreshing
+  in place.
+- A config `coverage = ".coverage"` (what `fermut init` writes) is refreshed
+  when stale, like an auto-discovered database. It used to be kept stale, so
+  a new killing test didn't run against its mutant. A stale coverage file
+  kept for any other reason now also prints a note after the summary, which
+  `-q` doesn't hide.
+- `fermut score` prints `N/A` and warns on stderr when the latest run scored
+  nothing, instead of a bare `100.0` an agent could take for success.
+- `fermut baseline` on a small project: when the default sample tests no
+  mutant, it tests all of them instead of printing `N/A`.
+- `fermut next` no longer warns "no coverage selection" for a run that used
+  coverage and covered every line.
+- `fermut migrate mutmut` rewrites combined pragmas such as
+  `# pragma: no cover, no mutate` to `# fermut: ignore  # pragma: no cover`;
+  they were left alone and started mutating. The marker goes first because
+  fermut only reads a marker at the start of a comment.
+- `fermut init` suggests `fermut coverage` and `pytest-cov` (which it needs)
+  instead of a hand-written `pytest --cov` command and plain `coverage`.
 - `--schemata`: a template that refuses over collection errors now names
   them (test id and the end of each error) instead of only counting them:
   pytest reports them on stdout, which the template uses to talk to fermut,
@@ -48,6 +81,31 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
   `bool-const`). The old list named only `classic` operators, so under the
   default `minimal` profile an ordering compare got one `boundary-shift`
   mutant and an `and`/`or` condition got none.
+- `fermut run <file.py>` no longer erases the coverage database. The stale
+  check and in-run refresh measured the run's PATH instead of the tree the
+  database was built from, so every other file looked deleted, the refresh
+  ran pytest with `--cov=<file>`, and the re-run tests lost their coverage
+  (markupsafe: 81 contexts down to 5, then a fake 23.6% score). The
+  fingerprint sidecar now records the measured source, and `fermut coverage`
+  rebuilds fully when asked to measure a different tree instead of refreshing
+  in place.
+- A config `coverage = ".coverage"` (what `fermut init` writes) is refreshed
+  when stale, like an auto-discovered database. It used to be kept stale, so
+  a new killing test didn't run against its mutant. A stale coverage file
+  kept for any other reason now also prints a note after the summary, which
+  `-q` doesn't hide.
+- `fermut score` prints `N/A` and warns on stderr when the latest run scored
+  nothing, instead of a bare `100.0` an agent could take for success.
+- `fermut baseline` on a small project: when the default sample tests no
+  mutant, it tests all of them instead of printing `N/A`.
+- `fermut next` no longer warns "no coverage selection" for a run that used
+  coverage and covered every line.
+- `fermut migrate mutmut` rewrites combined pragmas such as
+  `# pragma: no cover, no mutate` to `# fermut: ignore  # pragma: no cover`;
+  they were left alone and started mutating. The marker goes first because
+  fermut only reads a marker at the start of a comment.
+- `fermut init` suggests `fermut coverage` and `pytest-cov` (which it needs)
+  instead of a hand-written `pytest --cov` command and plain `coverage`.
 
 ## [0.9.2] - 2026-12-09
 

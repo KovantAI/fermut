@@ -455,7 +455,7 @@ fn check_coverage_binary(venv_bin: Option<&Path>) -> Check {
     check_tool(
         "coverage",
         &["coverage", "--version"],
-        "needed to generate coverage.json with per-test contexts",
+        "needed to build per-test coverage (`fermut coverage`)",
         "uv add --dev coverage  (or pip install coverage)",
         /* required */ true,
         venv_bin,

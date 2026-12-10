@@ -34,6 +34,7 @@ comparable on either side — the same best-effort rule the
 ```json
 {
   "score": 85.0,
+  "scored": 10,
   "killed": 9,
   "survived": 1,
   "timed_out": 0,
@@ -47,6 +48,9 @@ comparable on either side — the same best-effort rule the
 }
 ```
 
+- **`scored`** — mutants the latest run scored (killed + survived + timed
+  out). At `0` nothing was tested, `score` is the `100.0` placeholder, and
+  `score` warns on stderr: don't treat it as a result.
 - **`delta`** — `score - baseline_score`. Absent from the JSON when there is
   no prior run (e.g. the first recorded run on a branch), and also when
   either run is not comparable: scoreless, or a `--max-time` partial run.

@@ -14,6 +14,10 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
   installing the latest: the job holds `GH_TOKEN`.
 
 ### Fixed
+- The GitHub Actions cut `report.md` in the job summary to stay under
+  GitHub's 1 MiB step-summary limit. A larger summary was dropped whole,
+  so big runs showed no summary at all. The full report stays in the
+  run's artifacts.
 - `fermut init --profile pr-gate`, and plain `fermut init` on a large repo,
   write an `ops` list that keeps the `minimal` profile's operators
   (`ror-equality`, `ror-const`, `bool-op-swap`, `bool-operand-drop`,

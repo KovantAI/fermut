@@ -605,6 +605,11 @@ mod tests {
         base.survivor_ids = None;
         let (_d3, partial) = write_history(&[base, entry("t2", 85.0, Some("main"), &["a"])]);
         assert!(score(human(partial)).is_ok());
+        // Scoreless latest run: warns, prints N/A rather than the placeholder.
+        let mut empty = entry("t1", 100.0, Some("main"), &[]);
+        empty.killed = 0;
+        let (_d4, scoreless) = write_history(&[empty]);
+        assert!(score(human(scoreless)).is_ok());
     }
 }
 

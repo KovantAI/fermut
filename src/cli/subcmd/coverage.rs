@@ -2546,6 +2546,37 @@ mod tests {
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
 
+    /// A DB measured over one source tree is rebuilt, not refreshed in place,
+    /// when asked for another: an append run would only record the new tree.
+    #[cfg(unix)]
+    #[test]
+    fn other_source_tree_forces_full_rebuild() {
+        let tmp = tempfile::tempdir().unwrap();
+        let base = tmp.path().canonicalize().unwrap();
+        std::fs::write(base.join("fermut.toml"), "").unwrap();
+        let db = make_db_with_files(&base);
+        write_sources(&base, false);
+        std::fs::create_dir_all(base.join("src/sub")).unwrap();
+        std::fs::create_dir(base.join("tests")).unwrap();
+        std::fs::write(base.join("tests/test_foo.py"), "def test_t(): pass\n").unwrap();
+        let py = base.join("python");
+        fake_python(&py, 0);
+        let args = |source: &str, full: bool| CoverageArgs {
+            path: base.clone(),
+            source: Some(base.join(source)),
+            tests: Some(base.join("tests")),
+            full,
+            output: None,
+            python: Some(py.clone()),
+            pytest_args: vec![],
+        };
+        coverage(args("src", true)).unwrap();
+        assert_eq!(recorded_source(&db, &base), Some(base.join("src")));
+
+        coverage(args("src/sub", false)).unwrap();
+        assert_eq!(recorded_source(&db, &base), Some(base.join("src/sub")));
+    }
+
     /// A changed `conftest.py` re-runs its directory, never the conftest as a
     /// test path; a re-run that collects nothing (exit 5) has nothing left to
     /// measure, so it passes and advances the baseline rather than failing.

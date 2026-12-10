@@ -213,13 +213,21 @@ pub(crate) fn build_config(
     // a stale file below: an explicit path is the user's choice (warn, obey),
     // an auto-discovered one is opportunistic (decline rather than silently
     // narrow test sets with outdated data).
+    let from_config = f.coverage.is_none() && file.coverage.is_some();
     let explicit_coverage = f
         .coverage
         .or_else(|| file.coverage.clone().map(|p| loaded.resolve_path(p)));
     let (mut coverage_path, coverage_auto) = if f.no_coverage {
         (None, false)
     } else if let Some(p) = explicit_coverage {
-        (Some(p), false)
+        // `fermut init` writes `coverage = ".coverage"`: the DB auto-discovery
+        // would find anyway. Manage it the same way (refresh when stale), or
+        // every init'd project silently keeps coverage from before its newest
+        // tests. A CLI `--coverage`, or any other path, stays the user's choice.
+        let canon = |q: &Path| q.canonicalize().unwrap_or_else(|_| q.to_path_buf());
+        let default_db = from_config
+            && discover_coverage_db(&project_root).is_some_and(|d| canon(&d) == canon(&p));
+        (Some(p), default_db)
     } else {
         // Nothing wired explicitly: fall back to coverage.py's canonical
         // `.coverage` SQLite DB at the project root if one is present. fermut
@@ -246,8 +254,17 @@ pub(crate) fn build_config(
         let cov_path = p.parent().unwrap_or(&project_root).to_path_buf();
         let cov_base = project_root.clone();
         let tests_dir = tests.clone().unwrap_or_else(|| source_root.join("tests"));
+        // Check and refresh the tree the DB measures, not this run's PATH: a
+        // run on one file would otherwise see every other file as deleted and
+        // refresh with `--cov=<file>`, purging the other files' coverage.
+        // Older sidecars don't record it; a file PATH falls back to its dir.
+        let cov_source = crate::cli::subcmd::coverage::recorded_source(&p, &cov_base)
+            .unwrap_or_else(|| match source_root.parent() {
+                Some(dir) if source_root.is_file() => dir.to_path_buf(),
+                _ => source_root.clone(),
+            });
         let by_content = || {
-            crate::cli::subcmd::coverage::content_staleness(&p, &source_root, &tests_dir, &cov_base)
+            crate::cli::subcmd::coverage::content_staleness(&p, &cov_source, &tests_dir, &cov_base)
         };
         let mut content = by_content();
         // An auto-discovered DB that `fermut coverage` manages refreshes
@@ -262,7 +279,7 @@ pub(crate) fn build_config(
             let refreshed = crate::cli::subcmd::coverage::coverage(
                 crate::cli::subcmd::coverage::CoverageArgs {
                     path: cov_path.clone(),
-                    source: Some(source_root.clone()),
+                    source: Some(cov_source.clone()),
                     tests: Some(tests_dir.clone()),
                     full: false,
                     output: Some(p.clone()),
@@ -303,6 +320,13 @@ pub(crate) fn build_config(
                 // `coverage` cache mode leaves tests to the test fingerprint.
                 let canon = |q: &Path| q.canonicalize().unwrap_or_else(|_| q.to_path_buf());
                 stale_kept = !canon(&newer).starts_with(canon(&tests_dir));
+                // Also on stderr after the summary, which `-q` doesn't hide.
+                coverage_note = Some(format!(
+                    "coverage {} is older than {}, so survivors on changed lines may be \
+                     false; run `fermut coverage` and re-run",
+                    p.display(),
+                    newer.display(),
+                ));
                 warn!(
                     "coverage {} looks stale — it is older than e.g. {} (and possibly \
                      other sources/tests). Survivors on changed lines may be false, and \
@@ -1993,13 +2017,37 @@ mod tests {
              INSERT INTO file VALUES (1, 'm.py');
              INSERT INTO line_bits VALUES (1, 1, x'02');",
         );
-        std::fs::write(root.join("fermut.toml"), "coverage = \".coverage\"\n").unwrap();
+        let mut filter = empty_filter();
+        filter.coverage = Some(root.join(".coverage"));
         let mut out = None;
-        let log = logged(|| out = Some(call(root.clone(), None).unwrap()));
+        let log = logged(|| out = Some(call_with_filter(root.clone(), None, filter).unwrap()));
         assert!(log.contains("looks stale"), "{log}");
         let cfg = out.unwrap();
         assert_eq!(cfg.coverage_path, Some(root.join(".coverage")));
         assert_eq!(cfg.cache_scope, CacheScope::File);
+        // Shown after the summary too, where `-q` doesn't hide it.
+        assert!(cfg.coverage_note.unwrap().contains("fermut coverage"));
+    }
+
+    #[test]
+    fn config_default_coverage_db_is_refreshed_like_auto() {
+        // What `fermut init` writes. Same project as the auto test above.
+        let (_tmp, root) = sidecar_stale_project(
+            "CREATE TABLE coverage_schema (version integer);
+             CREATE TABLE context (id integer primary key, context text, unique(context));
+             CREATE TABLE file (id integer primary key, path text, unique(path));
+             CREATE TABLE line_bits (file_id integer, context_id integer, numbits blob);
+             INSERT INTO context VALUES (1, 'tests/test_m.py::test|run');
+             INSERT INTO file VALUES (1, 'tests/test_m.py');
+             INSERT INTO line_bits VALUES (1, 1, x'02');",
+        );
+        std::fs::write(root.join("fermut.toml"), "coverage = \".coverage\"\n").unwrap();
+        let mut out = None;
+        let log = logged(|| out = Some(call(root.clone(), None).unwrap()));
+        assert!(log.contains("refreshing it incrementally"), "{log}");
+        let cfg = out.unwrap();
+        assert_eq!(cfg.coverage_path, Some(root.join(".coverage")));
+        assert!(cfg.coverage_note.is_none());
     }
 
     #[test]

@@ -83,6 +83,8 @@ fermut:
 - **`--no-verify-baseline`** is safe here because `fermut coverage` ran the
   full suite in the same job. Drop it if you split coverage into its own
   job; see [baseline check in CI](ci-quickstart.md#baseline-check-in-ci).
+  Skipping it also drops the [timeout budget](../reference/cli/run.md#timeout-budgets):
+  on a repo with hanging mutants, keeping it is usually faster.
 - **The MR note** needs a project or group access token with the `api`
   scope in a masked variable (`FERMUT_NOTE_TOKEN` here). Without it the
   step is skipped and the report stays an artifact. Each pipeline adds a

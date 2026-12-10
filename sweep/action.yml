@@ -115,6 +115,10 @@ inputs:
     description: "Report artifact name. A shard appends `-shard-<i>-of-<n>`; pass the same value to merge."
     required: false
     default: "fermut-report"
+  verify-baseline:
+    description: '"true" runs the test suite once, unmutated, before testing mutants, and sizes each mutant''s timeout from it (3 × its wall time + 5 s instead of the flat 30 s). A red baseline then fails the job instead of scoring every mutant against a broken suite. "false" skips that run, for a suite where one extra full run per job costs more than the timeouts save.'
+    required: false
+    default: "true"
   args:
     description: "Extra arguments appended to `fermut run`."
     required: false
@@ -289,6 +293,7 @@ runs:
         MUTANTS_FROM: ${{ inputs.leftovers == 'true' && format('{0}/merged.json', steps.setup.outputs.out_abs) || '' }}
         FAIL_UNDER: ${{ inputs.fail-under }}
         EXTRA_ARGS: ${{ inputs.args }}
+        VERIFY_BASELINE: ${{ inputs.verify-baseline }}
         OUT: ${{ steps.setup.outputs.out_abs }}
       run: bash "$GITHUB_ACTION_PATH/../scripts/action/run.sh"
 

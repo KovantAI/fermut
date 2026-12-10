@@ -258,7 +258,12 @@ pub(crate) fn build_config(
         // run on one file would otherwise see every other file as deleted and
         // refresh with `--cov=<file>`, purging the other files' coverage.
         // Older sidecars don't record it; a file PATH falls back to its dir.
+        // A recorded tree that doesn't contain this run's PATH says nothing
+        // about it: check the PATH instead, which reads as stale, and the
+        // refresh then rebuilds fully over the new tree.
+        let canon = |q: &Path| q.canonicalize().unwrap_or_else(|_| q.to_path_buf());
         let cov_source = crate::cli::subcmd::coverage::recorded_source(&p, &cov_base)
+            .filter(|r| canon(&source_root).starts_with(canon(r)))
             .unwrap_or_else(|| match source_root.parent() {
                 Some(dir) if source_root.is_file() => dir.to_path_buf(),
                 _ => source_root.clone(),

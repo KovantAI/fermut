@@ -34,6 +34,14 @@ also records import-time coverage: while a test module is collected, the
 coverage context is ``<module nodeid>|collect``, so source lines that run when
 the module imports them (module-level code, decorators, class bodies, default
 arguments) are linked to that module instead of the anonymous ``""`` context.
+With ``FERMUT_SUBPROCESS_COVERAGE`` also set (``fermut coverage
+--subprocess``), it credits child processes to the test that started them: a child
+Python measures coverage (coverage.py's ``.pth`` hook reads
+``COVERAGE_PROCESS_CONFIG``, set here with ``parallel``), and each data file
+``<data_file>.*`` a child writes during a test phase is relabeled to that
+phase's context (``<nodeid>|setup``/``run``/``teardown``, pytest-cov's names)
+before pytest-cov combines it. A test that runs ``python -m coverage run``
+itself is caught the same way, whatever context its config records.
 
 With ``FERMUT_COLLECTED`` set to a path (``fermut coverage`` sets it on its
 ``--collect-only`` pass), the plugin writes every collected node id to that
@@ -49,8 +57,11 @@ already running); this file is embedded in the fermut binary and must run on
 every Python and pytest version fermut supports.
 """
 
+import copy
+import glob
 import json
 import os
+import sqlite3
 
 import pytest
 
@@ -58,6 +69,8 @@ SCHEMA_VERSION = 1
 
 _path = os.environ.get("FERMUT_RESULT")
 _collect_context = bool(os.environ.get("FERMUT_COLLECT_CONTEXT"))
+# ``fermut coverage --subprocess``: credit child processes' lines to the test.
+_children = _collect_context and bool(os.environ.get("FERMUT_SUBPROCESS_COVERAGE"))
 _fh = None
 # The session's rootdir, for ``internal_error`` (that hook gets no config).
 _root = None
@@ -189,6 +202,82 @@ def _switch_context(name):
         return False
 
 
+def _measure_children():
+    """Make child Pythons measure coverage into parallel data files."""
+    try:
+        import coverage
+
+        cov = coverage.Coverage.current()
+        if cov is None or "COVERAGE_PROCESS_CONFIG" in os.environ:
+            return
+        cfg = copy.copy(cov.config)
+        cfg.parallel = True
+        cfg.data_file = os.path.abspath(cov.config.data_file)
+        # A child may chdir; relative ``--cov`` paths must still resolve.
+        cfg.source = [
+            os.path.abspath(s) if os.path.exists(s) else s for s in cfg.source or []
+        ] or None
+        config = cfg.serialize()
+    except Exception:  # noqa: BLE001 - coverage too old (no serialize): skip
+        return
+    os.environ["COVERAGE_PROCESS_CONFIG"] = config
+
+
+def _child_files():
+    """The data file's path and the parallel files beside it now."""
+    try:
+        import coverage
+
+        cov = coverage.Coverage.current()
+        if cov is None:
+            return None, set()
+        base = os.path.abspath(cov.config.data_file)
+        return base, set(glob.glob(glob.escape(base) + ".*"))
+    except Exception:  # noqa: BLE001
+        return None, set()
+
+
+def _relabel(path, context):
+    """Give a child's data file the test's context. Only a file with a single
+    context: merging several would need line-bit unions."""
+    try:
+        con = sqlite3.connect(path)
+        try:
+            with con:
+                if con.execute("SELECT count(*) FROM context").fetchone()[0] == 1:
+                    con.execute("UPDATE context SET context = ?", (context,))
+        finally:
+            con.close()
+    except sqlite3.Error:
+        pass  # not a coverage DB (another tool's ``.coverage.*`` file)
+
+
+def _phase(item, name):
+    if not _children:
+        yield
+        return
+    base, before = _child_files()
+    yield
+    if base is not None:
+        for path in sorted(_child_files()[1] - before):
+            _relabel(path, item.nodeid + "|" + name)
+
+
+@pytest.hookimpl(hookwrapper=True)
+def pytest_runtest_setup(item):
+    yield from _phase(item, "setup")
+
+
+@pytest.hookimpl(hookwrapper=True)
+def pytest_runtest_call(item):
+    yield from _phase(item, "run")
+
+
+@pytest.hookimpl(hookwrapper=True)
+def pytest_runtest_teardown(item):
+    yield from _phase(item, "teardown")
+
+
 @pytest.hookimpl(hookwrapper=True)
 def pytest_make_collect_report(collector):
     # Only test modules import the code under test. pytest-cov leaves the
@@ -219,6 +308,8 @@ def pytest_internalerror(excrepr, excinfo):
 def pytest_sessionstart(session):
     global _root
     _root = str(session.config.rootpath)
+    if _children:
+        _measure_children()
     _emit({"v": SCHEMA_VERSION, "ev": "start", "pytest": pytest.__version__})
 
 

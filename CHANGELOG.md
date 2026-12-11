@@ -13,6 +13,15 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
   per-test coverage. `merge` sets it when any input did.
 - `fermut score` (and MCP `fermut_score`) report `scored`, the mutants the
   latest run scored.
+- `fermut coverage --subprocess` credits lines a test runs in a child
+  Python process (`subprocess.run([sys.executable, ...])`,
+  `python -m coverage run ...`) to that test. Without it they land in the
+  shared `""` context, so fermut never selects such a test and its mutants
+  can survive though the suite kills them (typer: 2 of them). Off by
+  default: on typer each mutant then runs about 650 more tests, and the run
+  took 8× longer. A plain child is measured with coverage.py 7.13+ (its
+  `.pth` hook); a child that runs coverage itself, with any version. Later
+  refreshes keep the setting until a `--full` rebuild without it.
 
 ### Changed
 - GitHub Action (`KovantAI/fermut` and `sweep`): new `verify-baseline`
@@ -21,8 +30,6 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
   fails the job. It helps a suite under about 8 s with hanging mutants;
   locally, without cache: more-itertools 269 → 93 s, markupsafe 34 → 12 s,
   pyjwt 47 → 34 s, same scores. A longer suite gains nothing from it.
-
-### Changed
 - The workflow written by `fermut init --with-gha` pins exact versions
   (the fermut release that wrote it, and `pytest-cov==7.1.0`) instead of
   installing the latest: the job holds `GH_TOKEN`.

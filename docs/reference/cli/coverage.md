@@ -6,7 +6,7 @@ you don't have to remember the pytest-cov incantation.
 
 ```sh
 fermut coverage [PATH] [--source <dir>] [--tests <dir>] [--full] \
-    [--output <path>] [--python <path>] [--pytest-arg <arg>]
+    [--output <path>] [--python <path>] [--pytest-arg <arg>] [--subprocess]
 ```
 
 With no `.coverage` yet, runs the full suite under coverage. With one
@@ -28,6 +28,7 @@ rebuild. fermut reads the
 | `--output <path>`    | `<project>/.coverage`                    | Database output path.                                                                            |
 | `--python <path>`    | auto-discover                            | Interpreter or virtualenv to run pytest with (`<python> -m pytest`) — coverage generation with no `pytest` on PATH. Same discovery as [`fermut run`](run.md#python-interpreter). |
 | `--pytest-arg <arg>` | none                                     | Extra argument forwarded to pytest. Repeatable.                                                 |
+| `--subprocess`       | off                                      | Credit lines a test's child Python processes run to that test ([details](../../guides/coverage.md)). Slower runs on suites with many such tests. Kept by later refreshes until a `--full` rebuild without it. |
 
 ## Python 3.14
 

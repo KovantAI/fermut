@@ -110,6 +110,11 @@ struct Fingerprints {
     /// whose new contexts miss every other file. `None` from older fermut.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     source: Option<String>,
+    /// Built with `--subprocess`: lines a test's child processes run are
+    /// credited to that test. Later refreshes keep measuring that way, so
+    /// the re-run tests match the rest of the DB.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    subprocess: bool,
 }
 
 /// What a [`coverage`] call left behind: the database path, and whether pytest
@@ -182,8 +187,14 @@ pub(crate) fn coverage(opts: CoverageArgs) -> Result<Refreshed> {
         None => source.clone(),
     };
 
-    let current = current_fingerprints(&tests, &source, &base_dir);
+    let mut current = current_fingerprints(&tests, &source, &base_dir);
     let prior = load_fingerprints(&db_path);
+    // `--subprocess` sticks: a refresh of a DB built with it measures children
+    // too, until a `--full` rebuild without it. Turning it on needs a rebuild,
+    // or the tests not re-run would keep no child lines.
+    let recorded_subprocess = prior.as_ref().is_some_and(|p| p.subprocess);
+    current.subprocess = opts.subprocess || (recorded_subprocess && !opts.full);
+    let turned_on = current.subprocess && !recorded_subprocess;
 
     // Full rebuild — forced, no DB yet, or a DB with no fermut sidecar (an old
     // fermut, or a `.coverage` from a bare pytest-cov run). Without the sidecar
@@ -195,9 +206,15 @@ pub(crate) fn coverage(opts: CoverageArgs) -> Result<Refreshed> {
         .as_ref()
         .and_then(|p| p.source.as_deref())
         .filter(|recorded| Some(*recorded) != current.source.as_deref());
-    let full = opts.full || !db_path.exists() || prior.is_none() || other_source.is_some();
+    let full =
+        opts.full || !db_path.exists() || prior.is_none() || other_source.is_some() || turned_on;
     if full {
-        if let (Some(recorded), false) = (other_source, opts.full) {
+        if turned_on && prior.is_some() && !opts.full {
+            eprintln!(
+                "{} was measured without --subprocess; rebuilding fully.",
+                shown(&db_path)
+            );
+        } else if let (Some(recorded), false) = (other_source, opts.full) {
             eprintln!(
                 "{} was measured over {recorded}, not {}; rebuilding fully.",
                 shown(&db_path),
@@ -221,6 +238,7 @@ pub(crate) fn coverage(opts: CoverageArgs) -> Result<Refreshed> {
             false,
             &opts.pytest_args,
             python.as_deref(),
+            current.subprocess,
         )?;
         // Only record the baseline if the suite actually passed. A failed full
         // run wrote partial coverage; saving the sidecar would mark it complete
@@ -395,6 +413,7 @@ pub(crate) fn coverage(opts: CoverageArgs) -> Result<Refreshed> {
             true,
             &opts.pytest_args,
             python.as_deref(),
+            current.subprocess,
         )?
     };
 
@@ -704,6 +723,7 @@ fn current_fingerprints(tests: &Path, source: &Path, base_dir: &Path) -> Fingerp
         tests: tests_fp,
         sources,
         source: Some(source_key(source, base_dir)),
+        subprocess: false,
     }
 }
 
@@ -1009,6 +1029,7 @@ fn files_with_dead_ids(
 /// purge, prune and sidecar step here operates on. Returns whether pytest
 /// exited 0, so the caller can decide whether to advance the fingerprint
 /// baseline.
+#[allow(clippy::too_many_arguments)]
 fn run_pytest(
     base_dir: &Path,
     cov_target: &Path,
@@ -1017,6 +1038,7 @@ fn run_pytest(
     append: bool,
     extra: &[String],
     python: Option<&Path>,
+    subprocess: bool,
 ) -> Result<bool> {
     // Without `COVERAGE_FILE` pytest-cov writes `<base_dir>/.coverage` (or the
     // project's `[run] data_file`) whatever `--output` says, so the data and
@@ -1032,6 +1054,9 @@ fn run_pytest(
     // the pytest run.
     let plugin_dir = tempfile::tempdir().context("creating reporter plugin dir")?;
     inject_collect_context(&mut cmd, plugin_dir.path(), base_dir)?;
+    if subprocess {
+        cmd.env("FERMUT_SUBPROCESS_COVERAGE", "1");
+    }
     if append {
         cmd.arg("--cov-append");
     }
@@ -1670,12 +1695,14 @@ mod tests {
             tests: BTreeMap::from([("tests/t.py".to_string(), "h".to_string())]),
             sources: BTreeMap::from([("src/s.py".to_string(), "h2".to_string())]),
             source: Some("src".to_string()),
+            subprocess: true,
         };
         save_fingerprints(&db, &fp).unwrap();
         assert!(fingerprints_path(&db).exists());
         let loaded = load_fingerprints(&db).unwrap();
         assert_eq!(loaded.tests, fp.tests);
         assert_eq!(loaded.sources, fp.sources);
+        assert!(loaded.subprocess);
     }
 
     #[test]
@@ -2102,6 +2129,7 @@ mod tests {
             tests: m(tests),
             sources: m(sources),
             source: None,
+            subprocess: false,
         }
     }
 
@@ -2358,6 +2386,7 @@ mod tests {
             output: None,
             python: Some(py),
             pytest_args: vec![],
+            subprocess: false,
         });
         (got, std::fs::read_to_string(&log).unwrap_or_default())
     }
@@ -2437,6 +2466,7 @@ mod tests {
             output: None,
             python: Some(py),
             pytest_args: vec![],
+            subprocess: false,
         })
         .unwrap();
         fingerprints_path(&root.join(".coverage")).exists()
@@ -2492,6 +2522,7 @@ mod tests {
             output: None,
             python: Some(py),
             pytest_args: vec!["--extra-flag".into()],
+            subprocess: false,
         })
         .unwrap();
         assert!(!got.passed);
@@ -2526,6 +2557,7 @@ mod tests {
             output: None,
             python: Some(root.join("no-such-python")),
             pytest_args: vec![],
+            subprocess: false,
         });
         assert!(err.is_err());
         assert!(!fingerprints_path(&root.join(".coverage")).exists());
@@ -2569,6 +2601,7 @@ mod tests {
             output: None,
             python: Some(py.clone()),
             pytest_args: vec![],
+            subprocess: false,
         };
         coverage(args("src", true)).unwrap();
         assert_eq!(recorded_source(&db, &base), Some(base.join("src")));
@@ -2606,6 +2639,7 @@ mod tests {
             output: None,
             python: Some(py.clone()),
             pytest_args: vec![],
+            subprocess: false,
         };
         assert!(coverage(args(true)).unwrap().passed);
 
@@ -2628,6 +2662,70 @@ mod tests {
             current_fingerprints(&base.join("tests"), &base.join("src"), &base).tests,
             "baseline advanced"
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn subprocess_flag_rebuilds_once_then_sticks_until_full() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let base = tmp.path().canonicalize().unwrap();
+        std::fs::write(
+            base.join("fermut.toml"),
+            "source_root = \"src\"\ntests = \"tests\"\ncoverage = \".coverage\"\n",
+        )
+        .unwrap();
+        let db = make_db_with_files(&base);
+        write_sources(&base, false);
+        std::fs::create_dir(base.join("tests")).unwrap();
+        std::fs::write(base.join("tests/test_foo.py"), "def test_t(): pass\n").unwrap();
+        let py = base.join("python");
+        let log = base.join("runs.txt");
+        // One line per pytest run under coverage: the opt-in env, then argv.
+        std::fs::write(
+            &py,
+            format!(
+                "#!/bin/sh\ncase \"$*\" in *--cov=*) echo \"[$FERMUT_SUBPROCESS_COVERAGE] $*\" >> '{}';; esac\n",
+                log.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&py, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let args = |full: bool, subprocess: bool| CoverageArgs {
+            path: base.clone(),
+            source: None,
+            tests: None,
+            full,
+            output: None,
+            python: Some(py.clone()),
+            pytest_args: vec![],
+            subprocess,
+        };
+        let last = || {
+            let runs = std::fs::read_to_string(&log).unwrap();
+            runs.lines().last().unwrap().to_string()
+        };
+
+        coverage(args(true, false)).unwrap();
+        assert!(last().starts_with("[] "), "{}", last());
+        assert!(!load_fingerprints(&db).unwrap().subprocess);
+
+        // Turning it on rebuilds: tests not re-run would have no child lines.
+        coverage(args(false, true)).unwrap();
+        assert!(last().starts_with("[1] "), "{}", last());
+        assert!(!last().contains("--cov-append"), "{}", last());
+        assert!(load_fingerprints(&db).unwrap().subprocess);
+
+        // A refresh without the flag keeps measuring children.
+        std::fs::write(base.join("tests/test_foo.py"), "def test_u(): pass\n").unwrap();
+        coverage(args(false, false)).unwrap();
+        assert!(last().starts_with("[1] "), "{}", last());
+        assert!(last().contains("--cov-append"), "{}", last());
+
+        // A full rebuild without it turns it off.
+        coverage(args(true, false)).unwrap();
+        assert!(last().starts_with("[] "), "{}", last());
+        assert!(!load_fingerprints(&db).unwrap().subprocess);
     }
 
     #[cfg(unix)]
@@ -2655,6 +2753,7 @@ mod tests {
             output: None,
             python: Some(py.clone()),
             pytest_args: vec!["-q".into()],
+            subprocess: false,
         };
 
         // 1. Forced full rebuild seeds the baseline.
@@ -2709,6 +2808,7 @@ mod tests {
             output: None,
             python: Some(py),
             pytest_args: vec![],
+            subprocess: false,
         })
         .unwrap();
         assert!(out.passed);
@@ -2752,4 +2852,11 @@ pub(crate) struct CoverageArgs {
     /// Extra arguments forwarded to pytest. Repeatable.
     #[arg(long = "pytest-arg", value_name = "ARG")]
     pub(crate) pytest_args: Vec<String>,
+
+    /// Credit lines run by a test's child Python processes to that test, so
+    /// tests that drive the code through a subprocess are selected. Off by
+    /// default: on suites with many such tests each mutant runs far more
+    /// tests. Kept by later refreshes until a `--full` rebuild without it.
+    #[arg(long)]
+    pub(crate) subprocess: bool,
 }

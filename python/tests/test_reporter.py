@@ -25,6 +25,7 @@ def report(pytester, monkeypatch, tmp_path):
     monkeypatch.delenv("COVERAGE_FILE", raising=False)
     # Likewise its children's config, which would point at the outer data file.
     monkeypatch.delenv("COVERAGE_PROCESS_CONFIG", raising=False)
+    monkeypatch.delenv("FERMUT_SUBPROCESS_COVERAGE", raising=False)
 
     def run(*args):
         if result_path.exists():
@@ -236,14 +237,17 @@ def test_coverage_run():
 """
 
 
+@pytest.mark.parametrize("opt_in", [True, False])
 def test_collect_context_credits_child_processes_to_their_test(
-    pytester, report, monkeypatch
+    pytester, report, monkeypatch, opt_in
 ):
     pytest.importorskip("pytest_cov")
     coverage = pytest.importorskip("coverage")
     if not hasattr(coverage.Coverage, "current"):
         pytest.skip("coverage too old to switch contexts")
     monkeypatch.setenv("FERMUT_COLLECT_CONTEXT", "1")
+    if opt_in:
+        monkeypatch.setenv("FERMUT_SUBPROCESS_COVERAGE", "1")
     pytester.makepyfile(
         proj="def plain():\n    return 1\n\n\ndef explicit():\n    return 2\n",
         child="import proj\n\nproj.explicit()\n",
@@ -254,6 +258,9 @@ def test_collect_context_credits_child_processes_to_their_test(
     data = coverage.CoverageData(str(pytester.path / ".coverage"))
     data.read()
     by_line = data.contexts_by_lineno(str(pytester.path / "proj.py"))
+    if not opt_in:  # off by default: children keep their own context
+        assert "test_a.py::test_coverage_run|run" not in by_line.get(6, [])
+        return
     # A child started by the test itself with `coverage run` is credited even
     # though its own `--context` says otherwise.
     assert by_line[6] == ["test_a.py::test_coverage_run|run"]

@@ -315,13 +315,16 @@ authoritative baseline on `main` that every PR restores read-only
   via a network call (FastAPI test client, etc.), the per-test
   context will see the right lines — but only if coverage is
   collected *in-process*. A test that runs the code in a child
-  Python (`subprocess.run([sys.executable, ...])`) is credited by
-  `fermut coverage` when coverage.py is 7.13+ (it ships the `.pth`
-  hook that starts measurement in the child); a child that runs
-  `python -m coverage run` itself is credited with any version. A
-  child is credited to the test phase it exits in, so a server a session
-  fixture starts is credited to the last test (whose teardown stops it),
-  not to every test that called it.
+  Python (`subprocess.run([sys.executable, ...])`) is not credited
+  to that test by default, so fermut never selects it. `fermut coverage
+  --subprocess` credits it: with coverage.py 7.13+ (it ships the `.pth`
+  hook that starts measurement in the child), or with any version for a
+  child that runs `python -m coverage run` itself. It is off by default
+  because each mutant then runs every test that spawns a child touching
+  its line: on typer about 650 more tests per mutant, and 8× the run
+  time. A child is credited to the test phase it exits in, so a server a
+  session fixture starts is credited to the last test (whose teardown
+  stops it), not to every test that called it.
 - **Stale coverage file.** A mutant on a line your fresh test
   exercises will be wrongly skipped if an explicitly passed `.coverage`
   (or `coverage.json`) predates the test; fermut warns but still uses

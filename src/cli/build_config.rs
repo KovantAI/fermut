@@ -290,6 +290,7 @@ pub(crate) fn build_config(
                     output: Some(p.clone()),
                     python: cli_python.clone(),
                     pytest_args: Vec::new(),
+                    subprocess: false,
                 },
             );
             match refreshed {

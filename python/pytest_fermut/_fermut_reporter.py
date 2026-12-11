@@ -34,7 +34,8 @@ also records import-time coverage: while a test module is collected, the
 coverage context is ``<module nodeid>|collect``, so source lines that run when
 the module imports them (module-level code, decorators, class bodies, default
 arguments) are linked to that module instead of the anonymous ``""`` context.
-It also credits child processes to the test that started them: a child
+With ``FERMUT_SUBPROCESS_COVERAGE`` also set (``fermut coverage
+--subprocess``), it credits child processes to the test that started them: a child
 Python measures coverage (coverage.py's ``.pth`` hook reads
 ``COVERAGE_PROCESS_CONFIG``, set here with ``parallel``), and each data file
 ``<data_file>.*`` a child writes during a test phase is relabeled to that
@@ -68,6 +69,8 @@ SCHEMA_VERSION = 1
 
 _path = os.environ.get("FERMUT_RESULT")
 _collect_context = bool(os.environ.get("FERMUT_COLLECT_CONTEXT"))
+# ``fermut coverage --subprocess``: credit child processes' lines to the test.
+_children = _collect_context and bool(os.environ.get("FERMUT_SUBPROCESS_COVERAGE"))
 _fh = None
 # The session's rootdir, for ``internal_error`` (that hook gets no config).
 _root = None
@@ -250,7 +253,7 @@ def _relabel(path, context):
 
 
 def _phase(item, name):
-    if not _collect_context:
+    if not _children:
         yield
         return
     base, before = _child_files()
@@ -305,7 +308,7 @@ def pytest_internalerror(excrepr, excinfo):
 def pytest_sessionstart(session):
     global _root
     _root = str(session.config.rootpath)
-    if _collect_context:
+    if _children:
         _measure_children()
     _emit({"v": SCHEMA_VERSION, "ev": "start", "pytest": pytest.__version__})
 

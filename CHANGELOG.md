@@ -13,6 +13,15 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
   per-test coverage. `merge` sets it when any input did.
 - `fermut score` (and MCP `fermut_score`) report `scored`, the mutants the
   latest run scored.
+- `fermut coverage --subprocess` credits lines a test runs in a child
+  Python process (`subprocess.run([sys.executable, ...])`,
+  `python -m coverage run ...`) to that test. Without it they land in the
+  shared `""` context, so fermut never selects such a test and its mutants
+  can survive though the suite kills them (typer: 2 of them). Off by
+  default: on typer each mutant then runs about 650 more tests, and the run
+  took 8× longer. A plain child is measured with coverage.py 7.13+ (its
+  `.pth` hook); a child that runs coverage itself, with any version. Later
+  refreshes keep the setting until a `--full` rebuild without it.
 
 ### Changed
 - GitHub Action (`KovantAI/fermut` and `sweep`): new `verify-baseline`
@@ -26,13 +35,6 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
   installing the latest: the job holds `GH_TOKEN`.
 
 ### Fixed
-- `fermut coverage` credits lines a test runs in a child Python process
-  (`subprocess.run([sys.executable, ...])`, `python -m coverage run ...`) to
-  that test. Before, they landed in the shared `""` context, so fermut never
-  selected such a test and its mutants could survive though the suite kills
-  them (typer: 2 of them). A plain child is measured with coverage.py 7.13+
-  (its `.pth` hook); a child that runs coverage itself, with any version. An
-  existing `.coverage` built by fermut is rebuilt once.
 - The GitHub Actions cut `report.md` in the job summary to stay under
   GitHub's 1 MiB step-summary limit. A larger summary was dropped whole,
   so big runs showed no summary at all. The full report stays in the

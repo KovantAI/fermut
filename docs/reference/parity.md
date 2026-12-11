@@ -65,7 +65,8 @@ applied by hand (2026-12-10):
   `get_param_completion(None)`: **real fermut gaps.** The tests that kill
   them (`test_completion_argument`, `test_completion_option_argument`) run
   the code in a subprocess, which per-test coverage doesn't attribute to the
-  test, so fermut never selects them.
+  test by default, so fermut never selects them. `fermut coverage
+  --subprocess` catches both (typer run 2026-12-11), at 8× the run time.
 - typer `possible_names[0][1].replace("-", "_")` → `"XX_XX"` (an opt-in
   `--parity` operator) and `complete_var=complete_var` → `None`: **not
   reproduced.** typer's whole suite passes with either mutant applied, so

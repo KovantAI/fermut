@@ -371,7 +371,7 @@ version = "3.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "faf9468729b8cbcea668e36183cb69d317348c2e08e994829fb56ebfdfbaac34"
 dependencies = [
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -652,7 +652,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "39cab71617ae0d63f51a36d69f866391735b51691dbda63cf6f96d042b63efeb"
 dependencies = [
  "libc",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -707,7 +707,7 @@ dependencies = [
  "ruff_notebook",
  "ruff_python_ast",
  "ruff_python_parser",
- "ruff_text_size",
+ "ruff_text_size 0.0.24",
  "rusqlite",
  "rustls",
  "serde",
@@ -1864,7 +1864,7 @@ dependencies = [
  "ruff_python_parser",
  "ruff_python_trivia",
  "ruff_source_file",
- "ruff_text_size",
+ "ruff_text_size 0.0.23",
  "rustc-hash",
  "salsa",
  "same-file",
@@ -1888,7 +1888,7 @@ source = "git+https://github.com/astral-sh/ruff?tag=0.17.6#a7ba68b4919e56b6af949
 dependencies = [
  "get-size2",
  "is-macro",
- "ruff_text_size",
+ "ruff_text_size 0.0.23",
  "serde",
 ]
 
@@ -1933,7 +1933,7 @@ dependencies = [
  "rand",
  "ruff_diagnostics",
  "ruff_source_file",
- "ruff_text_size",
+ "ruff_text_size 0.0.23",
  "serde",
  "serde_json",
  "thiserror",
@@ -1961,7 +1961,7 @@ dependencies = [
  "ruff_cache",
  "ruff_python_trivia",
  "ruff_source_file",
- "ruff_text_size",
+ "ruff_text_size 0.0.23",
  "rustc-hash",
  "salsa",
  "serde",
@@ -1978,7 +1978,7 @@ dependencies = [
  "ruff_python_literal",
  "ruff_python_parser",
  "ruff_source_file",
- "ruff_text_size",
+ "ruff_text_size 0.0.23",
 ]
 
 [[package]]
@@ -1988,7 +1988,7 @@ source = "git+https://github.com/astral-sh/ruff?tag=0.17.6#a7ba68b4919e56b6af949
 dependencies = [
  "ruff_python_ast",
  "ruff_source_file",
- "ruff_text_size",
+ "ruff_text_size 0.0.23",
 ]
 
 [[package]]
@@ -2002,7 +2002,7 @@ dependencies = [
  "ruff_python_codegen",
  "ruff_python_trivia",
  "ruff_source_file",
- "ruff_text_size",
+ "ruff_text_size 0.0.23",
 ]
 
 [[package]]
@@ -2030,7 +2030,7 @@ dependencies = [
  "memchr",
  "ruff_python_ast",
  "ruff_python_trivia",
- "ruff_text_size",
+ "ruff_text_size 0.0.23",
  "ruff_unicode_names2",
  "rustc-hash",
  "static_assertions",
@@ -2057,7 +2057,7 @@ dependencies = [
  "itertools",
  "memchr",
  "ruff_source_file",
- "ruff_text_size",
+ "ruff_text_size 0.0.23",
  "rustc-hash",
  "unicode-ident",
  "unicode-normalization",
@@ -2071,7 +2071,7 @@ dependencies = [
  "get-size2",
  "ruff_db",
  "ruff_python_ast",
- "ruff_text_size",
+ "ruff_text_size 0.0.23",
  "serde",
  "toml",
 ]
@@ -2083,7 +2083,7 @@ source = "git+https://github.com/astral-sh/ruff?tag=0.17.6#a7ba68b4919e56b6af949
 dependencies = [
  "get-size2",
  "memchr",
- "ruff_text_size",
+ "ruff_text_size 0.0.23",
  "serde",
 ]
 
@@ -2095,6 +2095,11 @@ dependencies = [
  "get-size2",
  "serde",
 ]
+
+[[package]]
+name = "ruff_text_size"
+version = "0.0.24"
+source = "git+https://github.com/astral-sh/ruff?tag=0.17.7#68ee7e86ace3143d849d0b76b1e62da668a8dc91"
 
 [[package]]
 name = "ruff_unicode_names2"
@@ -2145,7 +2150,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -2485,7 +2490,7 @@ dependencies = [
  "getrandom 0.4.3",
  "once_cell",
  "rustix",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -2753,7 +2758,7 @@ dependencies = [
  "ruff_python_ast",
  "ruff_ranged_value",
  "ruff_source_file",
- "ruff_text_size",
+ "ruff_text_size 0.0.23",
  "rustc-hash",
  "salsa",
  "serde",
@@ -2790,7 +2795,7 @@ dependencies = [
  "ruff_memory_usage",
  "ruff_python_ast",
  "ruff_python_parser",
- "ruff_text_size",
+ "ruff_text_size 0.0.23",
  "rustc-hash",
  "salsa",
  "serde",
@@ -2833,7 +2838,7 @@ dependencies = [
  "ruff_python_stdlib",
  "ruff_python_trivia",
  "ruff_source_file",
- "ruff_text_size",
+ "ruff_text_size 0.0.23",
  "rustc-hash",
  "salsa",
  "serde",
@@ -2864,7 +2869,7 @@ dependencies = [
  "ruff_python_ast",
  "ruff_python_trivia",
  "ruff_source_file",
- "ruff_text_size",
+ "ruff_text_size 0.0.23",
  "strum",
  "strum_macros",
  "tracing",
@@ -3166,7 +3171,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

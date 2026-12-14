@@ -283,7 +283,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c9cba78a5abb515610e10af297615434b019755b5d7be14e559ff5340dff50c4"
 dependencies = [
  "castaway",
- "get-size2",
+ "get-size2 0.11.1",
  "itoa",
  "ryu",
  "serde_core",
@@ -371,7 +371,7 @@ version = "3.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "faf9468729b8cbcea668e36183cb69d317348c2e08e994829fb56ebfdfbaac34"
 dependencies = [
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -652,7 +652,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "39cab71617ae0d63f51a36d69f866391735b51691dbda63cf6f96d042b63efeb"
 dependencies = [
  "libc",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -704,10 +704,10 @@ dependencies = [
  "reflink-copy",
  "regex",
  "ruff_db",
- "ruff_notebook",
+ "ruff_notebook 0.0.24",
  "ruff_python_ast",
  "ruff_python_parser",
- "ruff_text_size",
+ "ruff_text_size 0.0.23",
  "rusqlite",
  "rustls",
  "serde",
@@ -826,17 +826,42 @@ dependencies = [
 ]
 
 [[package]]
+name = "get-size-derive2"
+version = "0.12.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f12acc43d78db96af2d7b544fa9bf97d5dcfb5dcf04800a801afe6e0aee48c19"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
+]
+
+[[package]]
 name = "get-size2"
 version = "0.11.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "050a5d07359ebfac7f0b74916d94cfa30575e45fdc7e9bfbb0f76d5d4203325a"
 dependencies = [
  "compact_str",
- "get-size-derive2",
- "hashbrown 0.17.1",
+ "get-size-derive2 0.11.1",
+ "hashbrown 0.17.2",
  "indexmap",
  "ordermap",
  "parking_lot",
+ "smallvec",
+ "thin-vec",
+]
+
+[[package]]
+name = "get-size2"
+version = "0.12.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "faaafc5494d7daff51771d2fc9c1a0166b829af36f6718ac0ebbb10235a5fd9e"
+dependencies = [
+ "compact_str",
+ "get-size-derive2 0.12.1",
+ "hashbrown 0.17.2",
+ "ordermap",
  "smallvec",
  "thin-vec",
 ]
@@ -892,9 +917,9 @@ checksum = "e5274423e17b7c9fc20b6e7e208532f9b19825d82dfd615708b70edd83df41f1"
 
 [[package]]
 name = "hashbrown"
-version = "0.17.1"
+version = "0.17.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ed5909b6e89a2db4456e54cd5f673791d7eca6732202bbf2a9cc504fe2f9b84a"
+checksum = "735eaa21a6a5ffb2e84362faaeb90c05ba8e19797ca30428478cb6ea3a4921bc"
 dependencies = [
  "allocator-api2",
  "equivalent",
@@ -907,7 +932,7 @@ version = "0.12.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32069d97bb81e38fa67eab65e3393bf804bb85969f2bc06bf13f64aef5aba248"
 dependencies = [
- "hashbrown 0.17.1",
+ "hashbrown 0.17.2",
 ]
 
 [[package]]
@@ -1083,7 +1108,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cc4e190f5d26ca7051642629da2c52fc03bde85a03197c99408dcd291734c855"
 dependencies = [
  "equivalent",
- "hashbrown 0.17.1",
+ "hashbrown 0.17.2",
  "serde",
  "serde_core",
 ]
@@ -1850,21 +1875,21 @@ dependencies = [
  "dunce",
  "etcetera",
  "filetime",
- "get-size2",
+ "get-size2 0.11.1",
  "ignore",
  "matchit",
  "path-slash",
  "pathdiff",
  "ruff_annotate_snippets",
  "ruff_cache",
- "ruff_diagnostics",
+ "ruff_diagnostics 0.0.23",
  "ruff_memory_usage",
- "ruff_notebook",
+ "ruff_notebook 0.0.23",
  "ruff_python_ast",
  "ruff_python_parser",
  "ruff_python_trivia",
- "ruff_source_file",
- "ruff_text_size",
+ "ruff_source_file 0.0.23",
+ "ruff_text_size 0.0.23",
  "rustc-hash",
  "salsa",
  "same-file",
@@ -1886,10 +1911,20 @@ name = "ruff_diagnostics"
 version = "0.0.23"
 source = "git+https://github.com/astral-sh/ruff?tag=0.17.6#a7ba68b4919e56b6af949a42b2da38fe4eec67a9"
 dependencies = [
- "get-size2",
+ "get-size2 0.11.1",
  "is-macro",
- "ruff_text_size",
+ "ruff_text_size 0.0.23",
  "serde",
+]
+
+[[package]]
+name = "ruff_diagnostics"
+version = "0.0.24"
+source = "git+https://github.com/astral-sh/ruff?tag=0.17.7#68ee7e86ace3143d849d0b76b1e62da668a8dc91"
+dependencies = [
+ "get-size2 0.12.1",
+ "is-macro",
+ "ruff_text_size 0.0.24",
 ]
 
 [[package]]
@@ -1897,7 +1932,7 @@ name = "ruff_index"
 version = "0.0.23"
 source = "git+https://github.com/astral-sh/ruff?tag=0.17.6#a7ba68b4919e56b6af949a42b2da38fe4eec67a9"
 dependencies = [
- "get-size2",
+ "get-size2 0.11.1",
  "ruff_macros",
  "salsa",
 ]
@@ -1921,7 +1956,7 @@ name = "ruff_memory_usage"
 version = "0.0.23"
 source = "git+https://github.com/astral-sh/ruff?tag=0.17.6#a7ba68b4919e56b6af949a42b2da38fe4eec67a9"
 dependencies = [
- "get-size2",
+ "get-size2 0.11.1",
 ]
 
 [[package]]
@@ -1931,9 +1966,25 @@ source = "git+https://github.com/astral-sh/ruff?tag=0.17.6#a7ba68b4919e56b6af949
 dependencies = [
  "anyhow",
  "rand",
- "ruff_diagnostics",
- "ruff_source_file",
- "ruff_text_size",
+ "ruff_diagnostics 0.0.23",
+ "ruff_source_file 0.0.23",
+ "ruff_text_size 0.0.23",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "uuid",
+]
+
+[[package]]
+name = "ruff_notebook"
+version = "0.0.24"
+source = "git+https://github.com/astral-sh/ruff?tag=0.17.7#68ee7e86ace3143d849d0b76b1e62da668a8dc91"
+dependencies = [
+ "anyhow",
+ "rand",
+ "ruff_diagnostics 0.0.24",
+ "ruff_source_file 0.0.24",
+ "ruff_text_size 0.0.24",
  "serde",
  "serde_json",
  "thiserror",
@@ -1955,13 +2006,13 @@ dependencies = [
  "bitflags",
  "char_str",
  "compact_str",
- "get-size2",
+ "get-size2 0.11.1",
  "is-macro",
  "memchr",
  "ruff_cache",
  "ruff_python_trivia",
- "ruff_source_file",
- "ruff_text_size",
+ "ruff_source_file 0.0.23",
+ "ruff_text_size 0.0.23",
  "rustc-hash",
  "salsa",
  "serde",
@@ -1977,8 +2028,8 @@ dependencies = [
  "ruff_python_ast",
  "ruff_python_literal",
  "ruff_python_parser",
- "ruff_source_file",
- "ruff_text_size",
+ "ruff_source_file 0.0.23",
+ "ruff_text_size 0.0.23",
 ]
 
 [[package]]
@@ -1987,8 +2038,8 @@ version = "0.0.23"
 source = "git+https://github.com/astral-sh/ruff?tag=0.17.6#a7ba68b4919e56b6af949a42b2da38fe4eec67a9"
 dependencies = [
  "ruff_python_ast",
- "ruff_source_file",
- "ruff_text_size",
+ "ruff_source_file 0.0.23",
+ "ruff_text_size 0.0.23",
 ]
 
 [[package]]
@@ -1997,12 +2048,12 @@ version = "0.0.23"
 source = "git+https://github.com/astral-sh/ruff?tag=0.17.6#a7ba68b4919e56b6af949a42b2da38fe4eec67a9"
 dependencies = [
  "anyhow",
- "ruff_diagnostics",
+ "ruff_diagnostics 0.0.23",
  "ruff_python_ast",
  "ruff_python_codegen",
  "ruff_python_trivia",
- "ruff_source_file",
- "ruff_text_size",
+ "ruff_source_file 0.0.23",
+ "ruff_text_size 0.0.23",
 ]
 
 [[package]]
@@ -2025,12 +2076,12 @@ dependencies = [
  "bitflags",
  "bstr",
  "drop_bomb",
- "get-size2",
- "hashbrown 0.17.1",
+ "get-size2 0.11.1",
+ "hashbrown 0.17.2",
  "memchr",
  "ruff_python_ast",
  "ruff_python_trivia",
- "ruff_text_size",
+ "ruff_text_size 0.0.23",
  "ruff_unicode_names2",
  "rustc-hash",
  "static_assertions",
@@ -2056,8 +2107,8 @@ dependencies = [
  "bstr",
  "itertools",
  "memchr",
- "ruff_source_file",
- "ruff_text_size",
+ "ruff_source_file 0.0.23",
+ "ruff_text_size 0.0.23",
  "rustc-hash",
  "unicode-ident",
  "unicode-normalization",
@@ -2068,10 +2119,10 @@ name = "ruff_ranged_value"
 version = "0.0.23"
 source = "git+https://github.com/astral-sh/ruff?tag=0.17.6#a7ba68b4919e56b6af949a42b2da38fe4eec67a9"
 dependencies = [
- "get-size2",
+ "get-size2 0.11.1",
  "ruff_db",
  "ruff_python_ast",
- "ruff_text_size",
+ "ruff_text_size 0.0.23",
  "serde",
  "toml",
 ]
@@ -2081,9 +2132,19 @@ name = "ruff_source_file"
 version = "0.0.23"
 source = "git+https://github.com/astral-sh/ruff?tag=0.17.6#a7ba68b4919e56b6af949a42b2da38fe4eec67a9"
 dependencies = [
- "get-size2",
+ "get-size2 0.11.1",
  "memchr",
- "ruff_text_size",
+ "ruff_text_size 0.0.23",
+ "serde",
+]
+
+[[package]]
+name = "ruff_source_file"
+version = "0.0.24"
+source = "git+https://github.com/astral-sh/ruff?tag=0.17.7#68ee7e86ace3143d849d0b76b1e62da668a8dc91"
+dependencies = [
+ "memchr",
+ "ruff_text_size 0.0.24",
  "serde",
 ]
 
@@ -2092,7 +2153,16 @@ name = "ruff_text_size"
 version = "0.0.23"
 source = "git+https://github.com/astral-sh/ruff?tag=0.17.6#a7ba68b4919e56b6af949a42b2da38fe4eec67a9"
 dependencies = [
- "get-size2",
+ "get-size2 0.11.1",
+ "serde",
+]
+
+[[package]]
+name = "ruff_text_size"
+version = "0.0.24"
+source = "git+https://github.com/astral-sh/ruff?tag=0.17.7#68ee7e86ace3143d849d0b76b1e62da668a8dc91"
+dependencies = [
+ "get-size2 0.12.1",
  "serde",
 ]
 
@@ -2145,7 +2215,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -2206,7 +2276,7 @@ dependencies = [
  "compact_str",
  "crossbeam-queue",
  "crossbeam-utils",
- "hashbrown 0.17.1",
+ "hashbrown 0.17.2",
  "hashlink",
  "indexmap",
  "intrusive-collections",
@@ -2485,7 +2555,7 @@ dependencies = [
  "getrandom 0.4.3",
  "once_cell",
  "rustix",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -2496,9 +2566,9 @@ checksum = "8f50febec83f5ee1df3015341d8bd429f2d1cc62bcba7ea2076759d315084683"
 
 [[package]]
 name = "thin-vec"
-version = "0.2.19"
+version = "0.2.21"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "79def32ffcd477db1ff26f76dab9e3a91f0bd42a85ca96577089b24623056f9d"
+checksum = "d6a4b9ba8738cb4a4f399d37e266becfd475e75eb73425b87a05a2f2039ba63e"
 dependencies = [
  "serde",
 ]
@@ -2706,7 +2776,7 @@ dependencies = [
  "anyhow",
  "camino",
  "compact_str",
- "get-size2",
+ "get-size2 0.11.1",
  "itertools",
  "memchr",
  "ordermap",
@@ -2736,7 +2806,7 @@ dependencies = [
  "colored",
  "compact_str",
  "crossbeam",
- "get-size2",
+ "get-size2 0.11.1",
  "globset",
  "notify 8.2.2",
  "ordermap",
@@ -2752,8 +2822,8 @@ dependencies = [
  "ruff_options_metadata",
  "ruff_python_ast",
  "ruff_ranged_value",
- "ruff_source_file",
- "ruff_text_size",
+ "ruff_source_file 0.0.23",
+ "ruff_text_size 0.0.23",
  "rustc-hash",
  "salsa",
  "serde",
@@ -2781,8 +2851,8 @@ dependencies = [
  "bitflags",
  "bitvec",
  "char_str",
- "get-size2",
- "hashbrown 0.17.1",
+ "get-size2 0.11.1",
+ "hashbrown 0.17.2",
  "itertools",
  "ruff_db",
  "ruff_index",
@@ -2790,7 +2860,7 @@ dependencies = [
  "ruff_memory_usage",
  "ruff_python_ast",
  "ruff_python_parser",
- "ruff_text_size",
+ "ruff_text_size 0.0.23",
  "rustc-hash",
  "salsa",
  "serde",
@@ -2813,14 +2883,14 @@ dependencies = [
  "char_str",
  "compact_str",
  "drop_bomb",
- "get-size2",
+ "get-size2 0.11.1",
  "indexmap",
  "itertools",
  "memchr",
  "ordermap",
  "rayon",
  "ruff_db",
- "ruff_diagnostics",
+ "ruff_diagnostics 0.0.23",
  "ruff_index",
  "ruff_macros",
  "ruff_memory_usage",
@@ -2832,8 +2902,8 @@ dependencies = [
  "ruff_python_parser",
  "ruff_python_stdlib",
  "ruff_python_trivia",
- "ruff_source_file",
- "ruff_text_size",
+ "ruff_source_file 0.0.23",
+ "ruff_text_size 0.0.23",
  "rustc-hash",
  "salsa",
  "serde",
@@ -2857,14 +2927,14 @@ source = "git+https://github.com/astral-sh/ruff?tag=0.17.6#a7ba68b4919e56b6af949
 dependencies = [
  "camino",
  "colored",
- "get-size2",
+ "get-size2 0.11.1",
  "indexmap",
  "ruff_annotate_snippets",
  "ruff_db",
  "ruff_python_ast",
  "ruff_python_trivia",
- "ruff_source_file",
- "ruff_text_size",
+ "ruff_source_file 0.0.23",
+ "ruff_text_size 0.0.23",
  "strum",
  "strum_macros",
  "tracing",
@@ -3166,7 +3236,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

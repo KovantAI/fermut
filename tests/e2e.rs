@@ -1775,9 +1775,11 @@ fn baseline_reports_grade_and_anchors_trend() {
 #[test]
 #[ignore = "requires pytest + coverage on PATH; enable once env is set up"]
 fn baseline_tests_every_mutant_when_the_default_sample_scores_none() {
-    // One covered mutant, which the default 10% sample leaves out: an explicit
-    // `--sample` keeps the user's choice and scores nothing, while the default
-    // falls back to testing every mutant rather than reporting N/A.
+    // One covered mutant. An explicit `--sample` that scores nothing keeps the
+    // user's choice, while a scoreless default sample falls back to testing
+    // every mutant rather than reporting N/A. The explicit case uses 0, not
+    // 0.1: mutant ids carry the tempdir path, so whether a 10% sample admits
+    // the lone mutant changes from run to run.
     let tmp = tempfile::tempdir().unwrap();
     let proj = tmp.path();
     std::fs::create_dir_all(proj.join("src")).unwrap();
@@ -1822,7 +1824,7 @@ fn baseline_tests_every_mutant_when_the_default_sample_scores_none() {
         let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
         v["scored"].as_u64().unwrap()
     };
-    assert_eq!(scored(&["--sample", "0.1"]), 0, "explicit sample is kept");
+    assert_eq!(scored(&["--sample", "0"]), 0, "explicit sample is kept");
     assert_eq!(scored(&[]), 1, "default sample falls back to every mutant");
 }
 

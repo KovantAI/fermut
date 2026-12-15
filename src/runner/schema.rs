@@ -1396,6 +1396,8 @@ struct Done {
     ran: Vec<String>,
     #[serde(default)]
     why: HashMap<String, String>,
+    #[serde(default)]
+    out: Option<String>,
 }
 
 /// The template process every worker shares, and the protocol over its
@@ -1639,6 +1641,7 @@ impl Template {
             status: (!done.timed_out).then(|| ExitStatus::from_raw(done.status)),
             result: RunResult {
                 failures: done.failed.into_iter().map(from_mirror).collect(),
+                killer_output: done.out,
                 unfinished: done.unfinished.map(from_mirror),
                 test_secs: done.test_secs,
                 ..RunResult::default()
@@ -2259,6 +2262,7 @@ done"#,
             key_base: dir.to_path_buf(),
             plugin: false,
             baseline_ids: None,
+            keep_output: false,
         }))
     }
 

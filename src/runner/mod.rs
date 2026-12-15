@@ -537,6 +537,7 @@ fn pytest_config(cfg: &Config, exe: &'static str) -> pytest::PytestConfig {
         key_base,
         plugin: cfg.pytest_plugin,
         baseline_ids,
+        keep_output: cfg.keep_output,
     }
 }
 

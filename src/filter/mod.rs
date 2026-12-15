@@ -410,6 +410,7 @@ mod chain_order_tests {
             ignore_patterns: Vec::new(),
             verify_baseline: false,
             private_home: true,
+            keep_output: false,
             baseline_timeout_secs: 300,
             max_time_secs: None,
             timeout_factor: None,

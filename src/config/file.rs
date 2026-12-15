@@ -106,6 +106,8 @@ pub struct FileConfig {
     /// Private, empty `HOME` per worker. Default true; false keeps the real
     /// home (suites reading `~/.gitconfig`, credentials, home caches).
     pub private_home: Option<bool>,
+    /// Keep failure output in the JSON report (`--keep-output`). Default false.
+    pub keep_output: Option<bool>,
     /// Wall-clock cap (seconds) for the baseline run. Default 300.
     pub baseline_timeout: Option<u64>,
     /// Wall-clock ceiling (seconds) on the per-mutant testing phase. Mutants

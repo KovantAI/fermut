@@ -51,6 +51,13 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
   installing the latest: the job holds `GH_TOKEN`.
 
 ### Fixed
+- Mutants in a function's header (a parameter default, a decorator, an
+  annotation) now run against the tests that call the function. That code
+  runs once, at import, so per-test coverage credited its line only to
+  import-time contexts, and fermut ran almost no tests on them: they
+  survived even when the suite kills them. markupsafe `__init__.py`: 9 such
+  survivors now killed (e.g. `splitlines(keepends=False)` `False → True`,
+  `@`-decorator removal), score 62.9% → 67.3%, no verdict went the other way.
 - The result cache, `--sample` and `--shard` no longer depend on where the
   repo is checked out. Cache keys and the sample/shard hashes used the
   absolute file path, so a second clone, a worktree, or a CI cache restored

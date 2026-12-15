@@ -206,6 +206,7 @@ mod tests {
             replacement: "<".into(),
             line: 14,
             stmt_line: 14,
+            body_line: 0,
             site: None,
         }
     }

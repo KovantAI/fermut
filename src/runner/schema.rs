@@ -1932,6 +1932,7 @@ mod tests {
             replacement: "-".into(),
             line: 1,
             stmt_line: 1,
+            body_line: 0,
             site: None,
         })
     }
@@ -2738,6 +2739,7 @@ done"#,
                 file: dir.join("foo.py"),
                 line: 2,
                 stmt_line: 2,
+                body_line: 0,
                 ..(*some_mutant()).clone()
             });
             let natural = ctx.tests_for_mutant(&mutant).unwrap().to_vec();

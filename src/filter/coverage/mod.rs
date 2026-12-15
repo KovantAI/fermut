@@ -152,11 +152,21 @@ impl CoverageContexts {
 
     /// Test node ids that executed a mutant, or `None` if none recorded.
     ///
-    /// Tries the mutated line first, then the head line of the enclosing
+    /// A function-header mutant ([`Mutant::body_line`]) tries the body's first
+    /// line first. Then the mutated line, then the head line of the enclosing
     /// statement — the line coverage.py attributes the whole statement's
     /// execution to. Both the filter and per-mutant test selection go through
     /// here so they cannot disagree about whether a mutant is covered.
     pub fn tests_for_mutant(&self, m: &Mutant) -> Option<&[String]> {
+        // A function-header mutant shows in calls, not in the import that ran
+        // its line: take the tests that covered the body when there are any.
+        if m.body_line != 0 {
+            if let Some(tests) = self.tests_for(&m.file, m.body_line) {
+                if !tests.is_empty() {
+                    return Some(tests);
+                }
+            }
+        }
         if let Some(tests) = self.tests_for(&m.file, m.line) {
             if !tests.is_empty() {
                 return Some(tests);
@@ -270,6 +280,7 @@ mod tests {
             replacement: "-".into(),
             line,
             stmt_line: line,
+            body_line: 0,
             site: None,
         }
     }
@@ -628,11 +639,39 @@ mod tests {
         assert!(!f.admits(&make_mutant(py.clone(), 99)).unwrap());
     }
 
+    #[test]
+    fn header_mutant_takes_the_tests_that_covered_the_body() {
+        let tmp = tempfile::tempdir().unwrap();
+        let py = tmp.path().join("foo.py");
+        std::fs::write(&py, "def f(x=False):\n    return x\n").unwrap();
+        // Line 1 ran only at import; line 2 ran in the test that calls f.
+        let doc = r#"{"files": {"foo.py": {"contexts": {
+            "1": ["tests/test_a.py"], "2": ["tests/test_a.py::test_calls_f|run"]
+        }}}}"#;
+        let ctx = CoverageContexts::from_json(&write_doc(tmp.path(), doc), tmp.path(), tmp.path())
+            .unwrap();
+        let header = Mutant {
+            body_line: 2,
+            ..make_mutant(py.clone(), 1)
+        };
+        assert_eq!(
+            ctx.tests_for_mutant(&header).unwrap(),
+            ["tests/test_a.py::test_calls_f"]
+        );
+        // Body never ran: fall back to the header's own line.
+        let cold = Mutant {
+            body_line: 9,
+            ..make_mutant(py.clone(), 1)
+        };
+        assert_eq!(ctx.tests_for_mutant(&cold).unwrap(), ["tests/test_a.py"]);
+    }
+
     /// A mutant on a continuation line whose own line carries no context, so a
     /// strict per-line lookup drops it and no test can rescue it.
     fn continuation_mutant(file: PathBuf, line: u32, stmt_line: u32) -> Mutant {
         Mutant {
             stmt_line,
+            body_line: 0,
             ..make_mutant(file, line)
         }
     }

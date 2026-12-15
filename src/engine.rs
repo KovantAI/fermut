@@ -1940,6 +1940,7 @@ mod tests {
             replacement: replacement.into(),
             line: 1,
             stmt_line: 1,
+            body_line: 0,
             site: None,
         }
     }
@@ -2072,6 +2073,7 @@ mod tests {
             replacement: "return".into(),
             line: 2,
             stmt_line: 2,
+            body_line: 0,
             site: None,
         };
         let cached = MutantOutcome::survived(m.clone());
@@ -2738,6 +2740,7 @@ mod tests {
             replacement: ">".into(),
             line,
             stmt_line: line,
+            body_line: 0,
             site: None,
         })
     }
@@ -3068,6 +3071,7 @@ mod tests {
             replacement: "return".into(),
             line: 2,
             stmt_line: 2,
+            body_line: 0,
             site: None,
         };
         let out = MutantOutcome::survived(m.clone());

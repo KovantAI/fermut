@@ -439,7 +439,7 @@ fn prepare(cfg: &Config, mutants: &[Arc<Mutant>]) -> Result<RunState> {
         }
         None
     } else {
-        preflight_baseline(cfg, runner.as_ref(), mutants)?
+        preflight_baseline(cfg, runner.as_mut(), mutants)?
     };
     let narrowed = if own_baseline.is_some() {
         let d = runner.baseline_deselection();
@@ -733,14 +733,18 @@ fn dominator_score(cfg: &Config, outcomes: &[MutantOutcome]) -> Option<f64> {
 /// runner counts as "killed" — yielding a confidently-wrong score near 100%.
 /// No-op when there's nothing to mutate or the user opted out.
 /// Returns how long the green suite's test process ran (`None` when the
-/// baseline didn't run).
+/// baseline didn't run). Under `--no-verify-baseline` it runs the capped
+/// [`probe_baseline`] instead, which never fails the run.
 fn preflight_baseline(
     cfg: &Config,
-    runner: &dyn Runner,
+    runner: &mut dyn Runner,
     mutants: &[Arc<Mutant>],
 ) -> Result<Option<Duration>> {
-    if !cfg.verify_baseline || mutants.is_empty() {
+    if mutants.is_empty() {
         return Ok(None);
+    }
+    if !cfg.verify_baseline {
+        return probe_baseline(cfg, runner);
     }
     info!("verifying baseline: running the unmutated test suite");
     match runner.baseline()? {
@@ -748,8 +752,9 @@ fn preflight_baseline(
             info!("baseline suite is green");
             Ok(Some(wall))
         }
-        runner::BaselineStatus::Failed { output } => Err(anyhow::anyhow!(
-            "baseline test suite is not green — aborting before mutation.\n\n\
+        runner::BaselineStatus::Failed { output } | runner::BaselineStatus::TimedOut { output } => {
+            Err(anyhow::anyhow!(
+                "baseline test suite is not green — aborting before mutation.\n\n\
              A failing or erroring suite makes every covered mutant exit \
              non-zero, which fermut counts as \"killed\", producing a \
              falsely high mutation score. Fix the suite (run your tests \
@@ -762,18 +767,71 @@ fn preflight_baseline(
              fails only here.{}\n\n\
              Common causes: {}\n\n\
              --- test output (tail) ---\n{output}",
-            crate::ISSUES_URL,
-            if cfg.private_home {
-                "\n\nfermut runs tests with a private, empty HOME, so a suite \
+                crate::ISSUES_URL,
+                if cfg.private_home {
+                    "\n\nfermut runs tests with a private, empty HOME, so a suite \
                  that reads ~/.gitconfig, credentials or caches under your \
                  home fails here; --no-private-home (private_home = false) \
                  keeps your real home."
-            } else {
-                ""
-            },
-            crate::TROUBLESHOOTING_URL,
-        )),
+                } else {
+                    ""
+                },
+                crate::TROUBLESHOOTING_URL,
+            ))
+        }
     }
+}
+
+/// The unmutated suite, run only to size the `--timeout-factor` budget when
+/// verification is off (`--no-verify-baseline`, as in the GitHub Action). The
+/// budget is capped at `--timeout`, so it only tightens for a suite under
+/// [`probe_cap`]; the run is stopped there and the mutants keep the flat
+/// `--timeout`, as they did before the probe existed. A red suite only warns:
+/// verification was turned off. Skipped when `--baseline-secs` already gives
+/// the time or no factor is set.
+fn probe_baseline(cfg: &Config, runner: &mut dyn Runner) -> Result<Option<Duration>> {
+    let Some(cap) = cfg
+        .timeout_factor
+        .filter(|_| cfg.baseline_secs.is_none())
+        .and_then(|f| probe_cap(cfg.timeout_secs, f))
+    else {
+        return Ok(None);
+    };
+    info!(
+        cap_secs = format!("{:.1}", cap.as_secs_f64()),
+        "sizing per-mutant timeouts: running the unmutated suite (capped, --no-verify-baseline)"
+    );
+    runner.set_baseline_timeout(cap);
+    let status = runner.baseline()?;
+    runner.set_baseline_timeout(Duration::from_secs(cfg.baseline_timeout_secs));
+    Ok(match status {
+        runner::BaselineStatus::Passed { wall } => Some(wall),
+        runner::BaselineStatus::TimedOut { .. } => {
+            info!(
+                timeout_secs = cfg.timeout_secs,
+                "the suite runs longer than {:.1}s, so --timeout-factor can't tighten \
+                 the per-mutant timeout: keeping --timeout",
+                cap.as_secs_f64()
+            );
+            None
+        }
+        runner::BaselineStatus::Failed { output } => {
+            warn!(
+                "the unmutated suite is not green (--no-verify-baseline): keeping the flat \
+                 --timeout. A red suite scores mutants killed that nothing detects.\n\
+                 --- test output (tail) ---\n{output}"
+            );
+            None
+        }
+    })
+}
+
+/// Longest suite the `--timeout-factor` budget can still tighten:
+/// `factor × wall + floor < timeout` ⇔ `wall < (timeout − floor) / factor`.
+/// `None` below a second: not worth a run.
+fn probe_cap(timeout_secs: u64, factor: f64) -> Option<Duration> {
+    let secs = (timeout_secs as f64 - BUDGET_FLOOR_SECS) / factor;
+    (secs >= 1.0).then(|| Duration::from_secs_f64(secs))
 }
 
 /// Fixed part of the `--timeout-factor` budget: interpreter start, imports and
@@ -3614,23 +3672,104 @@ mod tests {
         let mut cfg = base_test_config();
         let ms = vec![Arc::new(arith_mutant("return x + 0", "+", "-"))];
         cfg.verify_baseline = true;
-        let took = preflight_baseline(&cfg, &SlowGreenRunner, &ms).unwrap();
+        let took = preflight_baseline(&cfg, &mut SlowGreenRunner, &ms).unwrap();
         assert_eq!(
             took,
             Some(Duration::from_secs(5)),
             "the runner's wall, not ours"
         );
-        let err = preflight_baseline(&cfg, &RedBaselineRunner, &ms).unwrap_err();
+        let err = preflight_baseline(&cfg, &mut RedBaselineRunner, &ms).unwrap_err();
         assert!(err.to_string().contains("1 failed"), "{err}");
         assert_eq!(
-            preflight_baseline(&cfg, &RedBaselineRunner, &[]).unwrap(),
+            preflight_baseline(&cfg, &mut RedBaselineRunner, &[]).unwrap(),
             None
         );
         cfg.verify_baseline = false;
         assert_eq!(
-            preflight_baseline(&cfg, &RedBaselineRunner, &ms).unwrap(),
+            preflight_baseline(&cfg, &mut RedBaselineRunner, &ms).unwrap(),
             None
         );
+    }
+
+    /// Runner that answers its baseline with `status` and records the
+    /// baseline timeouts it was given.
+    struct ProbeRunner {
+        status: fn() -> runner::BaselineStatus,
+        timeouts: Vec<Duration>,
+        ran: bool,
+    }
+    impl Runner for ProbeRunner {
+        fn run(&self, _m: &Arc<Mutant>) -> Result<MutantOutcome> {
+            unreachable!()
+        }
+        fn baseline(&self) -> Result<runner::BaselineStatus> {
+            Ok((self.status)())
+        }
+        fn set_baseline_timeout(&mut self, t: Duration) {
+            self.timeouts.push(t);
+            self.ran = true;
+        }
+    }
+
+    #[test]
+    fn no_verify_baseline_probes_capped_and_never_fails() {
+        let ms = vec![Arc::new(arith_mutant("return x + 0", "+", "-"))];
+        let mut cfg = base_test_config();
+        cfg.verify_baseline = false;
+        cfg.timeout_secs = 30;
+        cfg.timeout_factor = Some(3.0);
+        cfg.baseline_timeout_secs = 300;
+        let probe = |cfg: &Config, status: fn() -> runner::BaselineStatus| {
+            let mut r = ProbeRunner {
+                status,
+                timeouts: Vec::new(),
+                ran: false,
+            };
+            let got = preflight_baseline(cfg, &mut r, &ms).unwrap();
+            (got, r)
+        };
+        let green = || runner::BaselineStatus::Passed {
+            wall: Duration::from_secs(2),
+        };
+        let (got, r) = probe(&cfg, green);
+        assert_eq!(
+            got,
+            Some(Duration::from_secs(2)),
+            "green probe sizes the budget"
+        );
+        // (30 − 5) / 3 ≈ 8.3 s, then restored for anything after it.
+        assert_eq!(r.timeouts.len(), 2);
+        assert!(
+            (r.timeouts[0].as_secs_f64() - 25.0 / 3.0).abs() < 1e-9,
+            "{:?}",
+            r.timeouts
+        );
+        assert_eq!(r.timeouts[1], Duration::from_secs(300));
+
+        let slow = || runner::BaselineStatus::TimedOut {
+            output: "killed".into(),
+        };
+        assert_eq!(
+            probe(&cfg, slow).0,
+            None,
+            "over the cap: flat --timeout, no error"
+        );
+        let red = || runner::BaselineStatus::Failed {
+            output: "1 failed".into(),
+        };
+        assert_eq!(probe(&cfg, red).0, None, "red: warns, no error");
+
+        // Nothing to size, or already sized: no probe.
+        for tweak in [
+            (|c: &mut Config| c.timeout_factor = None) as fn(&mut Config),
+            |c| c.baseline_secs = Some(4.0),
+            |c| c.timeout_secs = 7, // (7 − 5) / 3 < 1 s
+        ] {
+            let mut c = cfg.clone();
+            tweak(&mut c);
+            let (got, r) = probe(&c, green);
+            assert_eq!((got, r.ran), (None, false));
+        }
     }
 
     #[test]
@@ -4184,7 +4323,7 @@ mod tests {
                 private_home,
                 ..base_test_config()
             };
-            preflight_baseline(&cfg, &RedBaselineRunner, &ms)
+            preflight_baseline(&cfg, &mut RedBaselineRunner, &ms)
                 .unwrap_err()
                 .to_string()
         };
@@ -4488,7 +4627,7 @@ mod tests {
             ..base_test_config()
         };
         let msg = |cfg: &Config| {
-            preflight_baseline(cfg, &RedBaselineRunner, &ms)
+            preflight_baseline(cfg, &mut RedBaselineRunner, &ms)
                 .unwrap_err()
                 .to_string()
         };

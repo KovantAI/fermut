@@ -992,15 +992,9 @@ impl PytestRunner {
                 Ok(outcome)
             },
         )?;
-        match killed_by {
-            Some(ids)
-                if matches!(outcome, MutantOutcome::Killed { .. }) && !self.confirms(&ids) =>
-            {
-                // The kill's failure text is what the error is about.
-                let output = match &outcome {
-                    MutantOutcome::Killed { killer_output, .. } => killer_output.clone(),
-                    _ => None,
-                };
+        match (killed_by, outcome) {
+            // The kill's failure text is what the error is about.
+            (Some(ids), MutantOutcome::Killed { killer_output, .. }) if !self.confirms(&ids) => {
                 Ok(MutantOutcome::error(
                     mutant.clone(),
                     format!(
@@ -1009,9 +1003,9 @@ impl PytestRunner {
                         ids.join(" ")
                     ),
                 )
-                .with_output(output))
+                .with_output(killer_output))
             }
-            _ => Ok(outcome),
+            (_, outcome) => Ok(outcome),
         }
     }
 
@@ -2185,6 +2179,49 @@ mod tests {
         );
         assert!(matches!(o, MutantOutcome::Killed { .. }), "{o:?}");
         assert_eq!(runs, 4, "two mutant runs, the check and its retry");
+    }
+
+    /// `--keep-output` puts an errored run's captured stdout and logged
+    /// stderr on the outcome; without it the output is dropped.
+    #[cfg(unix)]
+    #[test]
+    fn keep_output_attaches_an_errored_runs_output() {
+        use std::os::unix::fs::PermissionsExt;
+        let run = |keep: bool| {
+            let tmp = tempfile::tempdir().unwrap();
+            let proj = tmp.path().join("proj");
+            std::fs::create_dir_all(proj.join("tests")).unwrap();
+            std::fs::write(proj.join("pyproject.toml"), "").unwrap();
+            let py = tmp.path().join("python");
+            std::fs::write(
+                &py,
+                "#!/bin/sh\necho on-stdout\necho 'INTERNALERROR> boom' >&2\nexit 3\n",
+            )
+            .unwrap();
+            std::fs::set_permissions(&py, std::fs::Permissions::from_mode(0o755)).unwrap();
+            let mut r = runner(false, breadth_ctx(&proj));
+            r.tests = proj.join("tests");
+            r.python = Some(py);
+            r.keep_output = keep;
+            let ids = ["tests/t.py::a".to_string(), "tests/t.py::b".to_string()];
+            let m = Arc::new(mutant_in(&proj));
+            r.run_tests(&m, &ids).unwrap().unwrap()
+        };
+        let o = run(true);
+        let MutantOutcome::Error {
+            output: Some(out), ..
+        } = &o
+        else {
+            panic!("{o:?}")
+        };
+        assert!(
+            out.contains("on-stdout") && out.ends_with("INTERNALERROR> boom"),
+            "{out}"
+        );
+        assert!(
+            matches!(run(false), MutantOutcome::Error { output: None, .. }),
+            "dropped without --keep-output"
+        );
     }
 
     /// A survivor's delta runs exactly the given tests, not the coverage

@@ -1,0 +1,1081 @@
+{
+ "pyjwt": {
+  "fermut_gen": 6104,
+  "mutmut_total": 1575,
+  "by_kind": {
+   "replace-with-None": [
+    521,
+    7
+   ],
+   "deletion (arg/element)": [
+    259,
+    0
+   ],
+   "None-replaced": [
+    12,
+    0
+   ],
+   "string-sentinel (XX-wrap)": [
+    245,
+    4
+   ],
+   "string case-swap (UPPER)": [
+    209,
+    10
+   ],
+   "bool-op (and/or)": [
+    27,
+    0
+   ],
+   "other ('='->'!')": [
+    16,
+    0
+   ],
+   "string case-swap (lower)": [
+    97,
+    5
+   ],
+   "break/continue": [
+    2,
+    0
+   ],
+   "number-mutate": [
+    38,
+    0
+   ],
+   "arith/bit-op": [
+    16,
+    0
+   ],
+   "other ('Fals'->'Non')": [
+    14,
+    0
+   ],
+   "bool-literal (True/False)": [
+    50,
+    0
+   ],
+   "other ('curve.key_siz'->'Non')": [
+    2,
+    0
+   ],
+   "other ('!'->'=')": [
+    7,
+    0
+   ],
+   "other ('False'->'),')": [
+    2,
+    0
+   ],
+   "other ('Tru'->'Non')": [
+    8,
+    0
+   ],
+   "other ('Expecting a dict object, as JWT only supports'->'XXExpecting a dict object, as JWT only supports XX')": [
+    1,
+    0
+   ],
+   "other ('json_encoder=json_encoder,'->')')": [
+    1,
+    0
+   ],
+   "other ('sort_headers=sort_headers,'->')')": [
+    1,
+    0
+   ],
+   "other ('cls=json_encoder,'->').encode(\"utf-8\")')": [
+    1,
+    0
+   ],
+   "string-mutate": [
+    5,
+    0
+   ],
+   "other ('stacklevel=2,'->')')": [
+    5,
+    0
+   ],
+   "other ('passing additional kwargs to decode_complete() is deprecated'->'XXpassing additional kwargs to decode_complete() is deprecated XX')": [
+    2,
+    0
+   ],
+   "other ('and will be removed in pyjwt version 3.'->'XXand will be removed in pyjwt version 3. XX')": [
+    4,
+    4
+   ],
+   "other ('The `verify` argument to `decode` does nothing in PyJWT 2.0 and newer.'->'XXThe `verify` argument to `decode` does nothing in PyJWT 2.0 and newer. XX')": [
+    1,
+    0
+   ],
+   "other ('The equivalent is setting `verify_signature` to False in the `options` dictionary.'->'XXThe equivalent is setting `verify_signature` to False in the `options` dictionary. XX')": [
+    1,
+    1
+   ],
+   "other ('detached_payload=detached_payload,'->')')": [
+    1,
+    0
+   ],
+   "other ('audienc'->'Non')": [
+    3,
+    0
+   ],
+   "other ('subject=subject,'->')')": [
+    1,
+    0
+   ],
+   "other ('passing additional kwargs to decode() is deprecated'->'XXpassing additional kwargs to decode() is deprecated XX')": [
+    2,
+    0
+   ],
+   "other ('leeway=leeway,'->')')": [
+    1,
+    0
+   ],
+   "other ('aud not in audience_claims for aud in audienc'->'Non')": [
+    1,
+    0
+   ],
+   "other ('SECP521R1'->'),  # Backward compat for #219 fix')": [
+    1,
+    0
+   ],
+   "other ('should not be used as an HMAC secret.'->'XX should not be used as an HMAC secret.XX')": [
+    1,
+    1
+   ],
+   "other ('l'->'r')": [
+    1,
+    0
+   ],
+   "other ('The specified key looks like a JWK and should not be'->'XXThe specified key looks like a JWK and should not be XX')": [
+    1,
+    0
+   ],
+   "other ('used directly as an HMAC secret. Load it via'->'XXused directly as an HMAC secret. Load it via XX')": [
+    1,
+    1
+   ],
+   "other ('self.hash_alg().digest_siz'->'Non')": [
+    1,
+    0
+   ],
+   "other ('upp'->'low')": [
+    1,
+    0
+   ],
+   "other ('low'->'upp')": [
+    1,
+    0
+   ],
+   "other ('context=self.ssl_context'->') as response:')": [
+    1,
+    0
+   ],
+   "other ('respons'->'Non')": [
+    1,
+    0
+   ],
+   "other ('because it is not registered.'->'XX because it is not registered.XX')": [
+    1,
+    1
+   ],
+   "other ('key.algorithm_nam'->'Non')": [
+    2,
+    0
+   ],
+   "other ('sort_keys=sort_headers'->').encode()')": [
+    1,
+    0
+   ],
+   "other ('signatur'->'Non')": [
+    3,
+    0
+   ],
+   "other ('options=merged_options,'->')')": [
+    1,
+    0
+   ],
+   "other ('detached_payload=detached_payload'->')')": [
+    1,
+    0
+   ]
+  },
+  "true_holes": 34,
+  "shared_exec": 384,
+  "detection_loss": 0,
+  "detection_loss_text_match": 0,
+  "unpinned": 0,
+  "detection_loss_rows": []
+ },
+ "markupsafe": {
+  "fermut_gen": 1038,
+  "mutmut_total": 247,
+  "by_kind": {
+   "replace-with-None": [
+    90,
+    0
+   ],
+   "deletion (arg/element)": [
+    58,
+    0
+   ],
+   "string-sentinel (XX-wrap)": [
+    24,
+    0
+   ],
+   "string case-swap (UPPER)": [
+    17,
+    4
+   ],
+   "bool-op (and/or)": [
+    3,
+    0
+   ],
+   "other ('valu'->'Non')": [
+    14,
+    0
+   ],
+   "other ('_MarkupEscapeHelper(x, self.escape) for x in valu'->'Non')": [
+    1,
+    0
+   ],
+   "other ('self.escap'->'Non')": [
+    6,
+    0
+   ],
+   "bool-literal (True/False)": [
+    1,
+    0
+   ],
+   "other ('!'->'=')": [
+    2,
+    0
+   ],
+   "arith/bit-op": [
+    6,
+    0
+   ],
+   "number-mutate": [
+    7,
+    0
+   ],
+   "other ('='->'!')": [
+    3,
+    0
+   ],
+   "break/continue": [
+    2,
+    0
+   ],
+   "string case-swap (lower)": [
+    4,
+    2
+   ],
+   "other ('escap'->'Non')": [
+    2,
+    2
+   ],
+   "other ('define __html_format__. A class that defines __html__ must define'->'XX define __html_format__. A class that defines __html__ must defineXX')": [
+    1,
+    1
+   ],
+   "other ('__html_format__ to work with format specifiers.'->'XX __html_format__ to work with format specifiers.XX')": [
+    1,
+    1
+   ],
+   "string-mutate": [
+    1,
+    0
+   ],
+   "other ('stacklevel=2,'->')')": [
+    1,
+    0
+   ],
+   "other ('MarkupSafe 3.1. Use feature detection, or'->'XX MarkupSafe 3.1. Use feature detection, orXX')": [
+    1,
+    1
+   ],
+   "other ('`importlib.metadata.version(\"markupsafe\")`, instead.'->'XX `importlib.metadata.version(\"markupsafe\")`, instead.XX')": [
+    1,
+    1
+   ],
+   "other ('nam'->'Non')": [
+    1,
+    0
+   ]
+  },
+  "true_holes": 12,
+  "shared_exec": 58,
+  "detection_loss": 1,
+  "detection_loss_text_match": 0,
+  "unpinned": 0,
+  "detection_loss_rows": [
+   "src/markupsafe/__init__.py:184 self, /, keepends: bool = False -> self, /, keepends: bool = True"
+  ]
+ },
+ "more-itertools": {
+  "fermut_gen": 8585,
+  "mutmut_total": 3512,
+  "by_kind": {
+   "bool-literal (True/False)": [
+    55,
+    0
+   ],
+   "replace-with-None": [
+    1432,
+    2
+   ],
+   "deletion (arg/element)": [
+    910,
+    0
+   ],
+   "other ('tak'->'Non')": [
+    1,
+    0
+   ],
+   "other ('iterabl'->'Non')": [
+    112,
+    0
+   ],
+   "string-sentinel (XX-wrap)": [
+    66,
+    5
+   ],
+   "string case-swap (lower)": [
+    20,
+    4
+   ],
+   "string case-swap (UPPER)": [
+    76,
+    6
+   ],
+   "other ('!'->'=')": [
+    7,
+    0
+   ],
+   "other ('first() was called on an empty iterable, and no'->'XXfirst() was called on an empty iterable, and no XX')": [
+    1,
+    0
+   ],
+   "arith/bit-op": [
+    271,
+    0
+   ],
+   "number-mutate": [
+    327,
+    0
+   ],
+   "bool-op (and/or)": [
+    38,
+    0
+   ],
+   "other ('0x030800F0'->'50856177')": [
+    1,
+    0
+   ],
+   "other ('last() was called on an empty iterable, and no default was'->'XXlast() was called on an empty iterable, and no default was XX')": [
+    1,
+    0
+   ],
+   "other ('maxsiz'->'Non')": [
+    1,
+    0
+   ],
+   "other ('self._cach'->'Non')": [
+    2,
+    0
+   ],
+   "break/continue": [
+    21,
+    0
+   ],
+   "other ('first_valu'->'Non')": [
+    2,
+    0
+   ],
+   "other ('second_valu'->'Non')": [
+    2,
+    0
+   ],
+   "other ('Expected exactly one item in iterable, but got {!r}, {!r},'->'XXExpected exactly one item in iterable, but got {!r}, {!r}, XX')": [
+    2,
+    0
+   ],
+   "other (\"'Too few items in iterable (got {})'.format(item_count),\"->')')": [
+    1,
+    0
+   ],
+   "other (\"'Too many items in iterable (got at least {})'.format(item_count),\"->')')": [
+    1,
+    0
+   ],
+   "other ('Tru'->'Non')": [
+    8,
+    0
+   ],
+   "other ('Fals'->'Non')": [
+    4,
+    0
+   ],
+   "other ('siz'->'Non')": [
+    2,
+    0
+   ],
+   "other ('='->'!')": [
+    58,
+    0
+   ],
+   "None-replaced": [
+    25,
+    0
+   ],
+   "other ('dequ'->'Non')": [
+    1,
+    0
+   ],
+   "other ('valu'->'Non')": [
+    6,
+    0
+   ],
+   "other ('item_valu'->'Non')": [
+    2,
+    0
+   ],
+   "other ('Iterable lengths could not be determined automatically.'->'XXIterable lengths could not be determined automatically. XX')": [
+    1,
+    0
+   ],
+   "other ('reverse=True'->')')": [
+    1,
+    0
+   ],
+   "other ('nod'->'Non')": [
+    1,
+    0
+   ],
+   "other ('chunk_siz'->'Non')": [
+    1,
+    0
+   ],
+   "other ('fillvalu'->'Non')": [
+    5,
+    0
+   ],
+   "other ('fillvalue=fillvalue'->')')": [
+    1,
+    0
+   ],
+   "other ('0x30A00A6'->'50987175')": [
+    1,
+    0
+   ],
+   "other ('('->'None,')": [
+    1,
+    0
+   ],
+   "other ('DeprecationWarning,'->')')": [
+    1,
+    0
+   ],
+   "other ('zip_equal will be removed in a future version of'->'XXzip_equal will be removed in a future version of XX')": [
+    1,
+    0
+   ],
+   "other ('more-itertools. Use the builtin zip function with'->'XXmore-itertools. Use the builtin zip function with XX')": [
+    1,
+    1
+   ],
+   "other ('Fals'->'Tru')": [
+    4,
+    0
+   ],
+   "other ('revers'->'Non')": [
+    2,
+    0
+   ],
+   "other ('[False] * distanc'->'Non')": [
+    1,
+    0
+   ],
+   "other ('predicat'->'Non')": [
+    1,
+    0
+   ],
+   "other ('numeric_range expected at least'->'XXnumeric_range expected at least XX')": [
+    1,
+    0
+   ],
+   "other ('numeric_range expected at most'->'XXnumeric_range expected at most XX')": [
+    1,
+    0
+   ],
+   "other ('numeric range indices must be'->'XXnumeric range indices must be XX')": [
+    1,
+    0
+   ],
+   "other ('-self._step'->')')": [
+    1,
+    0
+   ],
+   "other ('self._start - valu'->'Non')": [
+    1,
+    0
+   ],
+   "other ('window_siz'->'Non')": [
+    3,
+    0
+   ],
+   "other ('self._iterabl'->'Non')": [
+    3,
+    0
+   ],
+   "other ('cach'->'Non')": [
+    2,
+    0
+   ],
+   "other ('key=lambda x: x[0] - ordering(x[1])'->'):')": [
+    1,
+    0
+   ],
+   "other ('self._sourc'->'Non')": [
+    1,
+    0
+   ],
+   "other ('set_partitions_helper(L, k),'->')')": [
+    2,
+    0
+   ],
+   "other ('to_cach'->'Non')": [
+    1,
+    0
+   ],
+   "other ('key=itemgetter(1),'->')')": [
+    1,
+    0
+   ],
+   "other ('compar'->'Non')": [
+    1,
+    0
+   ],
+   "other ('**{self._callback_kwd: callback}'->')')": [
+    1,
+    0
+   ],
+   "other ('tupl'->'Non')": [
+    1,
+    0
+   ],
+   "other ('num_full * full_siz'->'Non')": [
+    1,
+    0
+   ],
+   "other ('full_siz'->'Non')": [
+    1,
+    0
+   ],
+   "other ('partial_siz'->'Non')": [
+    1,
+    0
+   ],
+   "other ('[None] * siz'->'Non')": [
+    1,
+    0
+   ],
+   "other ('(iterable_or_value, *others) if others else iterable_or_valu'->'Non')": [
+    1,
+    0
+   ],
+   "other ('`minmax()` argument is an empty iterable.'->'XX`minmax()` argument is an empty iterable. XX')": [
+    1,
+    0
+   ],
+   "other ('item_len + batch_size > max_siz'->'Non')": [
+    1,
+    0
+   ],
+   "other ('n=len(ys),'->')')": [
+    1,
+    0
+   ],
+   "other ('num_activ'->'Non')": [
+    1,
+    0
+   ],
+   "other ('slic'->'Non')": [
+    1,
+    0
+   ],
+   "other ('convolv'->'Non')": [
+    1,
+    0
+   ]
+  },
+  "true_holes": 18,
+  "shared_exec": 1748,
+  "detection_loss": 0,
+  "detection_loss_text_match": 0,
+  "unpinned": 0,
+  "detection_loss_rows": []
+ },
+ "typer": {
+  "fermut_gen": 5983,
+  "mutmut_total": 1832,
+  "by_kind": {
+   "replace-with-None": [
+    854,
+    4
+   ],
+   "number-mutate": [
+    47,
+    0
+   ],
+   "string-sentinel (XX-wrap)": [
+    83,
+    0
+   ],
+   "other ('='->'!')": [
+    24,
+    0
+   ],
+   "deletion (arg/element)": [
+    327,
+    0
+   ],
+   "string-mutate": [
+    1,
+    0
+   ],
+   "other ('stacklevel=2,'->')')": [
+    1,
+    0
+   ],
+   "other (\"In Typer, only the parameter 'autocompletion' is supported.\"->\"XXIn Typer, only the parameter 'autocompletion' is supported. XX\")": [
+    1,
+    0
+   ],
+   "string case-swap (lower)": [
+    26,
+    0
+   ],
+   "string case-swap (UPPER)": [
+    58,
+    1
+   ],
+   "other (\"The support for 'shell_complete' is deprecated and will be removed in upcoming versions.\"->\"XXThe support for 'shell_complete' is deprecated and will be removed in upcoming versions. XX\")": [
+    1,
+    0
+   ],
+   "other ('incomplet'->'Non')": [
+    3,
+    0
+   ],
+   "other (','->'XX, XX')": [
+    4,
+    0
+   ],
+   "other ('default_value=d'->')')": [
+    1,
+    0
+   ],
+   "other ('default_value.valu'->'Non')": [
+    1,
+    0
+   ],
+   "other ('default_valu'->'Non')": [
+    10,
+    0
+   ],
+   "bool-op (and/or)": [
+    73,
+    0
+   ],
+   "other ('Tru'->'Non')": [
+    9,
+    0
+   ],
+   "bool-literal (True/False)": [
+    68,
+    0
+   ],
+   "other ('Fals'->'Non')": [
+    7,
+    0
+   ],
+   "other ('prog_nam'->'Non')": [
+    7,
+    0
+   ],
+   "other ('e.exit_cod'->'Non')": [
+    2,
+    0
+   ],
+   "other ('typ'->'Non')": [
+    2,
+    0
+   ],
+   "other ('expose_valu'->'Non')": [
+    2,
+    0
+   ],
+   "other ('shell_complet'->'Non')": [
+    2,
+    0
+   ],
+   "other ('shell_complete=shell_complete,'->')')": [
+    2,
+    0
+   ],
+   "other ('default_value=default_value,'->')')": [
+    4,
+    0
+   ],
+   "other (';'->'XX; XX')": [
+    3,
+    0
+   ],
+   "None-replaced": [
+    25,
+    0
+   ],
+   "other ('upp'->'low')": [
+    4,
+    0
+   ],
+   "arith/bit-op": [
+    8,
+    0
+   ],
+   "other ('!'->'=')": [
+    4,
+    0
+   ],
+   "other ('valu'->'Non')": [
+    8,
+    0
+   ],
+   "other ('low'->'upp')": [
+    3,
+    0
+   ],
+   "other ('self.nam'->'Non')": [
+    5,
+    0
+   ],
+   "other ('multipl'->'Non')": [
+    1,
+    0
+   ],
+   "other ('r'->'l')": [
+    2,
+    0
+   ],
+   "other ('l'->'r')": [
+    2,
+    0
+   ],
+   "other ('same flag for true/false.'->'XX same flag for true/false.XX')": [
+    1,
+    1
+   ],
+   "other ('const=True'->')')": [
+    1,
+    0
+   ],
+   "other ('const=False,'->')')": [
+    1,
+    0
+   ],
+   "other ('self._depr_flag_valu'->'Non')": [
+    1,
+    0
+   ],
+   "other ('const=self._depr_flag_value,'->')')": [
+    1,
+    0
+   ],
+   "other ('nargs=self.nargs,'->')')": [
+    1,
+    0
+   ],
+   "other ('self.typ'->'Non')": [
+    1,
+    0
+   ],
+   "other ('**prompt_kwargs,'->')')": [
+    1,
+    1
+   ],
+   "other ('/'->'XX / XX')": [
+    1,
+    0
+   ],
+   "other ('nam'->'Non')": [
+    9,
+    0
+   ],
+   "other ('deprecated=deprecated,'->')')": [
+    2,
+    0
+   ],
+   "other ('rich_markup_mod'->'Non')": [
+    7,
+    3
+   ],
+   "other ('complete_var=complete_var'->')')": [
+    2,
+    0
+   ],
+   "other ('standalone_mod'->'Non')": [
+    2,
+    0
+   ],
+   "other ('self.rich_markup_mod'->'Non')": [
+    5,
+    0
+   ],
+   "other ('**extra,'->')')": [
+    2,
+    2
+   ],
+   "other ('markup_mode=self.rich_markup_mode,'->')')": [
+    2,
+    0
+   ],
+   "other ('name or cmd.nam'->'Non')": [
+    1,
+    0
+   ],
+   "other ('cmd_nam'->'Non')": [
+    8,
+    0
+   ],
+   "break/continue": [
+    6,
+    0
+   ],
+   "other ('original_cmd_nam'->'Non')": [
+    1,
+    0
+   ],
+   "other ('pretty_exceptions_enabl'->'Non')": [
+    1,
+    0
+   ],
+   "other ('('->'None,')": [
+    3,
+    3
+   ],
+   "other ('rich_help_panel=rich_help_panel,'->')')": [
+    3,
+    0
+   ],
+   "other ('typer_instanc'->'Non')": [
+    3,
+    0
+   ],
+   "other ('_typer_developer_exception_attr_nam'->'Non')": [
+    1,
+    0
+   ],
+   "other ('DeveloperExceptionConfig('->'None,')": [
+    1,
+    0
+   ],
+   "other ('DeveloperExceptionConfig('->')')": [
+    1,
+    0
+   ],
+   "other ('self.pretty_exceptions_enabl'->'Non')": [
+    1,
+    0
+   ],
+   "other ('pretty_exceptions_short=self.pretty_exceptions_short'->')')": [
+    1,
+    0
+   ],
+   "other ('typer_instance.rich_markup_mod'->'Non')": [
+    2,
+    0
+   ],
+   "other ('suggest_commands=typer_instance.suggest_commands,'->')')": [
+    1,
+    0
+   ],
+   "other ('rich_markup_mode=typer_instance.rich_markup_mode,'->')')": [
+    1,
+    0
+   ],
+   "other ('name,'->')')": [
+    2,
+    0
+   ],
+   "other ('callback_valu'->'Non')": [
+    1,
+    0
+   ],
+   "other ('instance_valu'->'Non')": [
+    1,
+    0
+   ],
+   "other ('value.valu'->'Non')": [
+    1,
+    0
+   ],
+   "other ('rich_markup_mode=rich_markup_mode,'->')')": [
+    1,
+    0
+   ],
+   "other ('suggest_commands=suggest_commands,'->')')": [
+    2,
+    0
+   ],
+   "other ('stacklevel=5,'->')')": [
+    1,
+    0
+   ],
+   "other ('get_callback('->'None,')": [
+    2,
+    0
+   ],
+   "other ('context_param_nam'->'Non')": [
+    2,
+    0
+   ],
+   "other ('pretty_exceptions_short=pretty_exceptions_short'->')')": [
+    2,
+    0
+   ],
+   "other ('param_nam'->'Non')": [
+    4,
+    0
+   ],
+   "other ('rich_help_panel=command_info.rich_help_panel,'->')')": [
+    1,
+    0
+   ],
+   "other ('val.valu'->'Non')": [
+    1,
+    0
+   ],
+   "other ('clamp=parameter_info.clamp,'->')')": [
+    1,
+    0
+   ],
+   "other ('parameter_info.writabl'->'Non')": [
+    1,
+    0
+   ],
+   "other ('parameter_info.readabl'->'Non')": [
+    1,
+    0
+   ],
+   "other ('parameter_info.path_typ'->'Non')": [
+    1,
+    0
+   ],
+   "other ('path_type=parameter_info.path_type,'->')')": [
+    1,
+    0
+   ],
+   "other ('FileTextWrit'->'Non')": [
+    1,
+    0
+   ],
+   "other ('atomic=parameter_info.atomic,'->')')": [
+    4,
+    0
+   ],
+   "other ('FileBinaryWrit'->'Non')": [
+    1,
+    0
+   ],
+   "other ('parameter_info.case_sensitiv'->'Non')": [
+    2,
+    0
+   ],
+   "other ('case_sensitive=parameter_info.case_sensitive,'->')')": [
+    2,
+    0
+   ],
+   "other ('class_or_tupl'->'Non')": [
+    1,
+    0
+   ],
+   "other ('main_typ'->'Non')": [
+    9,
+    0
+   ],
+   "other ('tupl'->'Non')": [
+    1,
+    0
+   ],
+   "other ('parameter_info=parameter_info'->')')": [
+    1,
+    0
+   ],
+   "other ('default_value=default_value'->')')": [
+    1,
+    0
+   ],
+   "other ('param.nam'->'Non')": [
+    1,
+    0
+   ],
+   "other ('parameter_typ'->'Non')": [
+    2,
+    0
+   ],
+   "other ('get_param_callback('->'None,')": [
+    2,
+    0
+   ],
+   "other ('parameter_info.expose_valu'->'Non')": [
+    2,
+    0
+   ],
+   "other ('parameter_info.shell_complet'->'Non')": [
+    2,
+    0
+   ],
+   "other ('rich_help_panel=parameter_info.rich_help_panel'->')')": [
+    2,
+    0
+   ],
+   "other ('convertor=convertor'->'),')": [
+    2,
+    0
+   ],
+   "other ('use_valu'->'Non')": [
+    1,
+    0
+   ],
+   "other ('param_sig.nam'->'Non')": [
+    6,
+    0
+   ],
+   "other ('stderr=subprocess.STDOUT'->').wait()')": [
+    1,
+    0
+   ],
+   "other ('stderr=subprocess.STDOUT'->')')": [
+    1,
+    0
+   ],
+   "other ('locat'->'Non')": [
+    1,
+    0
+   ]
+  },
+  "true_holes": 15,
+  "shared_exec": 829,
+  "detection_loss": 4,
+  "detection_loss_text_match": 0,
+  "unpinned": 0,
+  "detection_loss_rows": [
+   "typer/core.py:578 name = possible_names[0][1].replace(\"-\", \"_\").lower() -> name = possible_names[0][1].replace(\"-\", \"XX_XX\").lower()",
+   "typer/core.py:948 self, ctx_args=ctx_args, prog_name=prog_name, complete_var=complete_var -> self, ctx_args=ctx_args, prog_name=prog_name, complete_var=None",
+   "typer/main.py:1776 shell_complete=parameter_info.shell_complete, -> shell_complete=None,",
+   "typer/main.py:1777 autocompletion=get_param_completion(parameter_info.autocompletion), -> autocompletion=get_param_completion(None),"
+  ]
+ }
+}

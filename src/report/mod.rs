@@ -966,6 +966,9 @@ mod tests {
                 ..
             }
         ));
+        // Only an error carries it.
+        let s = MutantOutcome::survived(make_mutant()).with_output(Some("x".into()));
+        assert!(serde_json::to_value(&s).unwrap().get("output").is_none());
     }
 
     #[test]

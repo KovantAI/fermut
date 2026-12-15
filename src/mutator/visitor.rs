@@ -44,6 +44,7 @@ pub fn collect(path: &Path, source: &str) -> Result<Vec<Mutant>> {
         ignores,
         annotation_ranges: Vec::new(),
         stmt_line: 0,
+        body_line: 0,
         truth_positions: HashSet::new(),
         identity_operands: HashSet::new(),
     };
@@ -165,6 +166,9 @@ struct Collector<'a> {
     /// so coverage lookups can fall back to the line coverage.py actually
     /// attributes execution to — see `Mutant::stmt_line`.
     stmt_line: u32,
+    /// While visiting a function's header (decorators, defaults, annotations):
+    /// the first line of its body, else `0`. See `Mutant::body_line`.
+    body_line: u32,
     /// Ranges of expressions whose value is used only for its truth (`if`/
     /// `while`/`assert` tests, ternary tests, `not` operands, comprehension
     /// `if`s, match guards, and the operands of a `BoolOp` that is itself in
@@ -292,6 +296,7 @@ impl<'a> Collector<'a> {
             } else {
                 self.stmt_line
             },
+            body_line: self.body_line,
             site,
         });
     }
@@ -1096,6 +1101,7 @@ impl<'ast, 'a> SourceOrderVisitor<'ast> for Collector<'a> {
         // Innermost enclosing statement wins, and is restored on the way out,
         // so a nested body's mutants do not inherit the outer statement's head.
         let outer_stmt_line = self.stmt_line;
+        let outer_body_line = std::mem::take(&mut self.body_line);
         self.stmt_line = self.line_of(stmt.range());
         self.mark_truth_positions_stmt(stmt);
         match stmt {
@@ -1107,6 +1113,13 @@ impl<'ast, 'a> SourceOrderVisitor<'ast> for Collector<'a> {
             Stmt::While(s) => self.handle_not_insertion(s.test.range()),
             Stmt::Assert(s) => self.handle_not_insertion(s.test.range()),
             Stmt::FunctionDef(f) => {
+                // Header mutants (here and in the walk below, before the body's
+                // own statements reset it) take their tests from the body.
+                self.body_line = f
+                    .body
+                    .iter()
+                    .find(|s| !is_bare_literal_stmt(s))
+                    .map_or(0, |s| self.line_of(s.range()));
                 self.handle_decorators(&f.decorator_list);
                 self.handle_param_defaults(&f.parameters);
                 self.handle_param_annotations(&f.parameters, f.returns.as_deref());
@@ -1150,6 +1163,7 @@ impl<'ast, 'a> SourceOrderVisitor<'ast> for Collector<'a> {
         }
         walk_stmt(self, stmt);
         self.stmt_line = outer_stmt_line;
+        self.body_line = outer_body_line;
     }
 
     fn visit_expr(&mut self, expr: &'ast Expr) {
@@ -1692,6 +1706,30 @@ def f(brand, color, origin, a, b, c, xs, n, d):
         assert!(contains("if x:\n    pass\n", Operator::NotInsertion));
         assert!(contains("while x:\n    pass\n", Operator::NotInsertion));
         assert!(contains("assert x\n", Operator::NotInsertion));
+    }
+
+    #[test]
+    fn header_mutants_point_at_the_function_body() {
+        let src = "@trace\n\
+                   def f(x=5, *, flag: bool = False) -> int:\n\
+                   \x20   \"\"\"Doc.\"\"\"\n\
+                   \x20   def g(y=1):\n\
+                   \x20       return y + 1\n\
+                   \x20   return x + 1\n";
+        let ms = collect(Path::new("m.py"), src).unwrap();
+        let body = |op: Operator| -> Vec<u32> {
+            ms.iter()
+                .filter(|m| m.operator == op)
+                .map(|m| m.body_line)
+                .collect()
+        };
+        // Header of f: decorator, defaults. Line 4 = `def g`, f's first
+        // statement after the docstring.
+        assert_eq!(body(Operator::RemoveDecorator), vec![4]);
+        let defaults: Vec<u32> = body(Operator::DefaultArgToNone);
+        assert_eq!(defaults, vec![4, 4, 5], "f's two defaults, then g's");
+        // Body mutants (`+` in both returns) carry none.
+        assert_eq!(body(Operator::ArithOpSwap), vec![0, 0]);
     }
 
     #[test]

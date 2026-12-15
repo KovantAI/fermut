@@ -28,6 +28,13 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
   installing the latest: the job holds `GH_TOKEN`.
 
 ### Fixed
+- Mutants in a function's header (a parameter default, a decorator, an
+  annotation) now run against the tests that call the function. That code
+  runs once, at import, so per-test coverage credited its line only to
+  import-time contexts, and fermut ran almost no tests on them: they
+  survived even when the suite kills them. markupsafe `__init__.py`: 9 such
+  survivors now killed (e.g. `splitlines(keepends=False)` `False → True`,
+  `@`-decorator removal), score 62.9% → 67.3%, no verdict went the other way.
 - The GitHub Actions cut `report.md` in the job summary to stay under
   GitHub's 1 MiB step-summary limit. A larger summary was dropped whole,
   so big runs showed no summary at all. The full report stays in the

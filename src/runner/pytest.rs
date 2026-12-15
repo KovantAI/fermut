@@ -1809,6 +1809,7 @@ mod tests {
             replacement: "-".into(),
             line: 1,
             stmt_line: 1,
+            body_line: 0,
             site: None,
         }
     }
@@ -1856,6 +1857,7 @@ mod tests {
         let m = Arc::new(Mutant {
             line: 2,
             stmt_line: 2,
+            body_line: 0,
             ..mutant_in(tmp.path())
         });
         let recorded = ctx.tests_for_mutant(&m).map(<[String]>::to_vec);

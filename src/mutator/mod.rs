@@ -53,6 +53,14 @@ pub struct Mutant {
     /// by an older version), which disables the fallback.
     #[serde(default)]
     pub stmt_line: u32,
+    /// For a mutant in a function's header (a decorator, a parameter default,
+    /// an annotation): the first line of the function's body, else `0`. The
+    /// header runs once, at import, so its own line's coverage names only
+    /// import-time contexts; the tests that call the function, where the
+    /// mutant shows, cover the body. Coverage lookups prefer this line; see
+    /// [`crate::filter::coverage::CoverageContexts::tests_for_mutant`].
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub body_line: u32,
     /// Region-model tag for mutants of a predicate site the static
     /// subsumption model covers (single-op ordering compare, 2-operand
     /// `and`/`or` in truth position). `None` everywhere else. See
@@ -72,6 +80,10 @@ pub struct SiteTag {
     pub mask: region::DiffMask,
     /// In the site's minimal (dominator) set: no sibling candidate subsumes it.
     pub minimal: bool,
+}
+
+fn is_zero(n: &u32) -> bool {
+    *n == 0
 }
 
 impl Mutant {
@@ -107,6 +119,7 @@ mod tests {
             replacement: "<".into(),
             line: 14,
             stmt_line: 14,
+            body_line: 0,
             site: None,
         }
     }

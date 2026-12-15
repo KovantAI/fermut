@@ -1003,6 +1003,7 @@ mod tests {
             replacement: ">".into(),
             line,
             stmt_line: line,
+            body_line: 0,
             site: None,
         }
     }

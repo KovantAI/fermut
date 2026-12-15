@@ -364,6 +364,7 @@ mod chain_order_tests {
             tests: None,
             jobs: None,
             timeout_secs: 30,
+            timeout_explicit: false,
             ty_filter: false,
             ruff_filter: false,
             tce: false,

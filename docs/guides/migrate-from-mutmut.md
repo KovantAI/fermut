@@ -373,7 +373,7 @@ Both tools count a timeout as detected, but they score different mutants:
 | Mutants that don't type-check | tested, unless you set `type_check_command` | skipped by the built-in `ty` filter (on by default) |
 | Provably equivalent survivors | counted as survivors | marked `equivalent` and left out of the score ([Equivalent mutants](equivalent-mutants.md)) |
 | Operators | its own set | a different default set; `--parity` adds operators that cover ~99% of the lines mutmut mutates ([parity](../reference/parity.md)) |
-| Timeout per mutant | (the covering tests' time + `timeout_constant`) × `timeout_multiplier` (default 15) | `min(--timeout, 3 × baseline + 5 s)` ([Timeout budgets](../reference/cli/run.md#timeout-budgets)) |
+| Timeout per mutant | (the covering tests' time + `timeout_constant`) × `timeout_multiplier` (default 15) | `3 × baseline + 5 s` (capped at an explicit `--timeout`) ([Timeout budgets](../reference/cli/run.md#timeout-budgets)) |
 
 So on a project with untested code, fermut's score is usually higher than
 mutmut's on the same tests. The formula is in

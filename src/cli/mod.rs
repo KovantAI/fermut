@@ -171,7 +171,8 @@ pub(crate) struct RunConfigArgs {
     #[arg(long)]
     pub jobs: Option<usize>,
 
-    /// Per-mutant pytest timeout, in seconds.
+    /// Per-mutant pytest timeout, in seconds. Set explicitly, it also caps
+    /// `--timeout-factor` budgets, extensions included.
     #[arg(long)]
     pub timeout: Option<u64>,
 
@@ -378,11 +379,12 @@ pub(crate) struct RunConfigArgs {
     pub max_time: Option<u64>,
 
     /// Size each mutant's timeout from the baseline run instead of using the
-    /// flat `--timeout`: `min(--timeout, FACTOR × baseline wall + 5 s)`. Hung
-    /// mutants then stop in seconds. Needs the baseline, or `--baseline-secs`
-    /// with `--no-verify-baseline`. A mutant that only slows the suite down past
-    /// the budget counts as timed out (detected). Default 3; at least 2, or 0
-    /// for the flat `--timeout`.
+    /// flat `--timeout`: `FACTOR × baseline wall + 5 s`, capped at an explicit
+    /// `--timeout`, else at `--baseline-timeout`. Hung mutants then stop in
+    /// seconds. Needs the baseline, or `--baseline-secs` with
+    /// `--no-verify-baseline`. A run still making progress at the deadline is
+    /// given more time, once. Default 3; at least 2, or 0 for the flat
+    /// `--timeout`.
     #[arg(long, value_name = "FACTOR")]
     pub timeout_factor: Option<f64>,
 

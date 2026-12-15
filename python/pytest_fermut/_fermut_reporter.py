@@ -24,7 +24,8 @@ several pytest sessions that append to the same file):
   imports the package under test; ``project`` as for ``config_error``
 - ``{"ev":"deselect","nodeid":...}`` -- a test was deselected (``--deselect``,
   ``-k``, ``-m``, or a plugin calling ``pytest_deselected``)
-- ``{"ev":"begin","nodeid":...}`` -- a test started
+- ``{"ev":"begin","nodeid":...,"t":...}`` -- a test started (``t``: Unix
+  time, so a timed-out run tells a hang from a slow run)
 - ``{"ev":"test","nodeid":...,"when":...,"dur":...}`` -- a test phase failed
 - ``{"ev":"dur","nodeid":...,"dur":...}`` -- a passing test's call duration
 - ``{"ev":"finish","exit":N}`` -- session finished
@@ -51,6 +52,7 @@ every Python and pytest version fermut supports.
 
 import json
 import os
+import time
 
 import pytest
 
@@ -240,7 +242,7 @@ def pytest_collection_finish(session):
 
 
 def pytest_runtest_logstart(nodeid, location):
-    _emit({"ev": "begin", "nodeid": nodeid})
+    _emit({"ev": "begin", "nodeid": nodeid, "t": time.time()})
 
 
 def pytest_runtest_logreport(report):

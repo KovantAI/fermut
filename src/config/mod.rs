@@ -27,6 +27,11 @@ pub struct Config {
     pub tests: Option<PathBuf>,
     pub jobs: Option<usize>,
     pub timeout_secs: u64,
+    /// `timeout_secs` came from `--timeout` or the config file, not the
+    /// default. An explicit timeout hard-caps every per-mutant budget; the
+    /// default only applies when no baseline sizes the budget (see
+    /// [`Self::timeout_ceiling_secs`]).
+    pub timeout_explicit: bool,
     pub ty_filter: bool,
     pub ruff_filter: bool,
     /// Trivial Compiler Equivalence pre-filter. When on, each mutant is
@@ -178,7 +183,8 @@ pub struct Config {
     /// whole catalogue. Set via `--max-time`.
     pub max_time_secs: Option<u64>,
     /// Per-mutant timeout budget: when `Some(f)` and the baseline ran, each
-    /// mutant gets `min(timeout_secs, f × baseline wall + floor)` instead of
+    /// mutant gets `min(ceiling, f × baseline wall + floor)` (see
+    /// [`Self::timeout_ceiling_secs`]) instead of
     /// the flat `timeout_secs`. A mutant only runs a subset of the suite, so
     /// the whole-suite baseline bounds an honest run; hung mutants then die in
     /// seconds rather than at `timeout_secs`. On by default
@@ -349,6 +355,17 @@ impl Config {
         self.tests
             .clone()
             .unwrap_or_else(|| self.source_root.join("tests"))
+    }
+
+    /// The most a mutant run may take, extension included: an explicit
+    /// `--timeout`, else the whole suite's `--baseline-timeout` (a mutant runs
+    /// a subset of the suite).
+    pub fn timeout_ceiling_secs(&self) -> u64 {
+        if self.timeout_explicit {
+            self.timeout_secs
+        } else {
+            self.baseline_timeout_secs.max(self.timeout_secs)
+        }
     }
 }
 

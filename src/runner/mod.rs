@@ -20,6 +20,7 @@ pub(crate) mod pytest_result;
 pub mod python;
 #[cfg(unix)]
 pub mod schema;
+pub(crate) mod stall;
 pub mod unittest;
 
 pub use python::{interpreter, resolve_python, resolve_tool};
@@ -516,6 +517,7 @@ fn pytest_config(cfg: &Config, exe: &'static str) -> pytest::PytestConfig {
         tests,
         timeout,
         baseline_timeout,
+        timeout_ceiling: Duration::from_secs(cfg.timeout_ceiling_secs()),
         hypothesis_seed: cfg.hypothesis_seed,
         extra_args: cfg.pytest_args.clone(),
         private_home: cfg.private_home,

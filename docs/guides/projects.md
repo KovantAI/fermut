@@ -50,9 +50,9 @@ A few things you might see:
   [`--isolation` modes](../reference/cli/run-isolation.md#isolation-modes); usually
   switching to `copy` mode fixes it.
 - **Lots of timeouts.** Some test fixtures don't terminate well under
-  arithmetic mutants. Each mutant gets `min(--timeout, factor × baseline + 5 s)`:
-  raise `--timeout-factor` if the budget is the lower limit, `--timeout` if
-  the flat cap is; tune later.
+  arithmetic mutants. Each mutant gets `factor × baseline + 5 s`, capped at
+  `--timeout` when you set one: raise `--timeout-factor`, or that cap; tune
+  later.
 
 Keep `baseline.json` — it's the "before" snapshot you'll
 compare future runs to.

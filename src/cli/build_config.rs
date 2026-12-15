@@ -149,7 +149,9 @@ pub(crate) fn build_config(
         .map(absolutize);
 
     let jobs = cli_jobs.or(file.jobs);
-    let timeout_secs = cli_timeout.or(file.timeout).unwrap_or(DEFAULT_TIMEOUT_SECS);
+    let timeout_explicit = cli_timeout.or(file.timeout);
+    let timeout_secs = timeout_explicit.unwrap_or(DEFAULT_TIMEOUT_SECS);
+    let timeout_explicit = timeout_explicit.is_some();
 
     // CLI flag presence overrides config-on; otherwise config wins.
     let ty_filter = if cli_no_ty_filter {
@@ -575,6 +577,7 @@ pub(crate) fn build_config(
         tests,
         jobs,
         timeout_secs,
+        timeout_explicit,
         ty_filter,
         ruff_filter,
         tce,

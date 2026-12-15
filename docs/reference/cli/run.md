@@ -63,7 +63,7 @@ fermut run [PATH] [flags...]
 | `--no-schemata`             | schemata on                      | Start a fresh pytest per mutant instead of forking one that already imported and collected the suite. Schemata is on by default with the pytest and rstest runners on Unix. See [Schemata](run-schemata.md). |
 | `--schemata`                | on where supported               | Require schemata: an unsupported runner or platform is an error instead of a silent normal run. Overrides `schemata = false`. |
 | `--max-time <SECS>`         | off (whole catalogue)            | Wall-clock ceiling on the testing phase. Evaluates highest-value mutants first (covered before uncovered); once the deadline passes, mutants that would still have run are recorded as `skipped`/`time-budget` (excluded from the score) — in-flight mutants finish; mutants another shard owns or no test covers keep their `shard`/`coverage` skip. A predictable time ceiling for PR gates. See [Time-boxed runs](#time-boxed-runs-max-time). |
-| `--timeout-factor <F>`      | `3` (`0` = flat `--timeout`)     | Size each mutant's timeout from the baseline run: `min(--timeout, F × baseline wall + 5 s)`, so hung mutants stop in seconds. `F` must be at least `2` (or `0`). Needs the baseline; without one, the flat `--timeout` applies. See [Timeout budgets](#timeout-budgets). |
+| `--timeout-factor <F>`      | `3` (`0` = flat `--timeout`)     | Size each mutant's timeout from the baseline run: `F × baseline wall + 5 s`, capped at an explicit `--timeout`, else at `--baseline-timeout`, so hung mutants stop in seconds. `F` must be at least `2` (or `0`). Needs the baseline; without one, the flat `--timeout` applies. See [Timeout budgets](#timeout-budgets). |
 | `--no-timeout-factor`       | off                              | Use the flat `--timeout` for every mutant. Same as `--timeout-factor 0` / `timeout_factor = 0`. |
 | `--max-memory <SIZE>`       | auto                             | Cap each mutant's memory, e.g. `512M`, `4G`; `0` for off. A mutant past it fails with `MemoryError` and counts as killed. See [Memory cap](#memory-cap). |
 | `--no-max-memory`           | off                              | Don't cap mutant memory. Same as `max_memory = "0"`. |
@@ -190,8 +190,26 @@ of the run: on more-itertools 85 hung mutants took 63% of all worker time.
 By default fermut sizes the timeout from the baseline run instead (`--timeout-factor 3`; `--timeout-factor 0` turns this off). The
 baseline runs the whole suite once, and each mutant runs a subset of it, so
 an honest run fits in `F × baseline wall + 5 s` (5 s covers interpreter
-start-up and running beside the other workers). `--timeout` stays the upper
-limit. With a 1.4 s suite and `F = 3`, mutants get 10 s instead of 30 s.
+start-up and running beside the other workers). An explicit `--timeout`
+(flag or config) stays the upper limit; the default 30 s does not, and
+`--baseline-timeout` caps the budget instead. With a 1.4 s suite and
+`F = 3`, mutants get 10 s instead of 30 s; with a 20 s suite, 65 s.
+
+**Slow or hung?** A run that runs out of time is judged by how long its last
+test had been running. A hung mutant sits in one test until the deadline; a
+run that is only slow (beside other workers, tests starting child Pythons)
+began its last test recently. A test stuck for at least half the budget is a
+hang: `timed_out`. Otherwise fermut lets the run go on, once, to a total
+budget projected from the tests it got through (1.5 × that rate over the
+whole selection, at least twice the budget, at most `--timeout` if you set
+one, else `--baseline-timeout`), and its verdict stands. The run is not
+restarted, so the time it already had counts. A run still slow at the
+extended deadline is `error` ("too slow to decide": raise `--timeout` or
+lower `--jobs`), unscored. A hang that starts late is caught as a hang at
+the extended deadline, so a wrong guess costs time, not the verdict. With
+an explicit `--timeout` the budget already reached, there is no room to
+extend and the timeout counts as before. pytest and rstest, spawn and
+schemata; unittest keeps every timeout as `timed_out`.
 
 - **Verdicts.** A mutant that doesn't hang but makes the suite many times
   slower now counts as timed out (detected) instead of survived. PIT and
@@ -208,8 +226,9 @@ limit. With a 1.4 s suite and `F = 3`, mutants get 10 s instead of 30 s.
   `FERMUT_BASELINE_SECS`.
 - **Busy machines.** The baseline runs alone; mutants run beside
   `--jobs` other workers. On an oversubscribed runner a mutant that runs
-  most of the suite can take several times the baseline and count as timed
-  out. If timeouts climb under load, raise `F` or lower `--jobs`.
+  most of the suite can take several times the baseline. Such a run gets
+  more time (above); if "too slow to decide" errors climb,
+  raise `--timeout` or lower `--jobs`.
 - **`fermut run` only.** `autofix` and `hom` re-run mutants with the flat
   `--timeout`.
 - **History and cache.** The factor is part of the run's configuration, so

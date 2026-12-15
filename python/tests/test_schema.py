@@ -754,6 +754,8 @@ def test_serve_kills_a_hung_child_at_its_timeout_and_recovers(served):
     assert hung["timed_out"] is True
     assert hung["exit"] is None and hung["signal"] == 9
     assert hung["unfinished"] == "tests/test_core.py::test_spin"
+    # Began within the run: how long it sat there tells a hang from a slow run.
+    assert time.time() - 5 < hung["unfinished_since"] <= time.time()
     assert server.run(0, ["tests/test_core.py::test_spin"])["exit"] == 0
     server.close()
 
@@ -1356,3 +1358,40 @@ def test_exception_line_skips_notes():
         schema.exception_line((AssertionError, err, None)).strip()
         == "AssertionError: 1 != 2"
     )
+
+
+def _run_at_deadline(began_ago, ran, selected=4, ceiling=10.0):
+    run = schema.Run(
+        0,
+        None,
+        {
+            "id": 1,
+            "timeout": 1.0,
+            "ceiling": ceiling,
+            "ids": [f"t{i}" for i in range(selected)],
+        },
+    )
+    now = time.time()
+    run.buf = b"".join(
+        json.dumps({"ev": "begin", "nodeid": f"t{i}", "t": now - began_ago}).encode()
+        + b"\n"
+        for i in range(ran)
+    )
+    return run
+
+
+def test_a_run_still_starting_tests_gets_more_time_once():
+    run = _run_at_deadline(began_ago=0.1, ran=1)
+    assert run.extend() is True
+    # 1 of 4 tests in 1 s: 1.5 x 4 s projected.
+    assert run.extended == 6.0
+    assert run.deadline == pytest.approx(run.start + 6.0)
+    assert run.extend() is False
+
+
+def test_a_run_stuck_in_a_test_or_without_a_ceiling_gets_no_more_time():
+    assert _run_at_deadline(began_ago=0.5, ran=1).extend() is False
+    assert _run_at_deadline(began_ago=0.1, ran=0).extend() is False
+    assert _run_at_deadline(began_ago=0.1, ran=1, ceiling=None).extend() is False
+    capped = _run_at_deadline(began_ago=0.1, ran=1, ceiling=3.0)
+    assert capped.extend() is True and capped.extended == 3.0

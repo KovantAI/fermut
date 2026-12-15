@@ -180,7 +180,7 @@ test" (plain `fermut show` lists only `SURVIVED` and `TIMEOUT`):
   test gap; usually a test-suite side effect on the source tree.
   See [errored outcomes](../reference/troubleshooting/errored-outcomes.md).
 - **`TIMEOUT`** — pytest ran past the per-mutant limit,
-  `min(--timeout, 3 × baseline + 5 s)` by default. Counts as
+  `3 × baseline + 5 s` (capped at an explicit `--timeout`) by default. Counts as
   killed for scoring. Worth investigating if the mutant introduced
   an infinite loop in code that *could* be reached at runtime.
 - **`SKIPPED`** — a filter dropped the mutant. Not a survivor at

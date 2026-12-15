@@ -26,7 +26,7 @@ import tomllib
 
 HERE = pathlib.Path(__file__).parent
 sys.path.insert(0, str(HERE))
-from compare import load_fermut, norm
+from compare import load_fermut, load_mutmut, match, norm
 from map_operators import classify
 
 ROOT = pathlib.Path("/Users/drorasaf/code/fermut")
@@ -39,6 +39,11 @@ REPOS = (
     sys.argv[sys.argv.index("--repos") + 1].split(",")
     if "--repos" in sys.argv
     else ["pyjwt", "markupsafe", "more-itertools", "typer"]
+)
+TIMEOUT = (
+    ["--timeout", sys.argv[sys.argv.index("--timeout") + 1]]
+    if "--timeout" in sys.argv
+    else []
 )
 CFG = tomllib.loads((BENCH / "configs" / "repos.toml").read_text())
 
@@ -96,6 +101,7 @@ def gen_fermut(repo: str) -> pathlib.Path | None:
         "--json",
         str(out),
         "-q",
+        *TIMEOUT,
     ]
     for ex in c.get("pytest_extra_args", []):
         argv.append(f"--pytest-arg={ex}")
@@ -148,25 +154,33 @@ def analyze(repo: str, fpath: pathlib.Path, mpath: pathlib.Path) -> dict:
     gen = load_fermut(fpath, include_skipped=True, root=froot)
     gen_lines = {(r["file"], r["before_line"]) for r in gen}
     # Executed fermut for detection comparison.
+    gen_pos = {(r["file"], r["line"]) for r in gen}
     ex = load_fermut(fpath, include_skipped=False, root=froot)
-    f_exact_exec = {(r["file"], r["before_line"], r["after_line"]): r for r in ex}
 
     mut = [r for r in json.loads(mpath.read_text()) if not r.get("parse_failed")]
+    # Same records, pinned to source lines in the mutmut worktree (#103).
+    pinned = load_mutmut(mpath, FIX / f"mutmut-{repo}")
     by_kind = collections.defaultdict(lambda: [0, 0])  # total, true_hole
-    detection_loss = 0
-    shared = 0
-    for r in mut:
+    for r, p in zip(mut, pinned):
         k = classify(r["before"], r["after"], r["before_line"], r["after_line"])
         by_kind[k][0] += 1
-        key_line = (_mrel(r["file"]), norm(r["before_line"]))
-        if key_line not in gen_lines:
+        if p["line"] is not None:
+            hole = (_mrel(r["file"]), p["line"]) not in gen_pos
+        else:
+            hole = (_mrel(r["file"]), norm(r["before_line"])) not in gen_lines
+        if hole:
             by_kind[k][1] += 1
-        # detection: exact match among executed mutants
-        key_ex = (_mrel(r["file"]), norm(r["before_line"]), norm(r["after_line"]))
-        if key_ex in f_exact_exec:
-            shared += 1
-            if r["status"] == "killed" and f_exact_exec[key_ex]["status"] == "survived":
-                detection_loss += 1
+    # Detection: exact match among executed mutants, by source position.
+    for p, r in zip(pinned, mut):
+        p["file"] = _mrel(r["file"])
+    pairs = match(ex, pinned)
+    shared = len(pairs)
+    loss = [
+        (f, fb)
+        for f, m, fb in pairs
+        if m["status"] == "killed" and f["status"] == "survived"
+    ]
+    detection_loss = sum(1 for _, fb in loss if not fb)
     return {
         "fermut_gen": len(gen),
         "mutmut_total": len(mut),
@@ -174,6 +188,15 @@ def analyze(repo: str, fpath: pathlib.Path, mpath: pathlib.Path) -> dict:
         "true_holes": sum(v[1] for v in by_kind.values()),
         "shared_exec": shared,
         "detection_loss": detection_loss,
+        # Pairs matched by line text only (mutmut mutant not pinnable to a
+        # line): may pair the wrong occurrence; reported apart.
+        "detection_loss_text_match": len(loss) - detection_loss,
+        "unpinned": sum(1 for p in pinned if p["line"] is None),
+        "detection_loss_rows": [
+            f"{f['file']}:{f['line']} {f['before_line']} -> {f['after_line']}"
+            + (" (text match)" if fb else "")
+            for f, fb in loss
+        ],
     }
 
 

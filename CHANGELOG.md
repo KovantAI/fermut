@@ -13,6 +13,15 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
   per-test coverage. `merge` sets it when any input did.
 - `fermut score` (and MCP `fermut_score`) report `scored`, the mutants the
   latest run scored.
+- `fermut coverage --subprocess` credits lines a test runs in a child
+  Python process (`subprocess.run([sys.executable, ...])`,
+  `python -m coverage run ...`) to that test. Without it they land in the
+  shared `""` context, so fermut never selects such a test and its mutants
+  can survive though the suite kills them (typer: 2 of them). Off by
+  default: on typer each mutant then runs about 650 more tests, and the run
+  took 8× longer. A plain child is measured with coverage.py 7.13+ (its
+  `.pth` hook); a child that runs coverage itself, with any version. Later
+  refreshes keep the setting until a `--full` rebuild without it.
 - `--keep-output` (`keep_output = true`): the JSON report keeps the last
   lines (up to 1,500 characters) of each killing test's failure
   (`killer_output` on `killed`) and of each errored run's pytest output
@@ -37,8 +46,6 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
   `--baseline-secs` skips it. markupsafe with `--no-verify-baseline`: 0.6 s
   probe, per-mutant timeout 30 → 7 s. The warning that `--timeout-factor`
   needs the baseline is gone.
-
-### Changed
 - The workflow written by `fermut init --with-gha` pins exact versions
   (the fermut release that wrote it, and `pytest-cov==7.1.0`) instead of
   installing the latest: the job holds `GH_TOKEN`.

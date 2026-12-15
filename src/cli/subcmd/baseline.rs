@@ -160,6 +160,7 @@ pub(crate) fn compute_baseline(args: BaselineArgs) -> Result<BaselineReport> {
         full: false,
         output: Some(cov_db.clone()),
         pytest_args: Vec::new(),
+        subprocess: false,
         python: None,
     })
     .context("building coverage database for baseline")?;

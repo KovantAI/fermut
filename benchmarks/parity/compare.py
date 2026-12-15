@@ -19,11 +19,15 @@ operator catalogues, so most mutations exist in only one tool. That's reported,
 not hidden. There is no single "superset" number; this prints the buckets that
 actually bear on the decision.
 
-Usage: compare.py <fermut-report.json> <mutmut-extract.json> <out.md>
+Usage: compare.py <fermut-report.json> <mutmut-extract.json> <out.md> [mutmut-worktree]
+
+Without the worktree, mutmut mutants can't be pinned to a source line and
+match by line text, which pairs the wrong occurrences when the text repeats.
 """
 
 from __future__ import annotations
 
+import ast
 import json
 import os
 import re
@@ -104,6 +108,7 @@ def load_fermut(
         out.append(
             {
                 "file": fkey,
+                "line": text.count("\n", 0, start) + 1,
                 "before_line": norm(before_line),
                 "after_line": norm(after_line),
                 "operator": m["operator"],
@@ -113,7 +118,66 @@ def load_fermut(
     return out
 
 
-def load_mutmut(path: Path) -> list[dict]:
+_FUNC_CACHE: dict[str, dict[str, list[ast.AST]]] = {}
+
+
+def _functions(path: str) -> dict[str, list[ast.AST]]:
+    """mutmut-style name ("f" or "xǁClassǁmeth" stripped to "Class.meth") ->
+    top-level defs with that name (a property setter repeats its getter's)."""
+    if path not in _FUNC_CACHE:
+        idx: dict[str, list[ast.AST]] = {}
+        for node in ast.parse(_src(path)).body:
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                idx.setdefault(node.name, []).append(node)
+            elif isinstance(node, ast.ClassDef):
+                for sub in node.body:
+                    if isinstance(sub, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                        idx.setdefault(f"{node.name}.{sub.name}", []).append(sub)
+        _FUNC_CACHE[path] = idx
+    return _FUNC_CACHE[path]
+
+
+def mutmut_line(r: dict, src_root: Path) -> int | None:
+    """Absolute source line of a mutmut mutant, or None if it can't be pinned.
+
+    `mutmut show` diffs the function alone (`cst.Module([fn]).code.strip()`),
+    so the hunk line `r["line"]` is an offset from the function's first line:
+    its leading comments, else its first decorator, else `def`. The id names
+    the function: `pkg.mod.x_<fn>__mutmut_<n>` / `pkg.mod.xǁ<Cls>ǁ<meth>__mutmut_<n>`.
+    Each candidate position is checked against the recorded line text."""
+    m = re.search(r"\.x(?:_|ǁ)(.+?)__mutmut_\d+$", r["id"])
+    if not m or r.get("line") is None:
+        return None
+    name = m.group(1).replace("ǁ", ".")
+    path = str(src_root / r["file"])
+    try:
+        defs = _functions(path).get(name, [])
+        lines = _src(path).splitlines()
+    except (OSError, SyntaxError):
+        return None
+    want = norm(r["before_line"])
+    hits = set()
+    for node in defs:
+        first = min([node.lineno] + [d.lineno for d in node.decorator_list])
+        # libcst leading_lines: comments (and blanks) right above; strip()
+        # drops the blanks before the first comment.
+        top = first
+        while top > 1 and (
+            not lines[top - 2].strip() or lines[top - 2].lstrip().startswith("#")
+        ):
+            top -= 1
+        while top < first and not lines[top - 1].strip():
+            top += 1
+        ln = top + r["line"] - 1
+        if ln <= node.end_lineno and norm(lines[ln - 1]) == want:
+            hits.add(ln)
+    return hits.pop() if len(hits) == 1 else None
+
+
+def load_mutmut(path: Path, src_root: Path | None = None) -> list[dict]:
+    """`src_root` (the worktree mutmut ran in) pins each mutant to a source
+    line; without it, or when pinning fails, `line` is None and matching falls
+    back to line text (ambiguous when the text repeats in the file)."""
     data = json.loads(path.read_text())
     out = []
     for r in data:
@@ -122,6 +186,7 @@ def load_mutmut(path: Path) -> list[dict]:
         out.append(
             {
                 "file": rel(r["file"]),
+                "line": mutmut_line(r, src_root) if src_root else None,
                 "before_line": norm(r["before_line"]),
                 "after_line": norm(r["after_line"]),
                 "status": r["status"],
@@ -131,9 +196,28 @@ def load_mutmut(path: Path) -> list[dict]:
 
 
 def mkey(r: dict) -> tuple:
-    """Exact mutation identity, line-number-independent: file + the full
-    original line + the full mutated line."""
+    """Exact mutation identity: file + source line + the full mutated line."""
+    return (r["file"], r["line"], r["after_line"])
+
+
+def text_key(r: dict) -> tuple:
+    """Fallback identity by line text alone, for mutants with no position."""
     return (r["file"], r["before_line"], r["after_line"])
+
+
+def match(fermut: list[dict], mutmut: list[dict]) -> list[tuple[dict, dict, bool]]:
+    """(fermut rec, mutmut rec, by_text_fallback) for each shared mutation."""
+    f_pos = {mkey(r): r for r in fermut}
+    f_txt = {text_key(r): r for r in fermut}
+    out = []
+    for r in mutmut:
+        if r["line"] is not None:
+            f = f_pos.get(mkey(r))
+            if f:
+                out.append((f, r, False))
+        elif (f := f_txt.get(text_key(r))) is not None:
+            out.append((f, r, True))
+    return out
 
 
 def lkey(r: dict) -> tuple:
@@ -151,7 +235,8 @@ def line_detection(records: list[dict]) -> dict[tuple, bool]:
 
 def main() -> None:
     fermut = load_fermut(Path(sys.argv[1]))
-    mutmut = load_mutmut(Path(sys.argv[2]))
+    src_root = Path(sys.argv[4]) if len(sys.argv) > 4 else None
+    mutmut = load_mutmut(Path(sys.argv[2]), src_root)
     out = Path(sys.argv[3])
 
     def counts(recs):
@@ -162,22 +247,22 @@ def main() -> None:
     m_tot, m_k, m_s = counts(mutmut)
 
     # --- 1. Exact-mutation overlap ---
-    f_by = {mkey(r): r for r in fermut}
-    m_by = {mkey(r): r for r in mutmut}
-    shared = set(f_by) & set(m_by)
+    pairs = match(fermut, mutmut)
+    shared = pairs
+    by_text = sum(1 for _, _, fb in pairs if fb)
     both_killed = both_survived = 0
     mutmut_killed_fermut_survived = []  # detection-loss candidates
     fermut_killed_mutmut_survived = []  # fermut advantage
-    for key in shared:
-        fs, ms = f_by[key]["status"], m_by[key]["status"]
+    for f, m, fb in pairs:
+        fs, ms = f["status"], m["status"]
         if fs == ms == "killed":
             both_killed += 1
         elif fs == ms == "survived":
             both_survived += 1
         elif ms == "killed" and fs == "survived":
-            mutmut_killed_fermut_survived.append(key)
+            mutmut_killed_fermut_survived.append((f, fb))
         else:
-            fermut_killed_mutmut_survived.append(key)
+            fermut_killed_mutmut_survived.append((f, fb))
 
     # --- 2. Line-level detection ---
     f_line = line_detection(fermut)
@@ -214,7 +299,8 @@ def main() -> None:
     L.append("## 1. Exact-mutation overlap (same file+line+token change)\n")
     L.append(
         f"- Mutations generated by **both** tools: **{len(shared)}** "
-        f"(of {f_tot} fermut / {m_tot} mutmut executed)."
+        f"(of {f_tot} fermut / {m_tot} mutmut executed); "
+        f"{by_text} matched by line text only (no source position)."
     )
     L.append(f"  - both killed: {both_killed}")
     L.append(f"  - both survived: {both_survived}")
@@ -228,9 +314,14 @@ def main() -> None:
     )
     if mutmut_killed_fermut_survived:
         L.append("### Detection-loss candidates (inspect these)\n")
-        for k in sorted(mutmut_killed_fermut_survived)[:50]:
-            f, before, after = k
-            L.append(f"- `{f}` op `{f_by[k]['operator']}`: `{before}` → `{after}`")
+        for f, fb in sorted(mutmut_killed_fermut_survived, key=lambda x: mkey(x[0]))[
+            :50
+        ]:
+            flag = " (text match, ambiguous)" if fb else ""
+            L.append(
+                f"- `{f['file']}:{f['line']}` op `{f['operator']}`: "
+                f"`{f['before_line']}` → `{f['after_line']}`{flag}"
+            )
         L.append("")
 
     L.append("## 2. Line-level detection (catalogue-independent)\n")

@@ -315,6 +315,14 @@ pub(crate) struct RunConfigArgs {
     #[arg(long)]
     pub no_private_home: bool,
 
+    /// Keep the end of each killing test's failure (`killer_output`) and of
+    /// each errored run's pytest output (`output`) in the JSON report, to
+    /// check a kill or an error by hand. Off by default: test output can hold
+    /// secrets, and CI uploads the report. Never stored in the cache, so pair
+    /// it with `--no-cache` to see output for every mutant.
+    #[arg(long)]
+    pub keep_output: bool,
+
     /// Wall-clock cap (seconds) for the baseline run. The baseline runs
     /// the whole suite once, so this is separate from `--timeout` (which
     /// bounds a single mutant). Default 300. Raise it for large suites; a

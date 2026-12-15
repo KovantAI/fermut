@@ -26,3 +26,5 @@ benchmarks/parity/*.json
 # fermut
 .coverage
 .coverage.fermut-fingerprints.json
+
+/dev-notes

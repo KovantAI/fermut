@@ -168,6 +168,10 @@ pub struct Config {
     /// can't race across workers or touch the user's real home. Default on;
     /// `--no-private-home` / `private_home = false` keeps the real home.
     pub private_home: bool,
+    /// Keep the tail of a kill's failure text (`killer_output`) and of an
+    /// errored run's output (`output`) in the report. Off by default (test
+    /// output can hold secrets); never cached.
+    pub keep_output: bool,
     /// Wall-clock cap (seconds) for the [`Self::verify_baseline`] run. Separate from
     /// `timeout_secs` (which bounds a single mutant's coverage-selected subset)
     /// because the baseline runs the entire suite. A hung suite is killed past

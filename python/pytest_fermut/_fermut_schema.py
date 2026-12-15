@@ -59,6 +59,7 @@ serve, serve-unittest
         -> {"id": r, "pid": p}
         -> {"id": r, "status": <raw waitpid status>, "timed_out": bool,
             "failed": [nodeid, ...], "why": {nodeid: first line of its error},
+            "out": tail of the first failure's text (optional),
             "test_secs": s, "unfinished": nodeid | null,
             "unfinished_since": Unix time it began | null,
             "extended": total budget a slow run was extended to | null,
@@ -1168,7 +1169,12 @@ class PytestDriver:
                     failed.append(report.nodeid)
                     crash = getattr(report.longrepr, "reprcrash", None)
                     why = crash.message if crash else str(report.longrepr or "")
-                    emit(ev="fail", nodeid=report.nodeid, why=first_line(why))
+                    emit(
+                        ev="fail",
+                        nodeid=report.nodeid,
+                        why=first_line(why),
+                        out=tail(report.longreprtext),
+                    )
                 if report.when == "call" or report.failed:
                     emit(ev="dur", dur=report.duration)
 
@@ -1436,6 +1442,13 @@ def exception_line(err):
     return list(exc.format_exception_only())[-1]
 
 
+def tail(text, lines=15, limit=1500):
+    """The last lines of a failure, enough to see what raised (reported with
+    the killing test)."""
+    text = "\n".join(text.strip().splitlines()[-lines:])
+    return text[-limit:]
+
+
 def first_line(why):
     """A failure's first line, kept short: enough to tell a MemoryError from
     an assertion in fermut's log."""
@@ -1485,6 +1498,8 @@ def summarize(events):
             out["failed"].append(e["nodeid"])
             if e.get("why"):
                 out["why"][e["nodeid"]] = e["why"]
+            if e.get("out") and "out" not in out:
+                out["out"] = e["out"]  # the first failure: the killer's
         elif ev == "dur":
             out["test_secs"] += e["dur"]
         elif ev == "error":

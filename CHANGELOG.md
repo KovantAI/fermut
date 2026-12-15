@@ -13,6 +13,12 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
   per-test coverage. `merge` sets it when any input did.
 - `fermut score` (and MCP `fermut_score`) report `scored`, the mutants the
   latest run scored.
+- `--keep-output` (`keep_output = true`): the JSON report keeps the last
+  lines (up to 1,500 characters) of each killing test's failure
+  (`killer_output` on `killed`) and of each errored run's pytest output
+  (`output` on `error`), in both normal and schemata runs (pytest). It shows
+  whether a kill came from the mutant or from a test failing for its own
+  reasons. Off by default, since test output can hold secrets; never cached.
 
 ### Changed
 - GitHub Action (`KovantAI/fermut` and `sweep`): new `verify-baseline`

@@ -592,6 +592,9 @@ impl Cache {
         ) {
             return;
         }
+        // `--keep-output` text is for this run's report only: never cached
+        // (it can hold secrets, and the cache travels between CI runs).
+        let outcome = outcome.with_killer_output(None);
         let killer_scope = killer_scope.filter(|_| outcome.killer().is_some());
         let basis = basis.filter(|_| {
             matches!(
@@ -1335,6 +1338,29 @@ mod tests {
 
         let loaded = Cache::load_with_key(&path, None);
         assert!(loaded.lookup("id-1", "hashA", "scope-x").is_some());
+    }
+
+    #[test]
+    fn kept_output_is_never_cached() {
+        let mut c = Cache::default();
+        c.insert(
+            "id-1".into(),
+            "hashA".into(),
+            "scope-x".into(),
+            killed_by_a("id-1").with_killer_output(Some("E   secret=hunter2".into())),
+        );
+        let hit = c.lookup("id-1", "hashA", "scope-x").expect("cached");
+        assert_eq!(hit.killer(), Some("tests/test_a.py::test_a"));
+        assert!(
+            matches!(
+                hit,
+                MutantOutcome::Killed {
+                    killer_output: None,
+                    ..
+                }
+            ),
+            "{hit:?}"
+        );
     }
 
     // ---- killer-keyed lookup ----------------------------------------------

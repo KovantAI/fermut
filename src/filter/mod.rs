@@ -207,6 +207,7 @@ pub(crate) fn retry_etxtbsy<T>(
 
 /// Build the filter chain implied by the config, cheap-to-expensive.
 pub fn build_chain(cfg: &Config) -> Result<Vec<Box<dyn Filter>>> {
+    let root = crate::history::resolve_root(&cfg.source_root);
     let mut chain: Vec<Box<dyn Filter>> = vec![
         Box::new(experimental::ExperimentalFilter::new(cfg.experimental)),
         Box::new(migrations::MigrationsFilter::new(cfg.mutate_migrations)),
@@ -222,7 +223,11 @@ pub fn build_chain(cfg: &Config) -> Result<Vec<Box<dyn Filter>>> {
     }
 
     if let Some((index, total)) = cfg.shard {
-        chain.push(Box::new(shard::ShardFilter::new(index, total)));
+        chain.push(Box::new(shard::ShardFilter::new(
+            index,
+            total,
+            root.clone(),
+        )));
     }
 
     if let Some(report) = &cfg.mutants_from {
@@ -233,6 +238,7 @@ pub fn build_chain(cfg: &Config) -> Result<Vec<Box<dyn Filter>>> {
         chain.push(Box::new(sample::SampleFilter::new(
             ratio,
             cfg.sample_seed.unwrap_or(0),
+            root.clone(),
         )));
     }
 

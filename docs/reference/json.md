@@ -119,6 +119,7 @@ Values of `filter` on a `skipped` outcome, in the order filters run:
 | `original`, `replacement` | The replaced text (the `range` span) and what replaced it. Operator swaps replace just the token (`<` → `<=`); `ror-const`, `bool-const`, `bool-operand-drop`, `not-insertion`, `region-rest`, `return-value-to-none` and `assign-value-to-none` replace the whole expression or value (`a < b` → `False`). |
 | `line` | 1-based line of `range.start`. |
 | `stmt_line` | First line of the enclosing statement; differs from `line` on a continuation line. |
+| `body_line` | Header mutants only (decorator, parameter default, annotation): first line of the function body, whose coverage picks the tests. Omitted otherwise. |
 | `site` | Present on compare and `and`/`or` mutants that the [operator profiles](operators/profiles.md) model: `start` (byte offset of the whole compare / boolean expression, shared by the site's mutants), `mask` (bitmask of the input regions where the mutant's truth differs from the original's), `minimal` (`true` when it is in the site's dominator set). |
 
 ## `fermut next`

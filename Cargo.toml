@@ -58,7 +58,7 @@ tempfile = "3"
 toml = "1.1"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
-walkdir = "2"
+walkdir = "3"
 wait-timeout = "0.2"
 which = "8"
 # Minimal on purpose: the Anthropic client is a single stateless JSON POST, so

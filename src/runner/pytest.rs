@@ -1037,6 +1037,10 @@ impl Runner for PytestRunner {
         self.mem_cap = Some(bytes);
     }
 
+    fn set_baseline_timeout(&mut self, timeout: Duration) {
+        self.baseline_timeout = timeout;
+    }
+
     fn take_kill_records(&self) -> Vec<crate::kill_order::KillRecord> {
         std::mem::take(&mut *lock_recover(&self.kill_sink))
     }

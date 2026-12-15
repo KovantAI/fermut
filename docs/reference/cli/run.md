@@ -54,7 +54,7 @@ fermut run [PATH] [flags...]
 | `--no-equiv-detect`         | detector on                      | Skip the equivalent-mutant detector (AST patterns + CPython bytecode). Survivors are not post-processed; equivalents stay counted. |
 | `--cache-scope coverage\|file\|scope` | `coverage`             | Cache-key granularity. `coverage` hashes the code each mutant's covering tests ran (any file) plus all import-time code, so an edit re-runs only the mutants whose tests run it (`file` without coverage). `file` hashes the mutant's whole file. `scope` hashes the enclosing top-level def/class only; it can return stale verdicts when one test indirectly exercises another function. See [Caching](../../concepts/caching.md). |
 | `--fail-under <SCORE>`      | none (any survivor fails)        | Pass when mutation score is at least `SCORE` (0.0–100.0). Equal to threshold passes. |
-| `--no-verify-baseline`      | baseline check on                | Skip the pre-flight run of the unmutated suite. By default fermut runs your full suite once and aborts if it isn't green (a red suite would inflate the score toward 100%). Skip only when you've already confirmed green (e.g. CI ran it). |
+| `--no-verify-baseline`      | baseline check on                | Skip the pre-flight check of the unmutated suite. By default fermut runs your full suite once and aborts if it isn't green (a red suite would inflate the score toward 100%). Skip only when you've already confirmed green (e.g. CI ran it). fermut still runs the suite for up to `(--timeout − 5) / factor` seconds (about 8 s at the defaults) to size [timeout budgets](#timeout-budgets); it never fails the run. |
 | `--no-private-home`         | private home on                  | Run tests with your real `HOME`. By default every worker, and every schemata fork, gets a private, empty `HOME` (and `XDG_*` dirs), so tests that create files under `~` can't fail each other across workers (a false kill) or write into your home. Use this when the suite needs real home state: `~/.gitconfig`, credentials, caches under `~`. Such a suite fails the baseline check otherwise, with a hint naming this flag. See [Isolation](run-isolation.md#private-home). |
 | `--baseline-timeout <SECS>` | `300`                            | Wall-clock cap for the baseline run. Separate from `--timeout` (which bounds a single mutant) because the baseline runs the whole suite. A suite that exceeds it is killed and the run aborts. Raise for large suites. |
 | `--no-smart-order`          | on                               | Disable smart test ordering. On by default, timeout or not — ordering only permutes the selected set, so the score and `--fail-on-regression` gate stay order-invariant. See [Smart test ordering](#smart-test-ordering). |
@@ -198,10 +198,13 @@ limit. With a 1.4 s suite and `F = 3`, mutants get 10 s instead of 30 s.
   Stryker treat it the same way. Across 6 repos under `--schemata` only 2
   mutants changed this way (more-itertools), while runs with hung mutants
   got 1.2–3.4× faster. Set `--timeout-factor 0` (or `--no-timeout-factor`) to keep the old verdicts.
-- **Needs a baseline.** With `--no-verify-baseline` there is nothing to
-  scale from, so every mutant uses the flat `--timeout` (fermut warns if you
-  set the factor yourself),
-  unless `--baseline-secs SECS` gives the wall time of a green whole-suite run
+- **Needs a baseline.** With `--no-verify-baseline` fermut still runs the
+  unmutated suite, stopped after `(--timeout − 5) / F` seconds (8.3 s at the
+  defaults): the budget is capped at `--timeout`, so a longer suite can't
+  tighten it anyway. A suite that finishes green in time sizes the budget
+  (and the default `--max-memory` cap); one that runs longer, or fails, leaves
+  every mutant on the flat `--timeout` and never fails the run. `--baseline-secs SECS`
+  skips that run and gives the wall time of a green whole-suite run
   you already did. [`pytest --fermut`](../../guides/pytest-plugin.md) does
   this on a whole-suite session: it passes its own session time (the summed
   test time under pytest-xdist, since a mutant runs serially) in
@@ -230,9 +233,10 @@ fails (`MemoryError` on Linux and Windows, a kill on macOS) and the mutant
 counts as killed — usually long before its timeout.
 
 - **Default.** 4 × the baseline run's peak memory, at least 2 GiB, so a clean
-  mutant has the room the clean suite had and more. Without fermut's own
-  baseline (`--no-verify-baseline`) there is nothing to size from and mutants
-  run uncapped unless you pass `--max-memory`.
+  mutant has the room the clean suite had and more. Without a green run of
+  fermut's own (`--no-verify-baseline` with a suite longer than the timeout
+  probe, see [timeout budgets](#timeout-budgets)) there is nothing to size
+  from and mutants run uncapped unless you pass `--max-memory`.
 - **Verdicts.** The default cap only ends runaway mutants sooner (killed
   instead of timed out, both detected). An explicit `--max-memory` is part of
   the cache and history scope, since a cap below what the suite needs would

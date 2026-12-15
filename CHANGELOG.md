@@ -34,6 +34,15 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
   installing the latest: the job holds `GH_TOKEN`.
 
 ### Fixed
+- The result cache, `--sample` and `--shard` no longer depend on where the
+  repo is checked out. Cache keys and the sample/shard hashes used the
+  absolute file path, so a second clone, a worktree, or a CI cache restored
+  at another workspace path got 0 cache hits and a different sample for the
+  same seed. They now use paths relative to the project root, and so does
+  the interpreter's cache identity when the venv is inside the project.
+  Existing cache entries are moved to the new keys on load; with an
+  in-project `.venv` the first run after upgrading is still cold. The same
+  `--sample-seed` picks a different subset once after upgrading.
 - The GitHub Actions cut `report.md` in the job summary to stay under
   GitHub's 1 MiB step-summary limit. A larger summary was dropped whole,
   so big runs showed no summary at all. The full report stays in the

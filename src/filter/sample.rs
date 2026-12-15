@@ -1,9 +1,12 @@
 //! Random sampling filter.
 //!
 //! Keeps mutants with probability `ratio`. Decision is deterministic per
-//! `(seed, mutant.id)` — same seed picks the same subset on every run, so
+//! `(seed, relative id)` — same seed picks the same subset on every run (and at
+//! any checkout path, see [`Mutant::relative_id`]), so
 //! `--sample 0.2` lets you ratchet down test cost without losing
 //! reproducibility within a CI matrix.
+
+use std::path::PathBuf;
 
 use anyhow::Result;
 use sha2::{Digest, Sha256};
@@ -14,14 +17,16 @@ use crate::mutator::Mutant;
 pub struct SampleFilter {
     ratio: f64,
     seed: u64,
+    root: PathBuf,
 }
 
 impl SampleFilter {
-    /// `ratio` is clamped to `[0.0, 1.0]`.
-    pub fn new(ratio: f64, seed: u64) -> Self {
+    /// `ratio` is clamped to `[0.0, 1.0]`. Ids are hashed relative to `root`.
+    pub fn new(ratio: f64, seed: u64, root: PathBuf) -> Self {
         Self {
             ratio: ratio.clamp(0.0, 1.0),
             seed,
+            root,
         }
     }
 }
@@ -38,7 +43,7 @@ impl Filter for SampleFilter {
         if self.ratio <= 0.0 {
             return Ok(false);
         }
-        Ok(score(self.seed, &mutant.id) < self.ratio)
+        Ok(score(self.seed, &mutant.relative_id(&self.root)) < self.ratio)
     }
 }
 
@@ -78,7 +83,7 @@ mod tests {
 
     #[test]
     fn ratio_one_admits_all() {
-        let f = SampleFilter::new(1.0, 42);
+        let f = SampleFilter::new(1.0, 42, PathBuf::new());
         for i in 0..100 {
             assert!(f.admits(&make_mutant(&format!("id-{i}"))).unwrap());
         }
@@ -86,7 +91,7 @@ mod tests {
 
     #[test]
     fn ratio_zero_admits_none() {
-        let f = SampleFilter::new(0.0, 42);
+        let f = SampleFilter::new(0.0, 42, PathBuf::new());
         for i in 0..100 {
             assert!(!f.admits(&make_mutant(&format!("id-{i}"))).unwrap());
         }
@@ -94,8 +99,8 @@ mod tests {
 
     #[test]
     fn determinism_for_same_seed() {
-        let f1 = SampleFilter::new(0.5, 12345);
-        let f2 = SampleFilter::new(0.5, 12345);
+        let f1 = SampleFilter::new(0.5, 12345, PathBuf::new());
+        let f2 = SampleFilter::new(0.5, 12345, PathBuf::new());
         for i in 0..200 {
             let m = make_mutant(&format!("id-{i}"));
             assert_eq!(f1.admits(&m).unwrap(), f2.admits(&m).unwrap());
@@ -104,8 +109,8 @@ mod tests {
 
     #[test]
     fn different_seeds_diverge() {
-        let f1 = SampleFilter::new(0.5, 1);
-        let f2 = SampleFilter::new(0.5, 2);
+        let f1 = SampleFilter::new(0.5, 1, PathBuf::new());
+        let f2 = SampleFilter::new(0.5, 2, PathBuf::new());
         let mut diffs = 0;
         for i in 0..500 {
             let m = make_mutant(&format!("id-{i}"));
@@ -119,7 +124,7 @@ mod tests {
 
     #[test]
     fn approximate_ratio_holds_for_500_samples() {
-        let f = SampleFilter::new(0.30, 7);
+        let f = SampleFilter::new(0.30, 7, PathBuf::new());
         let mut admitted = 0;
         let total = 500;
         for i in 0..total {
@@ -136,10 +141,28 @@ mod tests {
 
     #[test]
     fn out_of_range_ratios_clamp() {
-        let above = SampleFilter::new(2.0, 0);
-        let below = SampleFilter::new(-1.0, 0);
+        let above = SampleFilter::new(2.0, 0, PathBuf::new());
+        let below = SampleFilter::new(-1.0, 0, PathBuf::new());
         let m = make_mutant("x");
         assert!(above.admits(&m).unwrap());
         assert!(!below.admits(&m).unwrap());
+    }
+
+    #[test]
+    fn sample_is_the_same_at_any_checkout_path() {
+        // Same file in two clones: the same mutants pass at both (#102).
+        let pick = |root: &str| -> Vec<bool> {
+            let f = SampleFilter::new(0.5, 9, PathBuf::from(root));
+            (0..200)
+                .map(|i| {
+                    let mut m = make_mutant(&format!("{root}/src/m.py@{i}:arith-op-swap:+->-"));
+                    m.file = PathBuf::from(format!("{root}/src/m.py"));
+                    f.admits(&m).unwrap()
+                })
+                .collect()
+        };
+        let a = pick("/ci/a/repo");
+        assert_eq!(a, pick("/home/dev/wt"));
+        assert!(a.contains(&true) && a.contains(&false));
     }
 }

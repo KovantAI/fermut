@@ -261,12 +261,15 @@ fn rstest_interpreter_in(python: Option<&Path>, path: Option<&std::ffi::OsStr>) 
 /// venvs on the same base Python apart (their `bin/python` symlinks resolve
 /// to the same file); the file makes `bin/python` and `bin/python3.13`, or
 /// `x/../.venv` and `.venv`, one interpreter. Unresolvable parts fall back to
-/// the path as given.
-pub(crate) fn interpreter_identity(p: &Path) -> String {
+/// the path as given. Parts under the project `root` (a repo-local `.venv`)
+/// are written relative to it, so another checkout of the repo with its own
+/// `.venv` shares the cache.
+pub(crate) fn interpreter_identity(p: &Path, root: &Path) -> String {
     let abs = absolute_program(p);
     let canon = |q: &Path| q.canonicalize().unwrap_or_else(|_| q.to_path_buf());
+    let rel = |q: PathBuf| q.strip_prefix(root).map(Path::to_path_buf).unwrap_or(q);
     let dir = abs.parent().map(canon).unwrap_or_default();
-    format!("{}|{}", dir.display(), canon(&abs).display())
+    format!("{}|{}", rel(dir).display(), rel(canon(&abs)).display())
 }
 
 /// `/path/to/python` from a `#!/path/to/python` first line, when it exists.
@@ -297,10 +300,17 @@ mod tests {
             std::os::unix::fs::symlink(d.join("base/python3.13"), bin.join("python3.13")).unwrap();
             std::os::unix::fs::symlink("python3.13", bin.join("python")).unwrap();
         }
-        let a = interpreter_identity(&d.join("a/bin/python"));
-        assert_eq!(a, interpreter_identity(&d.join("a/bin/python3.13")));
-        assert_eq!(a, interpreter_identity(&d.join("b/../a/bin/python")));
-        assert_ne!(a, interpreter_identity(&d.join("b/bin/python")));
+        let id = |p: &str| interpreter_identity(&d.join(p), Path::new("/no/root"));
+        let a = id("a/bin/python");
+        assert_eq!(a, id("a/bin/python3.13"));
+        assert_eq!(a, id("b/../a/bin/python"));
+        assert_ne!(a, id("b/bin/python"));
+        // A venv inside the project root reads the same from any checkout.
+        let d = d.canonicalize().unwrap();
+        assert_eq!(
+            interpreter_identity(&d.join("a/bin/python"), &d.join("a")),
+            interpreter_identity(&d.join("b/bin/python"), &d.join("b")),
+        );
         let _ = fs::remove_dir_all(&d);
     }
 

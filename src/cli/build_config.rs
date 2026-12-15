@@ -554,14 +554,6 @@ pub(crate) fn build_config(
              can rerun the whole suite (unittest, or pytest without coverage) beside other \
              workers, so a tighter budget times out real survivors and scores them detected"
         );
-        // Only warn when asked for: the default quietly falls back to the flat timeout.
-        if explicit_factor.is_some() && !verify_baseline && cli_baseline_secs.is_none() {
-            warn!(
-                "--timeout-factor needs the baseline run to size timeouts; with \
-                 --no-verify-baseline (and no --baseline-secs or \
-                 FERMUT_BASELINE_SECS) every mutant uses the flat --timeout"
-            );
-        }
     }
 
     let max_memory = resolve_max_memory(
@@ -1616,39 +1608,6 @@ mod tests {
         assert_eq!(factor("timeout_factor = 0\n", &|_| ()), None);
         assert_eq!(factor("schemata = false\n", &|_| ()), Some(3.0));
         assert_eq!(factor("timeout_factor = 5\n", &|_| ()), Some(5.0));
-        // A default nobody asked for doesn't warn about a missing baseline.
-        let log = logged(|| {
-            factor("", &|a| a.no_verify_baseline = true);
-        });
-        assert!(
-            !log.contains("--timeout-factor needs the baseline run"),
-            "{log}"
-        );
-    }
-
-    #[test]
-    fn timeout_factor_warns_only_when_no_baseline_can_size_it() {
-        let tmp = tempfile::tempdir().unwrap();
-        let warns = |no_verify: bool, baseline_secs: Option<f64>| {
-            let mut args = run_args(empty_filter());
-            args.timeout_factor = Some(3.0);
-            args.no_verify_baseline = no_verify;
-            args.baseline_secs = baseline_secs;
-            logged(|| {
-                build_config(tmp.path().to_path_buf(), args).unwrap();
-            })
-            .contains("--timeout-factor needs the baseline run")
-        };
-        assert!(warns(true, None));
-        assert!(!warns(false, None), "baseline run sizes it");
-        assert!(!warns(true, Some(2.0)), "--baseline-secs sizes it");
-        let mut args = run_args(empty_filter());
-        args.no_verify_baseline = true;
-        let default_warns = logged(|| {
-            build_config(tmp.path().to_path_buf(), args).unwrap();
-        })
-        .contains("--timeout-factor needs the baseline run");
-        assert!(!default_warns, "the default factor stays quiet");
     }
 
     #[test]

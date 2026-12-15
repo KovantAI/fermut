@@ -21,6 +21,16 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
   fails the job. It helps a suite under about 8 s with hanging mutants;
   locally, without cache: more-itertools 269 → 93 s, markupsafe 34 → 12 s,
   pyjwt 47 → 34 s, same scores. A longer suite gains nothing from it.
+- `--no-verify-baseline` (what the GitHub Action passes by default) no longer
+  leaves every mutant on the flat `--timeout`. fermut runs the unmutated
+  suite for up to `(--timeout − 5) / --timeout-factor` seconds (8.3 s at the
+  defaults), the longest suite the budget can still tighten. Finished green:
+  mutant timeouts, and the default `--max-memory` cap, are sized from it.
+  Longer: it is stopped and mutants keep the flat `--timeout`. Red: a
+  warning, and the flat `--timeout`. It never fails the run.
+  `--baseline-secs` skips it. markupsafe with `--no-verify-baseline`: 0.6 s
+  probe, per-mutant timeout 30 → 7 s. The warning that `--timeout-factor`
+  needs the baseline is gone.
 
 ### Changed
 - The workflow written by `fermut init --with-gha` pins exact versions

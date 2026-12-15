@@ -1233,6 +1233,12 @@ impl<R: SchemaInner> Runner for SchemaRunner<R> {
         self.inner.set_memory_cap(bytes);
     }
 
+    // The inner runner's only: the schema's own baseline timeout also bounds
+    // the template's ready time, which the probe must not shorten.
+    fn set_baseline_timeout(&mut self, timeout: Duration) {
+        self.inner.set_baseline_timeout(timeout);
+    }
+
     fn run(&self, mutant: &Arc<Mutant>) -> Result<MutantOutcome> {
         let all = self.inner.record_all();
         match self

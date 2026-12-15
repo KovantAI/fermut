@@ -25,7 +25,8 @@ several pytest sessions that append to the same file):
 - ``{"ev":"deselect","nodeid":...}`` -- a test was deselected (``--deselect``,
   ``-k``, ``-m``, or a plugin calling ``pytest_deselected``)
 - ``{"ev":"begin","nodeid":...}`` -- a test started
-- ``{"ev":"test","nodeid":...,"when":...,"dur":...}`` -- a test phase failed
+- ``{"ev":"test","nodeid":...,"when":...,"dur":...,"out":...}`` -- a test phase
+  failed; ``out`` is the tail of its failure text
 - ``{"ev":"dur","nodeid":...,"dur":...}`` -- a passing test's call duration
 - ``{"ev":"finish","exit":N}`` -- session finished
 
@@ -334,6 +335,12 @@ def pytest_runtest_logstart(nodeid, location):
     _emit({"ev": "begin", "nodeid": nodeid})
 
 
+def _tail(text, lines=15, limit=1500):
+    """The last lines of a failure, enough to see what raised."""
+    text = "\n".join(text.strip().splitlines()[-lines:])
+    return text[-limit:]
+
+
 def pytest_runtest_logreport(report):
     if report.failed:
         _emit(
@@ -342,6 +349,7 @@ def pytest_runtest_logreport(report):
                 "nodeid": report.nodeid,
                 "when": report.when,
                 "dur": report.duration,
+                "out": _tail(report.longreprtext),
             }
         )
     elif report.when == "call":

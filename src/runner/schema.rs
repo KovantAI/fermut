@@ -1233,6 +1233,12 @@ impl<R: SchemaInner> Runner for SchemaRunner<R> {
         self.inner.set_memory_cap(bytes);
     }
 
+    // The inner runner's only: the schema's own baseline timeout also bounds
+    // the template's ready time, which the probe must not shorten.
+    fn set_baseline_timeout(&mut self, timeout: Duration) {
+        self.inner.set_baseline_timeout(timeout);
+    }
+
     fn run(&self, mutant: &Arc<Mutant>) -> Result<MutantOutcome> {
         let all = self.inner.record_all();
         match self
@@ -1396,6 +1402,8 @@ struct Done {
     ran: Vec<String>,
     #[serde(default)]
     why: HashMap<String, String>,
+    #[serde(default)]
+    out: Option<String>,
 }
 
 /// The template process every worker shares, and the protocol over its
@@ -1639,6 +1647,7 @@ impl Template {
             status: (!done.timed_out).then(|| ExitStatus::from_raw(done.status)),
             result: RunResult {
                 failures: done.failed.into_iter().map(from_mirror).collect(),
+                killer_output: done.out,
                 unfinished: done.unfinished.map(from_mirror),
                 test_secs: done.test_secs,
                 ..RunResult::default()
@@ -2259,6 +2268,7 @@ done"#,
             key_base: dir.to_path_buf(),
             plugin: false,
             baseline_ids: None,
+            keep_output: false,
         }))
     }
 

@@ -82,6 +82,10 @@ def test_setup_error(broken):
         ("test_a.py::test_setup_error", "setup"),
     ]
     assert all(isinstance(e["dur"], float) for e in events if e["ev"] == "test")
+    # Each failure carries the tail of its text: what raised.
+    out = {e["nodeid"]: e["out"] for e in events if e["ev"] == "test"}
+    assert "assert False" in out["test_a.py::test_fails"]
+    assert "RuntimeError: setup" in out["test_a.py::test_setup_error"]
 
 
 def test_import_error_under_node_ids_is_a_collect_event(pytester, report):

@@ -60,6 +60,9 @@ pub(crate) struct RunResult {
     pub internal_error: Option<bool>,
     /// Node ids of failed test phases, in the order they were reported.
     pub failures: Vec<String>,
+    /// The tail of the first failed phase's failure text: what the killer
+    /// raised.
+    pub killer_output: Option<String>,
     /// The last test that began in a session that never finished. On a
     /// timed-out run, the test it hung in.
     pub unfinished: Option<String>,
@@ -84,6 +87,8 @@ struct Event {
     pid: u64,
     #[serde(default)]
     dur: Option<f64>,
+    #[serde(default)]
+    out: Option<String>,
 }
 
 impl RunResult {
@@ -126,6 +131,9 @@ impl RunResult {
                 }
                 "test" => {
                     out.test_secs += event.dur.unwrap_or(0.0);
+                    if out.failures.is_empty() {
+                        out.killer_output = event.out;
+                    }
                     if let Some(id) = event.nodeid {
                         out.failures.push(id);
                     }
@@ -200,6 +208,18 @@ mod tests {
     }
 
     #[test]
+    fn killer_output_is_the_first_failures_text() {
+        let text = r#"{"v":1,"ev":"start","pytest":"9.2.0","pid":1}
+{"ev":"test","nodeid":"t.py::a","when":"call","dur":0.0,"out":"E   FileNotFoundError: x","pid":1}
+{"ev":"test","nodeid":"t.py::b","when":"call","dur":0.0,"out":"E   assert 1 == 2","pid":1}
+{"ev":"finish","exit":1,"pid":1}
+"#;
+        let r = RunResult::parse(text).unwrap();
+        assert_eq!(r.killer(), Some("t.py::a"));
+        assert_eq!(r.killer_output.as_deref(), Some("E   FileNotFoundError: x"));
+    }
+
+    #[test]
     fn test_failure_names_first_failed_test() {
         let text = r#"{"v":1,"ev":"start","pytest":"8.4.2","pid":1}
 {"ev":"begin","nodeid":"tests/t.py::a","pid":1}
@@ -212,6 +232,7 @@ mod tests {
         let r = RunResult::parse(text).unwrap();
         assert_eq!(r.killer(), Some("tests/t.py::b[x - y]"));
         assert_eq!(r.failures.len(), 2);
+        assert_eq!(r.killer_output, None, "no `out`: older plugin");
         assert!(!r.import_broke());
     }
 

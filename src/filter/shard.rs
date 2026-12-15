@@ -1,13 +1,14 @@
 //! Deterministic shard filter. With `--shard i/n` the run processes only
-//! mutants whose `hash(mutant.id) % n == i - 1` — the i-th of n disjoint
-//! slices.
+//! mutants whose `hash(id) % n == i - 1` — the i-th of n disjoint slices. The
+//! id is hashed relative to the project root ([`Mutant::relative_id`]), so
+//! runners with different workspace paths still split the same way.
 //!
 //! No coordination required between shards. Run all N in parallel (CI
 //! matrix, separate hosts, anything), then `fermut merge` to combine the
 //! per-shard JSON reports.
 
 use std::collections::HashSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use sha2::{Digest, Sha256};
@@ -26,16 +27,18 @@ pub struct ShardFilter {
     /// 0-based internally; CLI parses 1-based.
     index: u32,
     total: u32,
+    root: PathBuf,
 }
 
 impl ShardFilter {
     /// `index` is 1-based; range `1..=total`.
-    pub fn new(index: u32, total: u32) -> Self {
+    pub fn new(index: u32, total: u32, root: PathBuf) -> Self {
         assert!(total > 0, "shard total must be >= 1");
         assert!(index >= 1 && index <= total, "shard index out of range");
         Self {
             index: index - 1,
             total,
+            root,
         }
     }
 }
@@ -46,7 +49,7 @@ impl Filter for ShardFilter {
     }
 
     fn admits(&self, mutant: &Mutant) -> Result<bool> {
-        Ok(shard_of(&mutant.id, self.total) == self.index)
+        Ok(shard_of(&mutant.relative_id(&self.root), self.total) == self.index)
     }
 }
 
@@ -127,7 +130,9 @@ mod tests {
     #[test]
     fn shards_partition_input() {
         let total = 4u32;
-        let filters: Vec<ShardFilter> = (1..=total).map(|i| ShardFilter::new(i, total)).collect();
+        let filters: Vec<ShardFilter> = (1..=total)
+            .map(|i| ShardFilter::new(i, total, PathBuf::new()))
+            .collect();
         let mut counts = [0usize; 4];
         let total_mutants = 1_000;
         for i in 0..total_mutants {
@@ -157,7 +162,7 @@ mod tests {
 
     #[test]
     fn single_shard_admits_everything() {
-        let f = ShardFilter::new(1, 1);
+        let f = ShardFilter::new(1, 1, PathBuf::new());
         for i in 0..100 {
             assert!(f.admits(&make_mutant(&format!("id-{i}"))).unwrap());
         }
@@ -165,8 +170,8 @@ mod tests {
 
     #[test]
     fn shard_selection_is_deterministic() {
-        let f1 = ShardFilter::new(2, 5);
-        let f2 = ShardFilter::new(2, 5);
+        let f1 = ShardFilter::new(2, 5, PathBuf::new());
+        let f2 = ShardFilter::new(2, 5, PathBuf::new());
         for i in 0..200 {
             let m = make_mutant(&format!("id-{i}"));
             assert_eq!(f1.admits(&m).unwrap(), f2.admits(&m).unwrap());
@@ -192,5 +197,23 @@ mod tests {
             SHARD_FILTER_NAME,
             "merge must read its skips as placeholders"
         );
+    }
+
+    #[test]
+    fn shard_is_the_same_at_any_checkout_path() {
+        // Same file in two clones: the same mutants pass at both (#102).
+        let pick = |root: &str| -> Vec<bool> {
+            let f = ShardFilter::new(2, 3, PathBuf::from(root));
+            (0..200)
+                .map(|i| {
+                    let mut m = make_mutant(&format!("{root}/src/m.py@{i}:arith-op-swap:+->-"));
+                    m.file = PathBuf::from(format!("{root}/src/m.py"));
+                    f.admits(&m).unwrap()
+                })
+                .collect()
+        };
+        let a = pick("/ci/a/repo");
+        assert_eq!(a, pick("/home/dev/wt"));
+        assert!(a.contains(&true) && a.contains(&false));
     }
 }

@@ -30,6 +30,19 @@ pub fn load(path: &std::path::Path) -> Result<Report> {
     serde_json::from_str(&text).with_context(|| format!("parsing report {}", path.display()))
 }
 
+/// The last 15 lines of `text`, at most 1,500 characters (`--keep-output`;
+/// the pytest plugins cut a failure the same way). `None` when blank.
+pub(crate) fn output_tail(text: &str) -> Option<String> {
+    let lines: Vec<&str> = text.trim().lines().collect();
+    let tail = lines[lines.len().saturating_sub(15)..].join("\n");
+    let start = tail.len().saturating_sub(1500);
+    let start = (start..=tail.len())
+        .find(|&i| tail.is_char_boundary(i))
+        .unwrap_or(tail.len());
+    let tail = &tail[start..];
+    (!tail.is_empty()).then(|| tail.to_string())
+}
+
 #[derive(Copy, Clone, Debug)]
 #[non_exhaustive]
 pub enum ReportFormat {
@@ -49,6 +62,11 @@ pub enum MutantOutcome {
         /// verdict cache (see `crate::cache`).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         killer: Option<String>,
+        /// The tail of the killer's failure text (traceback, assertion), when
+        /// the reporter plugin saw it: shows whether the kill was the mutant's
+        /// doing or a test failing for its own reasons.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        killer_output: Option<String>,
         /// Set when the kill was inferred, not observed (`--only-dominators`):
         /// the id of the dominator whose killing test `killer` is in this
         /// mutant's recorded kill-set. Counted in the score, reported apart.
@@ -86,6 +104,10 @@ pub enum MutantOutcome {
     Error {
         mutant: Arc<Mutant>,
         message: String,
+        /// The tail of the run's output (pytest's errors, a traceback), with
+        /// `--keep-output`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        output: Option<String>,
         /// How long the run took. Absent when unmeasured (a verdict cached
         /// by an older fermut, or a runner that doesn't time runs).
         #[serde(default, flatten)]
@@ -112,6 +134,7 @@ impl MutantOutcome {
         Self::Killed {
             mutant: m.into(),
             killer: None,
+            killer_output: None,
             inferred_from: None,
             timing: None,
         }
@@ -122,6 +145,7 @@ impl MutantOutcome {
         Self::Killed {
             mutant: m.into(),
             killer,
+            killer_output: None,
             inferred_from: None,
             timing: None,
         }
@@ -133,6 +157,7 @@ impl MutantOutcome {
         Self::Killed {
             mutant: m.into(),
             killer: Some(killer),
+            killer_output: None,
             inferred_from: Some(from),
             timing: None,
         }
@@ -176,6 +201,23 @@ impl MutantOutcome {
             _ => None,
         }
     }
+    /// Attach the killer's failure text to a `Killed` outcome; a no-op on
+    /// any other.
+    #[must_use]
+    pub fn with_killer_output(mut self, out: Option<String>) -> Self {
+        if let Self::Killed { killer_output, .. } = &mut self {
+            *killer_output = out;
+        }
+        self
+    }
+    /// Attach a run's output to an `Error` outcome; a no-op on any other.
+    #[must_use]
+    pub fn with_output(mut self, out: Option<String>) -> Self {
+        if let Self::Error { output, .. } = &mut self {
+            *output = out;
+        }
+        self
+    }
     /// Attach the run's timing. A no-op on outcomes that never ran a test
     /// (`skipped`, `equivalent`).
     #[must_use]
@@ -198,6 +240,7 @@ impl MutantOutcome {
     pub fn error(m: impl Into<Arc<Mutant>>, message: String) -> Self {
         Self::Error {
             mutant: m.into(),
+            output: None,
             message,
             timing: None,
         }
@@ -897,6 +940,59 @@ mod tests {
 
     fn report(outcomes: Vec<MutantOutcome>) -> Report {
         Report::new(outcomes)
+    }
+
+    #[test]
+    fn output_tail_keeps_the_last_lines_and_characters() {
+        assert_eq!(output_tail("  \n "), None);
+        let many: String = (1..=20).map(|i| format!("line {i}\n")).collect();
+        let t = output_tail(&many).unwrap();
+        assert!(t.starts_with("line 6\n") && t.ends_with("line 20"), "{t}");
+        // Cut by characters on a char boundary, keeping the end.
+        let long = "é".repeat(1000) + "END";
+        let t = output_tail(&long).unwrap();
+        assert!(t.len() <= 1500 && t.ends_with("END"), "{}", t.len());
+    }
+
+    #[test]
+    fn error_output_is_optional() {
+        let e = MutantOutcome::error(make_mutant(), "pytest exit 3".into());
+        assert!(serde_json::to_value(&e).unwrap().get("output").is_none());
+        let v = serde_json::to_value(e.with_output(Some("INTERNALERROR> boom".into()))).unwrap();
+        assert_eq!(v["output"], "INTERNALERROR> boom");
+        let back: MutantOutcome = serde_json::from_value(v).unwrap();
+        assert!(matches!(
+            back,
+            MutantOutcome::Error {
+                output: Some(_),
+                ..
+            }
+        ));
+        // Only an error carries it.
+        let s = MutantOutcome::survived(make_mutant()).with_output(Some("x".into()));
+        assert!(serde_json::to_value(&s).unwrap().get("output").is_none());
+    }
+
+    #[test]
+    fn killer_output_is_optional_and_absent_when_unknown() {
+        // Absent stays absent: a cached kill's JSON (and so its MAC) is
+        // unchanged by the field's existence.
+        let plain = MutantOutcome::killed_by(make_mutant(), Some("t.py::a".into()));
+        let v = serde_json::to_value(&plain).unwrap();
+        assert!(v.get("killer_output").is_none(), "{v}");
+        let o = plain.with_killer_output(Some("E   boom".into()));
+        let v = serde_json::to_value(&o).unwrap();
+        assert_eq!(v["killer_output"], "E   boom");
+        let back: MutantOutcome = serde_json::from_value(v).unwrap();
+        assert!(
+            matches!(back, MutantOutcome::Killed { killer_output: Some(t), .. } if t == "E   boom")
+        );
+        // Only a kill carries it.
+        let s = MutantOutcome::survived(make_mutant()).with_killer_output(Some("x".into()));
+        assert!(serde_json::to_value(&s)
+            .unwrap()
+            .get("killer_output")
+            .is_none());
     }
 
     #[test]

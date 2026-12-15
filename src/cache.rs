@@ -519,6 +519,37 @@ impl Cache {
         Some((entry.outcome.clone(), entry.equiv_checked, basis))
     }
 
+    /// Rename entries keyed by an absolute path under `root` to the relative
+    /// key the engine now uses, so a cache written before keys were relative
+    /// keeps hitting. Entries were verified on load; a moved one is re-signed
+    /// under its new key. An entry already under the relative key wins. Keys
+    /// under another root are left alone.
+    pub fn relativize_keys(&mut self, root: &Path) {
+        if !root.is_absolute() {
+            return;
+        }
+        let prefix = format!("{}{}", root.display(), std::path::MAIN_SEPARATOR);
+        let moved: Vec<String> = self
+            .entries
+            .keys()
+            .filter(|k| k.starts_with(&prefix))
+            .cloned()
+            .collect();
+        for abs in moved {
+            let Some(mut entry) = self.entries.remove(&abs) else {
+                continue;
+            };
+            let rel = abs[prefix.len()..].to_string();
+            if self.entries.contains_key(&rel) {
+                continue;
+            }
+            if let Some(k) = self.key.as_deref() {
+                entry.mac = compute_mac(k, &rel, &entry).ok();
+            }
+            self.entries.insert(rel, entry);
+        }
+    }
+
     /// Drop `mutant_id`'s entry (an audit found its cached kill didn't
     /// reproduce).
     pub fn remove(&mut self, mutant_id: &str) {
@@ -561,6 +592,9 @@ impl Cache {
         ) {
             return;
         }
+        // `--keep-output` text is for this run's report only: never cached
+        // (it can hold secrets, and the cache travels between CI runs).
+        let outcome = outcome.with_killer_output(None);
         let killer_scope = killer_scope.filter(|_| outcome.killer().is_some());
         let basis = basis.filter(|_| {
             matches!(
@@ -940,6 +974,45 @@ mod tests {
     }
 
     #[test]
+    fn relativize_keys_moves_entries_under_the_root_and_re_signs_them() {
+        let key = b"test-cache-key-with-enough-entropy".to_vec();
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("cache.json");
+        let root = tmp.path();
+        let sep = std::path::MAIN_SEPARATOR;
+        let abs = |k: &str| format!("{}{sep}{k}", root.display());
+
+        let mut c = keyed_cache(&key);
+        let put = |c: &mut Cache, id: String, h: &str| {
+            c.insert(
+                id.clone(),
+                h.into(),
+                "s".into(),
+                MutantOutcome::killed(make_mutant(&id)),
+            );
+        };
+        put(&mut c, abs("m.py::f@3:x:a->b"), "old");
+        put(&mut c, abs("n.py@9:x:a->b"), "old");
+        put(&mut c, "n.py@9:x:a->b".into(), "new"); // already relative: wins
+        put(&mut c, "/other/clone/m.py@1:x:a->b".into(), "other");
+        c.relativize_keys(root);
+        c.relativize_keys(Path::new("")); // not absolute: no-op
+        c.save(&path).unwrap();
+
+        let loaded = Cache::load_with_key(&path, Some(key));
+        assert_eq!(loaded.dropped_on_load(), 0, "moved entries re-signed");
+        assert!(loaded.lookup("m.py::f@3:x:a->b", "old", "s").is_some());
+        assert!(loaded.lookup("n.py@9:x:a->b", "new", "s").is_some());
+        assert!(loaded
+            .lookup(&abs("m.py::f@3:x:a->b"), "old", "s")
+            .is_none());
+        assert!(loaded
+            .lookup("/other/clone/m.py@1:x:a->b", "other", "s")
+            .is_some());
+        assert_eq!(loaded.len(), 3);
+    }
+
+    #[test]
     fn saved_deselection_round_trips_by_key_and_drops_when_tampered() {
         let key = b"test-cache-key".to_vec();
         let tmp = tempfile::tempdir().unwrap();
@@ -1266,6 +1339,29 @@ mod tests {
 
         let loaded = Cache::load_with_key(&path, None);
         assert!(loaded.lookup("id-1", "hashA", "scope-x").is_some());
+    }
+
+    #[test]
+    fn kept_output_is_never_cached() {
+        let mut c = Cache::default();
+        c.insert(
+            "id-1".into(),
+            "hashA".into(),
+            "scope-x".into(),
+            killed_by_a("id-1").with_killer_output(Some("E   secret=hunter2".into())),
+        );
+        let hit = c.lookup("id-1", "hashA", "scope-x").expect("cached");
+        assert_eq!(hit.killer(), Some("tests/test_a.py::test_a"));
+        assert!(
+            matches!(
+                hit,
+                MutantOutcome::Killed {
+                    killer_output: None,
+                    ..
+                }
+            ),
+            "{hit:?}"
+        );
     }
 
     // ---- killer-keyed lookup ----------------------------------------------

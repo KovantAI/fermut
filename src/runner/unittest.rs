@@ -211,6 +211,10 @@ impl Runner for UnittestRunner {
         self.mem_cap = Some(bytes);
     }
 
+    fn set_baseline_timeout(&mut self, timeout: Duration) {
+        self.baseline_timeout = timeout;
+    }
+
     fn run(&self, mutant: &Arc<Mutant>) -> Result<MutantOutcome> {
         run_patched(
             &self.tests,
@@ -556,7 +560,7 @@ mod tests {
                     "expected zero-collection error, got: {output}"
                 );
             }
-            BaselineStatus::Passed { .. } => panic!("zero-collection must not pass vacuously"),
+            other => panic!("zero-collection must fail, got {other:?}"),
         }
     }
 
@@ -581,7 +585,7 @@ mod tests {
                     "got: {output}"
                 );
             }
-            BaselineStatus::Passed { .. } => panic!("zero-collection must not pass vacuously"),
+            other => panic!("zero-collection must fail, got {other:?}"),
         }
     }
 

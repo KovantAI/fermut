@@ -88,6 +88,9 @@ pub struct PytestRunner {
     deselection: Mutex<Option<super::Deselection>>,
     /// A private `HOME` per mirror (and per schemata fork).
     pub(super) private_home: bool,
+    /// `--keep-output`: put the killer's failure text and an errored run's
+    /// pytest output on the outcome.
+    keep_output: bool,
     /// Whether a killing run's ordered test ids pass with no mutant applied,
     /// by id list (see [`Self::confirms`]).
     confirmed: Mutex<HashMap<Vec<String>, bool>>,
@@ -116,6 +119,7 @@ pub struct PytestConfig {
     pub key_base: PathBuf,
     pub plugin: bool,
     pub baseline_ids: Option<Vec<String>>,
+    pub keep_output: bool,
 }
 
 impl PytestRunner {
@@ -140,6 +144,7 @@ impl PytestRunner {
             key_base,
             plugin,
             baseline_ids,
+            keep_output,
         } = config;
         // pytest rejects `--hypothesis-seed` outright ("unrecognized
         // arguments") when the Hypothesis plugin isn't installed, which would
@@ -172,6 +177,7 @@ impl PytestRunner {
             key_base,
             plugin,
             baseline_ids,
+            keep_output,
             deselection: Mutex::new(None),
             confirmed: Mutex::new(HashMap::new()),
         }
@@ -365,17 +371,31 @@ impl PytestRunner {
         // when it's mutants dying as intended). Discard it — except when
         // capturing to learn the killer's node id from the `-rfE` summary.
         // stderr is always discarded.
+        // `--keep-output` sends what would be discarded to a temp file
+        // instead (one file description, so the streams interleave).
+        let log = if self.keep_output {
+            Some(tempfile::NamedTempFile::new().context("creating the run's output log")?)
+        } else {
+            None
+        };
+        let to_log = |log: &Option<tempfile::NamedTempFile>| -> Result<Stdio> {
+            Ok(match log {
+                Some(f) => f.as_file().try_clone()?.into(),
+                None => Stdio::null(),
+            })
+        };
         let stdout_cfg = if capture {
             Stdio::piped()
         } else {
-            Stdio::null()
+            to_log(&log)?
         };
-        cmd.stdout(stdout_cfg).stderr(Stdio::null());
+        cmd.stdout(stdout_cfg).stderr(to_log(&log)?);
         Ok(MutantCommand {
             cmd,
             ids,
             sole,
             result,
+            log,
         })
     }
 
@@ -519,7 +539,11 @@ impl PytestRunner {
                         // Exit 2 (collection error) or a signal has no killing
                         // *test* to name, so the sole id is used on exit 1 only.
                         .or_else(|| sole.filter(|_| status.code() == Some(1)));
-                    MutantOutcome::killed_by(mutant.clone(), killer)
+                    MutantOutcome::killed_by(mutant.clone(), killer).with_killer_output(
+                        reported
+                            .filter(|_| self.keep_output)
+                            .and_then(|r| r.killer_output.clone()),
+                    )
                 }
                 // The mutant broke a selected module's import: no killer test
                 // to record (collection failed before any test ran).
@@ -561,6 +585,8 @@ struct MutantCommand {
     sole: Option<String>,
     /// Where the reporter plugin writes this run's result (plugin on).
     result: Option<PathBuf>,
+    /// `--keep-output`: the run's stderr, and its stdout unless captured.
+    log: Option<tempfile::NamedTempFile>,
 }
 
 /// A per-run reporter result file, deleted when dropped so a long run doesn't
@@ -608,6 +634,25 @@ fn read_reported(
         );
     }
     reported
+}
+
+/// The tail of an errored run's output for `--keep-output`: the captured
+/// stdout, then the log (stderr, and stdout when not captured), with mirror
+/// paths shown as project paths. `None` when the run printed nothing.
+fn run_output(
+    captured: Option<String>,
+    log: Option<&tempfile::NamedTempFile>,
+    mirror: &super::Mirror,
+) -> Option<String> {
+    let logged = log
+        .and_then(|f| std::fs::read(f.path()).ok())
+        .map(|b| mirror.text_from_mirror(&String::from_utf8_lossy(&b)));
+    let text = [captured, logged]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join("\n");
+    crate::report::output_tail(&text)
 }
 
 /// A result-file path unique across every run in this process.
@@ -879,6 +924,7 @@ impl PytestRunner {
                     ids,
                     sole,
                     result,
+                    log,
                 } = self.build_mutant_command(mirror, mutant, &key_file, key_op, only)?;
                 let result = result.map(ResultFile);
                 let started = Instant::now();
@@ -889,6 +935,7 @@ impl PytestRunner {
                 let waited = (status, output.map(|o| mirror.text_from_mirror(&o)));
                 let wall = started.elapsed();
                 let reported = read_reported(mirror, result.as_ref(), waited.0.is_some());
+                let captured = waited.1.clone().filter(|_| self.keep_output);
                 // Exit 4 is ambiguous under node-id selection (see `exit.rs`). The
                 // reporter plugin saw whether test code failed to import; without
                 // its result (plugin off or failed to load) the mutant is still
@@ -931,6 +978,12 @@ impl PytestRunner {
                         key_op,
                     )
                     .with_timing(run_timing(wall, reported.as_ref()));
+                let outcome = match outcome {
+                    MutantOutcome::Error { .. } if self.keep_output => {
+                        outcome.with_output(run_output(captured, log.as_ref(), mirror))
+                    }
+                    o => o,
+                };
                 // pytest exit 1: a selected test failed. A broken import or a
                 // timeout is the mutant's however the tests behave.
                 if code == Some(1) && !import_broke && !ids.is_empty() {
@@ -939,10 +992,9 @@ impl PytestRunner {
                 Ok(outcome)
             },
         )?;
-        match killed_by {
-            Some(ids)
-                if matches!(outcome, MutantOutcome::Killed { .. }) && !self.confirms(&ids) =>
-            {
+        match (killed_by, outcome) {
+            // The kill's failure text is what the error is about.
+            (Some(ids), MutantOutcome::Killed { killer_output, .. }) if !self.confirms(&ids) => {
                 Ok(MutantOutcome::error(
                     mutant.clone(),
                     format!(
@@ -950,9 +1002,10 @@ impl PytestRunner {
                          (an order-dependent or broken test): {}",
                         ids.join(" ")
                     ),
-                ))
+                )
+                .with_output(killer_output))
             }
-            _ => Ok(outcome),
+            (_, outcome) => Ok(outcome),
         }
     }
 
@@ -1035,6 +1088,10 @@ impl Runner for PytestRunner {
 
     fn set_memory_cap(&mut self, bytes: u64) {
         self.mem_cap = Some(bytes);
+    }
+
+    fn set_baseline_timeout(&mut self, timeout: Duration) {
+        self.baseline_timeout = timeout;
     }
 
     fn take_kill_records(&self) -> Vec<crate::kill_order::KillRecord> {
@@ -1725,6 +1782,7 @@ mod tests {
             key_base: PathBuf::from("."),
             plugin: false,
             baseline_ids: None,
+            keep_output: false,
         }
     }
 
@@ -1958,6 +2016,44 @@ mod tests {
         (out, r.take_kill_records().len())
     }
 
+    /// `--keep-output` alone decides whether the killer's failure text
+    /// reaches the outcome; the plugin always reports it.
+    #[cfg(unix)]
+    #[test]
+    fn killer_output_needs_keep_output() {
+        let tmp = tempfile::tempdir().unwrap();
+        let m = Arc::new(mutant_in(tmp.path()));
+        let reported = RunResult {
+            failures: vec!["t.py::a".into()],
+            killer_output: Some("E   FileNotFoundError: x".into()),
+            ..RunResult::default()
+        };
+        let classify = |keep: bool| {
+            let mut r = runner(false, breadth_ctx(tmp.path()));
+            r.keep_output = keep;
+            r.classify_run(
+                &m,
+                (exited(1), None),
+                Some(&reported),
+                false,
+                None,
+                "foo.py",
+                "op",
+            )
+        };
+        assert!(matches!(
+            classify(false),
+            MutantOutcome::Killed {
+                killer_output: None,
+                ..
+            }
+        ));
+        assert!(matches!(
+            classify(true),
+            MutantOutcome::Killed { killer_output: Some(t), .. } if t == "E   FileNotFoundError: x"
+        ));
+    }
+
     #[cfg(unix)]
     #[test]
     fn reported_killer_names_the_kill_and_is_learned() {
@@ -2089,6 +2185,49 @@ mod tests {
         );
         assert!(matches!(o, MutantOutcome::Killed { .. }), "{o:?}");
         assert_eq!(runs, 4, "two mutant runs, the check and its retry");
+    }
+
+    /// `--keep-output` puts an errored run's captured stdout and logged
+    /// stderr on the outcome; without it the output is dropped.
+    #[cfg(unix)]
+    #[test]
+    fn keep_output_attaches_an_errored_runs_output() {
+        use std::os::unix::fs::PermissionsExt;
+        let run = |keep: bool| {
+            let tmp = tempfile::tempdir().unwrap();
+            let proj = tmp.path().join("proj");
+            std::fs::create_dir_all(proj.join("tests")).unwrap();
+            std::fs::write(proj.join("pyproject.toml"), "").unwrap();
+            let py = tmp.path().join("python");
+            std::fs::write(
+                &py,
+                "#!/bin/sh\necho on-stdout\necho 'INTERNALERROR> boom' >&2\nexit 3\n",
+            )
+            .unwrap();
+            std::fs::set_permissions(&py, std::fs::Permissions::from_mode(0o755)).unwrap();
+            let mut r = runner(false, breadth_ctx(&proj));
+            r.tests = proj.join("tests");
+            r.python = Some(py);
+            r.keep_output = keep;
+            let ids = ["tests/t.py::a".to_string(), "tests/t.py::b".to_string()];
+            let m = Arc::new(mutant_in(&proj));
+            r.run_tests(&m, &ids).unwrap().unwrap()
+        };
+        let o = run(true);
+        let MutantOutcome::Error {
+            output: Some(out), ..
+        } = &o
+        else {
+            panic!("{o:?}")
+        };
+        assert!(
+            out.contains("on-stdout") && out.ends_with("INTERNALERROR> boom"),
+            "{out}"
+        );
+        assert!(
+            matches!(run(false), MutantOutcome::Error { output: None, .. }),
+            "dropped without --keep-output"
+        );
     }
 
     /// A survivor's delta runs exactly the given tests, not the coverage

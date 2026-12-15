@@ -16,7 +16,7 @@ pub mod region;
 mod text_range_serde;
 pub mod visitor;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use ruff_text_size::TextRange;
 use serde::{Deserialize, Serialize};
@@ -87,6 +87,19 @@ fn is_zero(n: &u32) -> bool {
 }
 
 impl Mutant {
+    /// `id` with its file part relative to `root`, the same at any checkout
+    /// location. Cache keys and the `--sample`/`--shard` hashes use it, so a
+    /// clone, worktree or CI cache restored at another path still matches.
+    /// `id` itself stays absolute: reports and `merge` rely on it. Falls back
+    /// to `id` when the file isn't under `root`.
+    pub fn relative_id(&self, root: &Path) -> String {
+        let abs = self.file.display().to_string();
+        match (self.id.strip_prefix(&abs), self.file.strip_prefix(root)) {
+            (Some(rest), Ok(rel)) => format!("{}{rest}", rel.display()),
+            _ => self.id.clone(),
+        }
+    }
+
     pub fn describe(&self) -> String {
         // Include the byte offset (`@N`, same value the id carries) so two
         // mutants of the same operator on the same line — e.g. both `<=` in
@@ -122,6 +135,27 @@ mod tests {
             body_line: 0,
             site: None,
         }
+    }
+
+    #[test]
+    fn relative_id_strips_the_root_from_the_file_part_only() {
+        let mut m = mutant_at(3, 5);
+        m.file = PathBuf::from("/a/clone/src/f.py");
+        m.id = "/a/clone/src/f.py@3:boundary-shift:<=-><".into();
+        assert_eq!(
+            m.relative_id(Path::new("/a/clone")),
+            Path::new("src/f.py").display().to_string() + "@3:boundary-shift:<=-><"
+        );
+        // Another checkout of the same file: same relative id.
+        let mut other = m.clone();
+        other.file = PathBuf::from("/b/wt/src/f.py");
+        other.id = "/b/wt/src/f.py@3:boundary-shift:<=-><".into();
+        assert_eq!(
+            other.relative_id(Path::new("/b/wt")),
+            m.relative_id(Path::new("/a/clone"))
+        );
+        // Outside the root: unchanged.
+        assert_eq!(m.relative_id(Path::new("/elsewhere")), m.id);
     }
 
     #[test]

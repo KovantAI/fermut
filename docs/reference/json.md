@@ -77,12 +77,12 @@ status:
 
 | `status` | Extra fields | Counts toward the score |
 |---|---|---|
-| `killed` | `killer`: node id of the failing test, when known. `inferred_from`: the dominator id, for an inferred kill. | detected |
+| `killed` | `killer`: node id of the failing test, when known. `killer_output`: with `--keep-output`, the last lines (at most 1,500 characters) of that test's failure; use it to tell a real kill from a test that failed for its own reasons. `inferred_from`: the dominator id, for an inferred kill. | detected |
 | `timed_out` | `hung_in`: node id of the test running when time ran out, when known. | detected |
 | `survived` | — | undetected |
 | `skipped` | `filter`: why it never ran (below). | no |
 | `equivalent` | `reason`, `source`: which detector proved it a no-op. | no |
-| `error` | `message`: what went wrong. | no |
+| `error` | `message`: what went wrong. `output`: with `--keep-output`, the tail of the run's pytest output (for a kill the same tests reproduce with no mutant, the kill's failure text). | no |
 
 `killed`, `timed_out`, `survived` and `error` may also carry `duration_ms`
 (wall time of the test run) and `test_ms` (time inside tests, as fermut's

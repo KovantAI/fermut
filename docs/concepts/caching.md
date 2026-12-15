@@ -22,7 +22,10 @@ After every successful mutant evaluation, fermut writes one entry to
   so an edit above the def, or inside another function, doesn't move
   it. At module level it is the
   [`mutant.id`](glossary.md#mutant-id), whose byte offset is from the
-  start of the file. Reports always show the `mutant.id`.
+  start of the file. The file part is relative to the project root, so
+  a clone, a worktree or a CI cache restored at another path still hits
+  (an in-project `.venv` counts as the same interpreter at any path).
+  Reports always show the `mutant.id`.
 - `ast_hash(source_file)` is an **AST-structural** hash of the source
   the mutant's verdict depends on. Whitespace, comments, and pure
   formatting changes don't change it (see

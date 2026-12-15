@@ -149,8 +149,9 @@ If `fermut.toml` sets `diff_only` (the `pr-gate` profile does), add
 file is missing: keep the `fermut coverage` step, or pass `--no-coverage`
 to run every test against every mutant.
 
-Shards are deterministic per `mutant.id` — no coordination, no
-overlap.
+Shards are deterministic per `mutant.id`, with the file path taken
+relative to the project root, so runners with different workspace paths
+split the same way — no coordination, no overlap.
 
 `fermut merge` requires every shard's report and refuses to guess: a
 missing shard (a mutant left with only its `shard` placeholder) or two

@@ -140,6 +140,7 @@ pub fn run(cfg: &Config) -> Result<(Report, Option<HistoryEntry>)> {
         scope_maps: &state.files.scope_maps,
         cov_identity: state.files.cov.as_ref(),
         anchors: &state.files.anchors,
+        root: &state.files.root,
         scope_prefix: &state.scope_prefix,
         test_tree: &state.test_tree,
         equiv: state.equiv.as_ref(),
@@ -393,6 +394,7 @@ fn prepare(cfg: &Config, mutants: &[Arc<Mutant>]) -> Result<RunState> {
         matches!(cfg.cache_scope, CacheScope::Scope),
         cfg.equiv_detect,
     );
+    files.root = crate::history::resolve_root(&cfg.source_root);
     if let (true, CacheScope::Coverage, Some(ctx)) = (cfg.cache, cfg.cache_scope, &cfg.coverage) {
         files.cov = Some(CovIdentity::build(
             ctx,
@@ -404,7 +406,9 @@ fn prepare(cfg: &Config, mutants: &[Arc<Mutant>]) -> Result<RunState> {
     // Walked and hashed once; each mutant's test fingerprint folds from it.
     let test_tree = TestTree::walk(&cfg.tests_path());
     let cache = if cfg.cache {
-        Mutex::new(Cache::load(&cfg.cache_path))
+        let mut c = Cache::load(&cfg.cache_path);
+        c.relativize_keys(&files.root);
+        Mutex::new(c)
     } else {
         Mutex::new(Cache::default())
     };
@@ -603,7 +607,7 @@ fn is_cached(
         return false;
     };
     let scope = compute_mutant_scope(scope_prefix, cfg, test_tree, mutant);
-    let key = cache_key(mutant, &files.anchors);
+    let key = cache_key(mutant, &files.root, &files.anchors);
     cache.lookup_entry(&key, &hash, &scope).is_some()
         || cache
             .lookup_killer(&key, &hash, |t| {
@@ -922,6 +926,8 @@ struct EvalCtx<'a> {
     cov_identity: Option<&'a CovIdentity>,
     /// Top-level def/class positions per file, for [`cache_key`].
     anchors: &'a HashMap<PathBuf, Anchors>,
+    /// Project root, for [`cache_key`].
+    root: &'a Path,
     scope_prefix: &'a str,
     test_tree: &'a TestTree,
     equiv: Option<&'a EquivPipeline>,
@@ -981,7 +987,7 @@ fn evaluate_admitted(ctx: &EvalCtx, mutant: &Arc<Mutant>) -> MutantOutcome {
         ctx.scope_maps,
         ctx.cov_identity,
     );
-    let key = cache_key(mutant, ctx.anchors);
+    let key = cache_key(mutant, ctx.root, ctx.anchors);
 
     if let Some(hash) = &identity_hash {
         let cached = lock_recover(ctx.cache).lookup_entry(&key, hash, &scope);
@@ -1309,7 +1315,7 @@ fn audit_one(ctx: &EvalCtx, hit: &KillerHit) -> Option<MutantOutcome> {
         "cache audit: cached kill did not reproduce against its killer alone \
          (flaky or order-dependent test?); re-running the mutant"
     );
-    let key = cache_key(&hit.mutant, ctx.anchors);
+    let key = cache_key(&hit.mutant, ctx.root, ctx.anchors);
     lock_recover(ctx.cache).remove(&key);
     let scope = compute_mutant_scope(ctx.scope_prefix, ctx.cfg, ctx.test_tree, &hit.mutant);
     let identity_hash = mutant_identity_hash(
@@ -1356,19 +1362,27 @@ fn sample_for_audit(mut hits: Vec<KillerHit>, rate: f64) -> Vec<KillerHit> {
 /// the identity hash's and scope's job, not the key's. Module-level mutants
 /// (and files that didn't parse) keep `mutant.id`, so their entries from
 /// before this key existed still hit.
-fn cache_key(mutant: &Mutant, anchors: &HashMap<PathBuf, Anchors>) -> String {
+///
+/// The file part is relative to the project `root`, so a clone, worktree or
+/// CI cache restored at another path hits too ([`Cache::relativize_keys`]
+/// moves older absolute keys over on load).
+fn cache_key(mutant: &Mutant, root: &Path, anchors: &HashMap<PathBuf, Anchors>) -> String {
     match anchors
         .get(&mutant.file)
         .and_then(|a| a.locate(mutant.range))
     {
         Some((def, offset)) => format!(
             "{}::{def}@{offset}:{}:{}->{}",
-            mutant.file.display(),
+            mutant
+                .file
+                .strip_prefix(root)
+                .unwrap_or(&mutant.file)
+                .display(),
             mutant.operator.name(),
             mutant.original,
             mutant.replacement
         ),
-        None => mutant.id.clone(),
+        None => mutant.relative_id(root),
     }
 }
 
@@ -1490,7 +1504,8 @@ fn compute_scope_prefix(cfg: &Config) -> String {
     // v8: `|python=` hashes the interpreter actually used, by identity
     // (`interpreter_identity`), not the configured path's spelling — the same
     // venv reached via `$VIRTUAL_ENV`, `PATH` or `x/../.venv` keyed three
-    // different caches that evicted each other.
+    // different caches that evicted each other. A venv inside the project is
+    // identified relative to it, so another checkout shares the cache.
     //
     // v7: `Killed` entries also carry a killer scope (see
     // `compute_killer_scope`) and the runner names the killing test.
@@ -1522,7 +1537,13 @@ fn compute_scope_prefix(cfg: &Config) -> String {
             .unwrap_or_else(|| crate::runner::python::interpreter(None)),
         RunnerKind::Unittest => crate::runner::python::interpreter(cfg.python.as_deref()),
     };
-    h.update(crate::runner::python::interpreter_identity(&used).as_bytes());
+    h.update(
+        crate::runner::python::interpreter_identity(
+            &used,
+            &crate::history::resolve_root(&cfg.source_root),
+        )
+        .as_bytes(),
+    );
     h.update(b"|timeout=");
     h.update(cfg.timeout_secs.to_le_bytes());
     // A budgeted timeout can turn a slow survivor into a timeout, so the
@@ -1725,6 +1746,8 @@ struct FileArtifacts {
     sources: HashMap<PathBuf, String>,
     /// `coverage` cache mode with a coverage DB; `None` otherwise.
     cov: Option<CovIdentity>,
+    /// Project root; [`cache_key`] makes paths relative to it.
+    root: PathBuf,
 }
 
 /// Read + parse each unique mutated file exactly once, deriving every per-file
@@ -1783,6 +1806,7 @@ fn analyze_unique_files(
         anchors,
         sources,
         cov: None,
+        root: PathBuf::new(),
     }
 }
 
@@ -2555,6 +2579,7 @@ mod tests {
             scope_maps: &HashMap::new(),
             cov_identity: None,
             anchors: &HashMap::new(),
+            root: Path::new(""),
             scope_prefix: "",
             test_tree: &TestTree::default(),
             equiv: None,
@@ -2680,6 +2705,7 @@ mod tests {
             scope_maps: &a.scope_maps,
             cov_identity: None,
             anchors: &a.anchors,
+            root: Path::new(""),
             scope_prefix: "",
             test_tree: &TestTree::default(),
             equiv: None,
@@ -2765,7 +2791,7 @@ mod tests {
         let path = tmp.path().join("m.py");
         let m = ge_mutant_in(&path, BAR);
         let a = analyze_unique_files(std::slice::from_ref(&m), false, false);
-        let key = cache_key(&m, &a.anchors);
+        let key = cache_key(&m, Path::new(""), &a.anchors);
         let rel = BAR.find(">=").unwrap() - BAR.find("def bar").unwrap();
         assert!(
             key.ends_with(&format!("::bar@{rel}:boundary-shift:>=->>")),
@@ -2775,7 +2801,7 @@ mod tests {
         // Module level: no enclosing def, the id is the key.
         let top = ge_mutant_in(&path, "LIMIT = 1 >= 0\n");
         let a = analyze_unique_files(std::slice::from_ref(&top), false, false);
-        assert_eq!(cache_key(&top, &a.anchors), top.id);
+        assert_eq!(cache_key(&top, Path::new(""), &a.anchors), top.id);
     }
 
     #[test]
@@ -3108,6 +3134,7 @@ mod tests {
             scope_maps: &HashMap::new(),
             cov_identity: None,
             anchors: &HashMap::new(),
+            root: Path::new(""),
             scope_prefix: &prefix,
             test_tree: &tree,
             equiv: None,
@@ -3917,6 +3944,7 @@ mod tests {
             scope_maps: &empty_maps,
             cov_identity: None,
             anchors: &HashMap::new(),
+            root: Path::new(""),
             scope_prefix: "",
             test_tree: &tree,
             equiv: None,
@@ -4209,6 +4237,7 @@ mod tests {
             scope_maps: &empty_maps,
             cov_identity: None,
             anchors: &HashMap::new(),
+            root: Path::new(""),
             scope_prefix: "",
             test_tree: &tree,
             equiv: None,

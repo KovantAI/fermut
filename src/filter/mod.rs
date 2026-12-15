@@ -695,6 +695,7 @@ mod chain_order_tests {
             replacement: "2".into(),
             line: 1,
             stmt_line: 1,
+            body_line: 0,
             site: None,
         };
         assert_eq!(chain[0].cached_verdict(&m), None);
@@ -825,6 +826,7 @@ mod patched_tempfile_tests {
             replacement: "-".into(),
             line: 1,
             stmt_line: 1,
+            body_line: 0,
             site: None,
         };
         assert!(!f.costly());

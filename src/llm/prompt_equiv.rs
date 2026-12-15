@@ -146,6 +146,7 @@ mod tests {
             replacement: "-".into(),
             line: 7,
             stmt_line: 7,
+            body_line: 0,
             site: None,
         }
     }

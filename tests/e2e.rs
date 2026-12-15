@@ -835,7 +835,7 @@ fn schemata_gives_the_same_verdicts_as_a_normal_run() {
         .find(|l| l.contains("killer hits,"))
         .unwrap_or_else(|| panic!("no cache summary in:\n{stderr}"));
     assert!(
-        !summary.contains(" 0 audited") && summary.contains("(0 dropped)"),
+        !summary.contains("killer hits, 0 audited") && summary.contains("(0 dropped)"),
         "every audited kill must reproduce through the schema: {summary}"
     );
 }

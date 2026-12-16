@@ -8,6 +8,8 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
 
 ## [Unreleased]
 
+## [0.9.3] - 2026-12-16
+
 ### Added
 - `fermut run --mutant <SEL>` re-runs only the chosen mutants: an id, a
   def-relative id, a glob, a substring, or `N` for the N-th outcome in
@@ -787,7 +789,8 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
 
 Baseline release. Earlier history is recorded in the git log and release notes.
 
-[Unreleased]: https://github.com/KovantAI/fermut/compare/v0.9.2...HEAD
+[Unreleased]: https://github.com/KovantAI/fermut/compare/v0.9.3...HEAD
+[0.9.3]: https://github.com/KovantAI/fermut/compare/v0.9.2...v0.9.3
 [0.9.2]: https://github.com/KovantAI/fermut/compare/v0.9.1...v0.9.2
 [0.9.1]: https://github.com/KovantAI/fermut/compare/v0.9.0...v0.9.1
 [0.9.0]: https://github.com/KovantAI/fermut/compare/v0.8.1...v0.9.0

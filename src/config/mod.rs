@@ -238,6 +238,8 @@ pub struct Selection {
     /// Absolute ids `--status` picked from the last report. One that no longer
     /// exists (its file changed) is counted and warned about, not an error.
     pub ids: HashSet<String>,
+    /// `--keep-mirror`: leave every mirror the run builds on disk.
+    pub keep_mirror: bool,
 }
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Default)]

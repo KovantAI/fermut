@@ -156,6 +156,7 @@ mod tests {
         let sel = Selection {
             selectors: selectors.iter().map(|s| s.to_string()).collect(),
             ids: HashSet::new(),
+            ..Default::default()
         };
         let mut ids: Vec<String> = resolve(&sel, &cands())?.into_iter().collect();
         ids.sort();
@@ -215,6 +216,7 @@ mod tests {
                 "src/gone.py@1:arith-op-swap:+->-".to_string(),
             ]
             .into(),
+            ..Default::default()
         };
         let ids = resolve(&sel, &cands()).unwrap();
         assert_eq!(

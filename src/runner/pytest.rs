@@ -396,6 +396,7 @@ impl PytestRunner {
             to_log(&log)?
         };
         cmd.stdout(stdout_cfg).stderr(to_log(&log)?);
+        super::log_command(&mutant.id, &cmd);
         Ok(MutantCommand {
             cmd,
             ids,
@@ -1176,6 +1177,10 @@ impl Runner for PytestRunner {
         self.baseline_timeout = timeout;
     }
 
+    fn set_baseline_ids(&mut self, ids: Vec<String>) {
+        self.baseline_ids = Some(ids);
+    }
+
     fn take_kill_records(&self) -> Vec<crate::kill_order::KillRecord> {
         std::mem::take(&mut *lock_recover(&self.kill_sink))
     }
@@ -1260,8 +1265,8 @@ impl Runner for PytestRunner {
             None => {
                 if self.baseline_ids.is_some() {
                     tracing::warn!(
-                        "--select-tests: too many selected tests to pass on the command \
-                         line; the baseline runs the whole suite instead"
+                        "too many selected tests to pass on the command line; the \
+                         baseline runs the whole suite instead"
                     );
                 }
                 cmd.arg(&mirror.tests);

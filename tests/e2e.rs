@@ -2362,6 +2362,103 @@ fn rerun_repeat_flags_a_verdict_that_flips() {
     );
 }
 
+/// A project whose `test_other` fails once `marker` exists: an unrelated red
+/// test (it covers no line of `f`) that only a whole-suite baseline runs.
+/// Coverage is written while it is still green.
+fn rerun_project_with_unrelated_red_test(tmp: &std::path::Path) -> std::path::PathBuf {
+    let proj = tmp.join("proj");
+    let marker = tmp.join("red");
+    let write = |rel: &str, body: &str| {
+        let p = proj.join(rel);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, body).unwrap();
+    };
+    write(
+        "pyproject.toml",
+        "[tool.fermut]\nsource_root = \"src\"\ntests = \"tests\"\n\n\
+         [tool.pytest.ini_options]\npythonpath = [\"src\"]\n",
+    );
+    write("src/m.py", "def f(x):\n    return x + 1\n");
+    write(
+        "tests/test_m.py",
+        "from m import f\n\n\ndef test_f():\n    assert f(1) == 2\n",
+    );
+    write(
+        "tests/test_other.py",
+        &format!(
+            "import pathlib\n\n\ndef test_other():\n    \
+             assert not pathlib.Path(r\"{}\").exists()\n",
+            marker.display()
+        ),
+    );
+    Command::cargo_bin("fermut")
+        .unwrap()
+        .arg("coverage")
+        .arg(&proj)
+        .assert()
+        .success();
+    std::fs::write(&marker, "").unwrap();
+    proj
+}
+
+fn rerun_cmd(proj: &std::path::Path, extra: &[&str]) -> assert_cmd::assert::Assert {
+    Command::cargo_bin("fermut")
+        .unwrap()
+        .arg("run")
+        .arg(proj.join("src"))
+        .arg("--tests")
+        .arg(proj.join("tests"))
+        .args(["--no-ty-filter", "--no-cache", "--fail-under", "0"])
+        .args(extra)
+        .assert()
+}
+
+#[test]
+#[ignore = "requires pytest on PATH; enable once env is set up"]
+fn rerun_mutant_baseline_runs_only_its_covering_tests() {
+    let tmp = tempfile::tempdir().unwrap();
+    let proj = rerun_project_with_unrelated_red_test(tmp.path());
+    // The whole suite is red: a full run refuses to start.
+    rerun_cmd(&proj, &[])
+        .code(3)
+        .stderr(contains("baseline test suite is not green"));
+    // The selected mutant's baseline runs only test_f, which is green.
+    rerun_cmd(&proj, &["--mutant", "*:arith-op-swap:+->-"])
+        .success()
+        .stderr(contains(
+            "baseline runs only the tests covering the selected mutants",
+        ))
+        .stdout(contains("killed: 1"));
+}
+
+#[test]
+#[ignore = "requires pytest on PATH; enable once env is set up"]
+fn rerun_keep_mirror_leaves_the_copy_and_logs_the_command() {
+    let tmp = tempfile::tempdir().unwrap();
+    let proj = rerun_project_with_unrelated_red_test(tmp.path());
+    rerun_cmd(&proj, &["--keep-mirror"])
+        .code(2)
+        .stderr(contains("--mutant"));
+    let out = rerun_cmd(
+        &proj,
+        &["--mutant", "*:arith-op-swap:+->-", "--keep-mirror"],
+    )
+    .success()
+    .stderr(contains("test command for"))
+    .stderr(contains("PYTHONHASHSEED="));
+    let stderr = String::from_utf8_lossy(&out.get_output().stderr).into_owned();
+    let kept: Vec<std::path::PathBuf> = stderr
+        .lines()
+        .filter_map(|l| l.strip_prefix("kept mirror: "))
+        .map(std::path::PathBuf::from)
+        .collect();
+    assert!(!kept.is_empty(), "{stderr}");
+    for dir in &kept {
+        assert!(dir.join("project/src/m.py").is_file(), "{}", dir.display());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
 #[test]
 fn merge_combines_reports() {
     let dir = tempfile::tempdir().unwrap();

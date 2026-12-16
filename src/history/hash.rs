@@ -596,6 +596,7 @@ mod tests {
             select: Some(crate::config::Selection {
                 selectors: vec!["src/m.py*".into()],
                 ids: ["src/m.py@1:arith-op-swap:+->-".to_string()].into(),
+                ..Default::default()
             }),
             ..cfg()
         };

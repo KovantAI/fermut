@@ -459,11 +459,23 @@ fn prepare(cfg: &Config, mutants: &[Arc<Mutant>]) -> Result<RunState> {
         }
         None
     } else {
+        if let Some(ids) = selection_baseline_ids(cfg, &to_run) {
+            info!(
+                tests = ids.len(),
+                "baseline runs only the tests covering the selected mutants"
+            );
+            runner.set_baseline_ids(ids);
+        }
         preflight_baseline(cfg, runner.as_mut(), mutants)?
     };
     let narrowed = if own_baseline.is_some() {
         let d = runner.baseline_deselection();
-        if let Some(d) = d.as_ref().filter(|d| cfg.cache && !d.deselected.is_empty()) {
+        // A selection's baseline saw only part of the suite: its deselection
+        // would replace the whole suite's.
+        if let Some(d) = d
+            .as_ref()
+            .filter(|d| cfg.cache && cfg.select.is_none() && !d.deselected.is_empty())
+        {
             lock_recover(&cache).remember_deselection(dkey, d.clone());
         }
         let narrowed = d.and_then(|d| narrow_to_baseline(cfg, &d));
@@ -583,6 +595,21 @@ fn narrow_to_baseline(cfg: &Config, d: &runner::Deselection) -> Option<Config> {
         coverage_unselected: Some(full),
         ..cfg.clone()
     })
+}
+
+/// The tests a `--mutant`/`--status` baseline runs: every test covering a
+/// mutant that will run. A red test elsewhere can't touch these mutants, and a
+/// kill by a red selected test is caught by the no-mutant kill confirmation.
+/// `None` (the whole suite) without a selection or coverage, or when a mutant
+/// has no covering tests (it runs the whole suite).
+fn selection_baseline_ids(cfg: &Config, to_run: &[Arc<Mutant>]) -> Option<Vec<String>> {
+    cfg.select.as_ref()?;
+    let cov = cfg.coverage.as_ref()?;
+    let mut ids = std::collections::BTreeSet::new();
+    for m in to_run {
+        ids.extend(cov.tests_for_mutant(m)?.iter().cloned());
+    }
+    Some(ids.into_iter().collect())
 }
 
 /// The mutants worth handing `Runner::prepare`: those the cheap filters
@@ -3868,6 +3895,37 @@ mod tests {
             narrow_to_baseline(&n, &d).is_none(),
             "--select-tests already narrowed"
         );
+    }
+
+    #[test]
+    fn selection_baseline_runs_the_union_of_covering_tests() {
+        let fx = ScopeFixture::new();
+        fx.write_coverage(&[(1, &[TEST_A]), (2, &[TEST_A, TEST_B])]);
+        let cfg = fx.config(RunnerKind::Pytest, true);
+        let picked = Config {
+            select: Some(crate::config::Selection::default()),
+            ..cfg.clone()
+        };
+        let run = |lines: &[u32]| -> Vec<Arc<Mutant>> {
+            lines.iter().map(|&l| Arc::new(fx.mutant(l))).collect()
+        };
+        assert_eq!(
+            selection_baseline_ids(&picked, &run(&[1, 2])),
+            Some(vec![TEST_A.to_string(), TEST_B.to_string()])
+        );
+        assert_eq!(
+            selection_baseline_ids(&picked, &run(&[1])),
+            Some(vec![TEST_A.to_string()])
+        );
+        // No selection, no coverage, or a mutant no test covers (it runs the
+        // whole suite): the whole-suite baseline.
+        assert_eq!(selection_baseline_ids(&cfg, &run(&[1])), None);
+        let uncovered = Config {
+            coverage: None,
+            ..picked.clone()
+        };
+        assert_eq!(selection_baseline_ids(&uncovered, &run(&[1])), None);
+        assert_eq!(selection_baseline_ids(&picked, &run(&[1, 9])), None);
     }
 
     #[test]

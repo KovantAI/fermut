@@ -133,6 +133,13 @@ pub(crate) struct RunArgs {
     #[arg(long, value_name = "N", requires = "selection",
           value_parser = clap::value_parser!(u32).range(1..))]
     pub(crate) repeat: Option<u32>,
+
+    /// Keep the copies of the project the selected mutants ran in (and the
+    /// schemata template's) instead of deleting them, and print their paths,
+    /// to rerun a test by hand where fermut ran it. Needs `--mutant` or
+    /// `--status`.
+    #[arg(long, requires = "selection")]
+    pub(crate) keep_mirror: bool,
 }
 
 /// Every `fermut run` flag, mirrored from the `Cmd::Run` clap variant. The
@@ -153,6 +160,7 @@ pub struct RunOpts {
     pub mutant: Vec<String>,
     pub status: Vec<String>,
     pub repeat: Option<u32>,
+    pub keep_mirror: bool,
 }
 
 impl From<RunArgs> for RunOpts {
@@ -174,6 +182,7 @@ impl From<RunArgs> for RunOpts {
             mutant,
             status,
             repeat,
+            keep_mirror,
         } = a;
         RunOpts {
             path,
@@ -194,6 +203,7 @@ impl From<RunArgs> for RunOpts {
             mutant,
             status,
             repeat,
+            keep_mirror,
         }
     }
 }
@@ -213,12 +223,16 @@ pub fn run(opts: RunOpts) -> Result<()> {
         mutant,
         status,
         repeat,
+        keep_mirror,
     } = opts;
     let mut cfg = build_config(path, cfg_args)?;
     let want_annotations = annotate || std::env::var("GITHUB_ACTIONS").as_deref() == Ok("true");
     let fmt = format.into();
     let last_report = crate::cli::last_report_path(&cfg.source_root);
     let prev = apply_selection(&mut cfg, mutant, &status, &last_report)?;
+    if let Some(sel) = cfg.select.as_mut() {
+        sel.keep_mirror = keep_mirror;
+    }
     let selected = cfg.select.is_some();
     let human = matches!(format, Format::Human);
     // The closure receives the *prior* history (entries that
@@ -309,6 +323,9 @@ pub fn run(opts: RunOpts) -> Result<()> {
             }
         };
         on_report(&report, &prior_snapshot)?;
+        for dir in crate::runner::kept_mirrors() {
+            eprintln!("kept mirror: {}", dir.display());
+        }
         if let Some(note) = &cfg.coverage_note {
             eprintln!("note: {note}");
         }
@@ -892,6 +909,7 @@ mod tests {
             mutant: Vec::new(),
             status: Vec::new(),
             repeat: None,
+            keep_mirror: false,
         }
     }
 

@@ -740,7 +740,7 @@ mod tests {
             .is_none());
 
         let at = |id: &str| crate::mutator::Mutant {
-            id: format!("{}/{id}", root.display()),
+            id: root.join(id).display().to_string(),
             file: root.join("a.py"),
             ..scoreless_mutant(id)
         };

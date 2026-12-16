@@ -2436,7 +2436,10 @@ mod tests {
             "for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do begin t$i; sleep 0.1; done\n\
              echo '{\"ev\":\"finish\",\"exit\":0,\"pid\":1}' >> \"$R\"; exit 0",
         );
-        let o = r.run_tests(&m, &["tests/t.py::k".into()]).unwrap().unwrap();
+        // All 15 selected: the extension projects from the observed rate, so
+        // a slow host (each `begin` spawns python3) still fits with margin.
+        let ids: Vec<String> = (1..=15).map(|i| format!("tests/t.py::t{i}")).collect();
+        let o = r.run_tests(&m, &ids).unwrap().unwrap();
         assert!(matches!(o, MutantOutcome::Survived { .. }), "{o:?}");
     }
 

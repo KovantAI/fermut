@@ -12,15 +12,38 @@ spurious differences.
 
 from __future__ import annotations
 
+import dis
 import json
 import sys
 import types
+
+# 3.14+ marks a docstring in co_consts[0] with this flag; no opcode loads it.
+_CO_HAS_DOCSTRING = 0x4000000
+
+
+def _live_consts(code: types.CodeType) -> tuple:
+    """Constants the bytecode loads, in index order.
+
+    3.14 folds constants after building co_consts and never prunes the
+    leftovers (`1 + 2` keeps a dead `1`; `LOAD_SMALL_INT` leaves `3` unused),
+    so comparing all of co_consts calls identical bytecode different.
+    Identical co_code means identical indices, so comparing only the
+    referenced slots stays sound. Older versions fold in the AST and leave
+    no dead slots, and their unloaded docstring has no flag, so they keep
+    the full tuple.
+    """
+    if sys.version_info < (3, 14):
+        return code.co_consts
+    used = {i.arg for i in dis.get_instructions(code) if i.opcode in dis.hasconst}
+    if code.co_flags & _CO_HAS_DOCSTRING:
+        used.add(0)
+    return tuple(code.co_consts[i] for i in sorted(used))
 
 
 def _code_signature(code: types.CodeType) -> tuple:
     nested = []
     scalars = []
-    for const in code.co_consts:
+    for const in _live_consts(code):
         if isinstance(const, types.CodeType):
             nested.append(_code_signature(const))
         else:

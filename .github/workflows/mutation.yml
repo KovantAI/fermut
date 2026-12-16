@@ -92,6 +92,8 @@ jobs:
   trend:
     needs: sweep
     runs-on: ubuntu-latest
+    permissions:
+      contents: write # push the fermut-history branch
     outputs:
       score: ${{ steps.trend.outputs.score }}
     steps:

@@ -281,6 +281,7 @@ mod tests {
             line,
             stmt_line: line,
             body_line: 0,
+            key: String::new(),
             site: None,
         }
     }
@@ -652,6 +653,7 @@ mod tests {
             .unwrap();
         let header = Mutant {
             body_line: 2,
+            key: String::new(),
             ..make_mutant(py.clone(), 1)
         };
         assert_eq!(
@@ -661,6 +663,7 @@ mod tests {
         // Body never ran: fall back to the header's own line.
         let cold = Mutant {
             body_line: 9,
+            key: String::new(),
             ..make_mutant(py.clone(), 1)
         };
         assert_eq!(ctx.tests_for_mutant(&cold).unwrap(), ["tests/test_a.py"]);
@@ -672,6 +675,7 @@ mod tests {
         Mutant {
             stmt_line,
             body_line: 0,
+            key: String::new(),
             ..make_mutant(file, line)
         }
     }

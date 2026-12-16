@@ -346,13 +346,18 @@ fn aggregate(groups: Groups, expect_shards: Option<u32>) -> Result<Report> {
                     m.file.display()
                 )
             })?;
-            // Ids start with the file path; swap it so ids match the file.
+            // Ids and keys start with the file path; swap it so they match the file.
             let old = m.file.display().to_string();
-            m.id = match m.id.strip_prefix(&old) {
-                // `/` on every OS: ids are compared across platforms.
-                Some(rest) => format!("{}{rest}", file.display().to_string().replace('\\', "/")),
-                None => format!("{dir}/{}", m.id),
+            // `/` on every OS: ids are compared across platforms.
+            let new = file.display().to_string().replace('\\', "/");
+            let rebase = |id: &str| match id.strip_prefix(&old) {
+                Some(rest) => format!("{new}{rest}"),
+                None => format!("{dir}/{id}"),
             };
+            m.id = rebase(&m.id);
+            if !m.key.is_empty() {
+                m.key = rebase(&m.key);
+            }
             m.file = file;
             outcomes.push(o);
         }
@@ -536,6 +541,7 @@ mod tests {
             line: 1,
             stmt_line: 1,
             body_line: 0,
+            key: String::new(),
             site: None,
         }
     }
@@ -1064,6 +1070,7 @@ mod tests {
     fn absolute_mutant_paths_are_rerooted_at_the_project_dir() {
         let mut m = mutant("/ci/repo/packages/a/src/x.py@3:op:+->-");
         m.file = PathBuf::from("/ci/repo/packages/a/src/x.py");
+        m.key = "/ci/repo/packages/a/src/x.py::f@1:op:+->-".into();
         let agg = aggregate_merge(vec![(
             "packages/a",
             Report::new(vec![MutantOutcome::killed(m.clone())]),
@@ -1072,6 +1079,7 @@ mod tests {
         let got = agg.outcomes[0].mutant();
         assert_eq!(got.file, Path::new("packages/a/src/x.py"));
         assert_eq!(got.id, "packages/a/src/x.py@3:op:+->-");
+        assert_eq!(got.key, "packages/a/src/x.py::f@1:op:+->-");
 
         let err = aggregate_merge(vec![(
             "packages/b",

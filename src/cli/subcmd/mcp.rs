@@ -387,6 +387,7 @@ fn tool_next(args: &Value) -> Result<Value> {
     let report_path =
         str_arg(args, "report").ok_or_else(|| anyhow::anyhow!("`report` is required"))?;
     let report = load_report(report_path)?;
+    let root = crate::history::resolve_root(std::path::Path::new(report_path));
     let limit = args
         .get("limit")
         .and_then(Value::as_u64)
@@ -395,7 +396,7 @@ fn tool_next(args: &Value) -> Result<Value> {
         .get("max_tokens")
         .and_then(Value::as_u64)
         .map(|n| n as usize);
-    let (shown, total) = super::next::rank_report(&report, limit, max_tokens);
+    let (shown, total) = super::next::rank_report(&report, &root, limit, max_tokens);
     Ok(json!({
         "survivors": shown,
         "shown": shown.len(),
@@ -536,6 +537,7 @@ fn tool_list_survivors(args: &Value) -> Result<Value> {
     let report_path =
         str_arg(args, "report").ok_or_else(|| anyhow::anyhow!("`report` is required"))?;
     let report = load_report(report_path)?;
+    let root = crate::history::resolve_root(std::path::Path::new(report_path));
     let survivors: Vec<Value> = report
         .outcomes
         .iter()
@@ -550,6 +552,7 @@ fn tool_list_survivors(args: &Value) -> Result<Value> {
             json!({
                 "status": o.status_label(),
                 "id": m.id,
+                "key": m.relative_key(&root),
                 "file": m.file.display().to_string(),
                 "line": m.line,
                 "operator": m.operator.name(),

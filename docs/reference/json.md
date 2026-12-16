@@ -113,6 +113,7 @@ Values of `filter` on a `skipped` outcome, in the order filters run:
 | Field | Meaning |
 |---|---|
 | `id` | `<file>@<byte offset>:<operator>:<original>-><replacement>`, with `exp:` before the operator for an experimental one and `parity:` for a parity one. Unique within a run. |
+| `key` | `<file>::<def>@<offset in def>:<operator>:<original>-><replacement>`: the id that survives edits elsewhere in the file. `<def>` is the enclosing top-level `def`/`class` (`name#2` for a second definition of that name), `<offset in def>` counts bytes from its start. At module level the key is the id. Use it to name a mutant across runs (`run --mutant`, `show`, `explain`). Absent in reports from fermut 0.9.3 and older. |
 | `file` | Absolute path of the source file. |
 | `operator` | Operator name in kebab case, without the `exp:` / `parity:` prefix the id carries (e.g. `numeric-type-swap`). See [Operators](operators/index.md). |
 | `range` | `[start, end]` byte offsets of the replaced text; `start` is the id's `@offset`. |
@@ -131,7 +132,7 @@ survivor and the other survivors in the same `(file, operator)`, each within
 | Field | Meaning |
 |---|---|
 | `rank` | 1 = write this test first. |
-| `id`, `file`, `line`, `operator`, `original`, `replacement` | The representative survivor, as in the run report, except `operator` keeps the `exp:` / `parity:` prefix (as `explain` does). |
+| `id`, `key`, `file`, `line`, `operator`, `original`, `replacement` | The representative survivor, as in the run report, except `key` is relative to the project root and `operator` keeps the `exp:` / `parity:` prefix (as `explain` does). |
 | `cluster_size` | Survivors in the cluster, the representative included. |
 | `ease` | `high`, `medium` or `low`: how directly a test can observe this operator's change. |
 | `min_gain_pts` | Score points gained by killing the representative alone, counting the survivors it subsumes (they die with it). |
@@ -148,7 +149,7 @@ many on stderr.
 
 | Field | Meaning |
 |---|---|
-| `mutant` | `id`, `file`, `line`, `operator`, `original`, `replacement`. |
+| `mutant` | `id`, `key` (relative to the project root), `file`, `line`, `operator`, `original`, `replacement`. |
 | `status` | The outcome's status, except that a timed-out mutant reads `timeout` (not `timed_out`). `filter` or `error` is added for a skipped or errored mutant. |
 | `source_context` | `start_line`, `mutant_line`, and `lines`: the source around the mutant (`--context N` widens it). |
 | `enclosing` | `kind` (`def`, `class`, …) and `name` of the enclosing definition, when there is one. |

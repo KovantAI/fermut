@@ -2015,6 +2015,7 @@ mod tests {
             line: 1,
             stmt_line: 1,
             body_line: 0,
+            key: String::new(),
             site: None,
         })
     }
@@ -2879,6 +2880,7 @@ done"#,
                 line: 2,
                 stmt_line: 2,
                 body_line: 0,
+                key: String::new(),
                 ..(*some_mutant()).clone()
             });
             let natural = ctx.tests_for_mutant(&mutant).unwrap().to_vec();

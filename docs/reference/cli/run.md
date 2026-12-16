@@ -361,20 +361,21 @@ with the shards' reports.
 "I wrote a test: did it kill that mutant?" Re-run just that mutant:
 
 ```sh
-fermut run --mutant 'src/m.py@412:arith-op-swap:*->+'   # an id from show/last.json
-fermut run --mutant 'src/m.py::scale@*'                  # a glob over def-relative ids
+fermut run --mutant 'src/m.py::scale@12:arith-op-swap:*->+'  # a key from show/explain/next
+fermut run --mutant 'src/m.py::scale@*'                      # a glob over keys
 fermut run --mutant 3                                    # the 3rd outcome in last.json
 fermut run --status survived                             # every survivor of the last run
 ```
 
 A selector matches the mutants generated this run, so it works on a fresh
-checkout. It is an exact id (absolute, or relative to the project root), an
-exact def-relative id (`src/m.py::scale@12:arith-op-swap:*->+`, which
-survives edits above the function), a glob (`*`, `?`, `[...]`) over either,
-else a substring of either or of the printed row. A selector that matches
+checkout. It is an exact key (`src/m.py::scale@12:arith-op-swap:*->+`,
+printed by `show`, `explain` and `next`; it survives edits elsewhere in the
+file) or id, each absolute or relative to the project root, a glob (`*`,
+`?`, `[...]`) over either, else a substring of either or of the printed row. A selector that matches
 nothing is an error listing the closest ids. `--mutant` and `--status`
-combine (union). A `--status` id whose file changed since the last run no
-longer exists; fermut counts those and carries on.
+combine (union). `--status` matches by key, so an edit elsewhere in the file keeps its
+mutants selected; one whose own function changed no longer exists, and
+fermut counts those and carries on.
 
 What changes in a selected run:
 

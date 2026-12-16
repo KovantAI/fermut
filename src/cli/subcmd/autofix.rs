@@ -265,6 +265,7 @@ fn run_autofix(core: &Core, mutants: &[Mutant]) -> AutofixReport {
 fn fix_one(core: &Core, m: &Mutant) -> AutofixEntry {
     let summary = MutantSummary {
         id: m.id.clone(),
+        key: String::new(),
         file: m.file.display().to_string(),
         line: m.line,
         operator: m.operator.name().to_string(),
@@ -665,6 +666,7 @@ mod tests {
             line: 2,
             stmt_line: 2,
             body_line: 0,
+            key: String::new(),
             site: None,
         }
     }
@@ -1046,6 +1048,7 @@ mod tests {
             &c,
             MutantSummary {
                 id: "m".into(),
+                key: String::new(),
                 file: "a.py".into(),
                 line: 1,
                 operator: "o".into(),
@@ -1352,7 +1355,7 @@ pub(crate) struct AutofixArgs {
     /// every `run` writes.
     pub(crate) report: Option<std::path::PathBuf>,
 
-    /// Mutant selector: 1-based index, or substring of mutant id.
+    /// Mutant selector: 1-based index, or substring of mutant id or key.
     /// Omit when `--all-survivors` is set.
     pub(crate) target: Option<String>,
 

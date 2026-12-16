@@ -596,7 +596,8 @@ impl Report {
     }
 
     /// `prev` (the last full report) updated with what a `--mutant`/`--status`
-    /// run tested: each mutant it ran replaces its previous outcome, one that
+    /// run tested: each mutant it ran replaces its previous outcome (matched by
+    /// key, so one an edit moved replaces its old offset), one that
     /// didn't exist before is appended, everything else is kept. The summary
     /// is recomputed; `prev`'s duration, shard and coverage flag stay. `None`
     /// when the two runs scored different universes (other ops, profile or
@@ -610,12 +611,12 @@ impl Report {
             .outcomes
             .iter()
             .filter(|o| !matches!(o, MutantOutcome::Skipped { filter, .. } if filter == crate::filter::select::UNSELECTED_FILTER))
-            .map(|o| (o.mutant().id.as_str(), o))
+            .map(|o| (o.mutant().key_or_id(), o))
             .collect();
         let mut outcomes: Vec<MutantOutcome> = prev
             .outcomes
             .into_iter()
-            .map(|o| match fresh.remove(o.mutant().id.as_str()) {
+            .map(|o| match fresh.remove(o.mutant().key_or_id()) {
                 Some(new) => new.clone(),
                 None => o,
             })
@@ -623,7 +624,7 @@ impl Report {
         outcomes.extend(
             run.outcomes
                 .iter()
-                .filter(|o| fresh.contains_key(o.mutant().id.as_str()))
+                .filter(|o| fresh.contains_key(o.mutant().key_or_id()))
                 .cloned(),
         );
         Some(Report {
@@ -907,6 +908,23 @@ mod tests {
             ]
         );
         assert_eq!(out.summary().killed, 2);
+
+        // An edit above moved `a`: same key, new id. It replaces the old row.
+        let moved = Mutant {
+            key: "k".into(),
+            ..m("a@2")
+        };
+        let mut prev2 = prev.clone();
+        Arc::make_mut(prev2.outcomes[0].mutant_mut()).key = "k".into();
+        let mut run2 = Report::new(vec![MutantOutcome::killed(moved)]);
+        run2.config_hash = Some("u".into());
+        let ids: Vec<_> = Report::splice(prev2, &run2)
+            .unwrap()
+            .outcomes
+            .iter()
+            .map(|o| o.mutant().id.clone())
+            .collect();
+        assert_eq!(ids, ["a@2", "b", "c"]);
         assert_eq!(
             out.duration_ms,
             Some(9_000),
@@ -979,6 +997,7 @@ mod tests {
                 line: 1,
                 stmt_line: 1,
                 body_line: 0,
+                key: String::new(),
                 site: None,
             }
         }
@@ -1026,6 +1045,7 @@ mod tests {
             line: 2,
             stmt_line: 2,
             body_line: 0,
+            key: String::new(),
             site: None,
         }
     }
@@ -1520,6 +1540,7 @@ pub(crate) mod testing {
             line: 2,
             stmt_line: 2,
             body_line: 0,
+            key: String::new(),
             site: None,
         }
     }

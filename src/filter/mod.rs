@@ -698,6 +698,7 @@ mod chain_order_tests {
             line: 1,
             stmt_line: 1,
             body_line: 0,
+            key: String::new(),
             site: None,
         };
         assert_eq!(chain[0].cached_verdict(&m), None);
@@ -829,6 +830,7 @@ mod patched_tempfile_tests {
             line: 1,
             stmt_line: 1,
             body_line: 0,
+            key: String::new(),
             site: None,
         };
         assert!(!f.costly());

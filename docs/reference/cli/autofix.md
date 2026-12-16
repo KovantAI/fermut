@@ -24,7 +24,7 @@ For each surviving mutant, autofix:
 | Flag                  | Default              | Effect                                                          |
 |-----------------------|----------------------|-----------------------------------------------------------------|
 | `REPORT`              | `.fermut/last.json`  | JSON report from `fermut run`.                                   |
-| `TARGET`              | —                    | Mutant selector: 1-based index or id substring. Omit with `--all-survivors`. |
+| `TARGET`              | —                    | Mutant selector: 1-based index or id or key substring. Omit with `--all-survivors`. |
 | `--all-survivors`     | off                  | Fix every survivor / timeout in the report.                      |
 | `--path <dir>`        | config `source_root`, else `.` | Source root for the runner + baseline.                 |
 | `--tests <dir>`       | configured           | Tests dir: mined for the apply target and mirrored by the verifier. |

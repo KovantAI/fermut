@@ -23,15 +23,17 @@ pub struct Candidate {
     pub id: String,
     /// [`Mutant::relative_id`] against the project root.
     pub rel: String,
-    /// Def-relative cache key (`file::def@offset:op:orig->repl`).
+    /// [`Mutant::relative_key`] (`file::def@offset:op:orig->repl`).
     pub key: String,
+    /// [`Mutant::key`] (absolute file part, as `last.json` holds it).
+    pub abs_key: String,
     /// [`Mutant::describe`], the row `run`/`show` print.
     pub describe: String,
 }
 
 /// The absolute ids `sel` picks out of `cands`. Each `--mutant` selector must
 /// match at least one mutant, else an error listing the closest ids. A
-/// `--status` id (relative) that no longer exists is counted and warned about.
+/// `--status` key (relative) that no longer exists is counted and warned about.
 pub fn resolve(sel: &Selection, cands: &[Candidate]) -> Result<HashSet<String>> {
     let mut ids = HashSet::new();
     for s in &sel.selectors {
@@ -44,29 +46,29 @@ pub fn resolve(sel: &Selection, cands: &[Candidate]) -> Result<HashSet<String>> 
         }
         ids.extend(hits.into_iter().map(|c| c.id.clone()));
     }
-    let present: HashSet<&str> = cands.iter().map(|c| c.rel.as_str()).collect();
+    let present: HashSet<&str> = cands.iter().map(|c| c.key.as_str()).collect();
     let stale = sel
         .ids
         .iter()
         .filter(|id| !present.contains(id.as_str()))
         .count();
     if stale > 0 {
-        warn!("{stale} selected mutant(s) no longer exist: their file changed since the last run");
+        warn!("{stale} selected mutant(s) no longer exist: their code changed since the last run");
     }
     ids.extend(
         cands
             .iter()
-            .filter(|c| sel.ids.contains(&c.rel))
+            .filter(|c| sel.ids.contains(&c.key))
             .map(|c| c.id.clone()),
     );
     Ok(ids)
 }
 
-/// Exact id / relative id / key; else a glob over the relative id or key;
+/// Exact id / relative id / key (either form); else a glob over the relative id or key;
 /// else a substring of either or of `describe()`.
 fn matching<'a>(s: &str, cands: &'a [Candidate]) -> Vec<&'a Candidate> {
     let pick = |f: &dyn Fn(&Candidate) -> bool| cands.iter().filter(|c| f(c)).collect::<Vec<_>>();
-    let exact = pick(&|c| c.id == s || c.rel == s || c.key == s);
+    let exact = pick(&|c| c.id == s || c.rel == s || c.key == s || c.abs_key == s);
     if !exact.is_empty() {
         return exact;
     }
@@ -128,6 +130,7 @@ mod tests {
             id: format!("/abs/{rel}"),
             rel: rel.into(),
             key: key.into(),
+            abs_key: format!("/abs/{key}"),
             describe: describe.into(),
         }
     }
@@ -175,6 +178,10 @@ mod tests {
             pick(&["src/m.py::bar@12:boundary-shift:<=-><"]).unwrap(),
             want
         );
+        assert_eq!(
+            pick(&["/abs/src/m.py::bar@12:boundary-shift:<=-><"]).unwrap(),
+            want
+        );
     }
 
     #[test]
@@ -212,7 +219,7 @@ mod tests {
         let sel = Selection {
             selectors: Vec::new(),
             ids: [
-                "src/m.py@80:arith-op-swap:+->-".to_string(),
+                "src/m.py::baz@4:arith-op-swap:+->-".to_string(),
                 "src/gone.py@1:arith-op-swap:+->-".to_string(),
             ]
             .into(),
@@ -238,6 +245,7 @@ mod tests {
             line: 1,
             stmt_line: 1,
             body_line: 0,
+            key: String::new(),
             site: None,
         };
         assert!(f.admits(&m).unwrap());

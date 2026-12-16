@@ -15,7 +15,7 @@ fermut suggest [REPORT] [SELECTOR] [--all-survivors] [--format human|json] \
 | Argument / flag         | Effect                                                                                                                |
 |-------------------------|-----------------------------------------------------------------------------------------------------------------------|
 | `REPORT`                | Path to a JSON report from `fermut run`. Defaults to `.fermut/last.json`, which every `run` writes.                   |
-| `[SELECTOR]`            | 1-based outcome index or substring of mutant id. Omit when `--all-survivors` is set.                                  |
+| `[SELECTOR]`            | 1-based outcome index or substring of mutant id or key. Omit when `--all-survivors` is set.                                  |
 | `--all-survivors`       | Generate tests for every survived / timed-out outcome in the report.                                                  |
 | `--format human\|json`  | Output format. `human` (default) prints code blocks + progress logs. `json` emits the structured `SuggestReport`.      |
 | `--out PATH`            | Append generated test(s) to this path instead of printing to stdout.                                                  |

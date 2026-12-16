@@ -71,6 +71,10 @@ pub trait Runner: Send + Sync {
     /// baseline so the baseline itself runs uncapped. Default no-op.
     fn set_memory_cap(&mut self, _bytes: u64) {}
 
+    /// Replace the [`baseline`](Self::baseline) run's timeout, for the capped
+    /// sizing probe under `--no-verify-baseline`. Default no-op.
+    fn set_baseline_timeout(&mut self, _timeout: Duration) {}
+
     /// Drain the kills learned this run (which test killed which
     /// `(file, operator)`), for the engine to fold into the smart-ordering
     /// sidecar. Default empty — only the pytest runner learns them, and only
@@ -128,6 +132,9 @@ pub enum BaselineStatus {
     /// The suite failed/errored. `output` is the tail of pytest's combined
     /// stdout/stderr, for surfacing in the abort message.
     Failed { output: String },
+    /// The suite outran the baseline timeout and was killed. `output` explains
+    /// and carries the tail, like `Failed`.
+    TimedOut { output: String },
 }
 
 impl std::fmt::Display for BaselineStatus {
@@ -135,6 +142,7 @@ impl std::fmt::Display for BaselineStatus {
         f.write_str(match self {
             BaselineStatus::Passed { .. } => "passed",
             BaselineStatus::Failed { .. } => "failed",
+            BaselineStatus::TimedOut { .. } => "timed out",
         })
     }
 }
@@ -466,7 +474,7 @@ pub(crate) fn run_baseline_with_timeout(
         None => {
             process_group::kill_group(&mut child);
             let _ = child.wait();
-            Ok(BaselineStatus::Failed {
+            Ok(BaselineStatus::TimedOut {
                 output: format!(
                     "baseline suite exceeded --baseline-timeout ({}s) and was killed after \
                      {}s — raise --baseline-timeout if your suite legitimately runs longer, \
@@ -537,6 +545,7 @@ fn pytest_config(cfg: &Config, exe: &'static str) -> pytest::PytestConfig {
         key_base,
         plugin: cfg.pytest_plugin,
         baseline_ids,
+        keep_output: cfg.keep_output,
     }
 }
 
@@ -1265,7 +1274,7 @@ mod tests {
 
         let hung = run_baseline_with_timeout(sh("echo started; sleep 30"), secs(1));
         match hung.unwrap() {
-            BaselineStatus::Failed { output } => {
+            BaselineStatus::TimedOut { output } => {
                 assert!(
                     output.contains("exceeded --baseline-timeout (1s)"),
                     "{output}"
@@ -1315,6 +1324,7 @@ mod tests {
             replacement: repl.to_string(),
             line: 1,
             stmt_line: 1,
+            body_line: 0,
             site: None,
         }
     }
@@ -1805,7 +1815,7 @@ mod tests {
         assert!(matches!(run("pass"), BaselineStatus::Passed { .. }));
         match run("import sys; print('boom'); sys.exit(3)") {
             BaselineStatus::Failed { output } => assert!(output.contains("boom"), "{output}"),
-            BaselineStatus::Passed { .. } => panic!("exit 3 must fail the baseline"),
+            other => panic!("exit 3 must fail the baseline, got {other:?}"),
         }
     }
 

@@ -77,12 +77,12 @@ status:
 
 | `status` | Extra fields | Counts toward the score |
 |---|---|---|
-| `killed` | `killer`: node id of the failing test, when known. `inferred_from`: the dominator id, for an inferred kill. | detected |
+| `killed` | `killer`: node id of the failing test, when known. `killer_output`: with `--keep-output`, the last lines (at most 1,500 characters) of that test's failure; use it to tell a real kill from a test that failed for its own reasons. `inferred_from`: the dominator id, for an inferred kill. | detected |
 | `timed_out` | `hung_in`: node id of the test running when time ran out, when known. | detected |
 | `survived` | — | undetected |
 | `skipped` | `filter`: why it never ran (below). | no |
 | `equivalent` | `reason`, `source`: which detector proved it a no-op. | no |
-| `error` | `message`: what went wrong. | no |
+| `error` | `message`: what went wrong. `output`: with `--keep-output`, the tail of the run's pytest output (for a kill the same tests reproduce with no mutant, the kill's failure text). | no |
 
 `killed`, `timed_out`, `survived` and `error` may also carry `duration_ms`
 (wall time of the test run) and `test_ms` (time inside tests, as fermut's
@@ -119,6 +119,7 @@ Values of `filter` on a `skipped` outcome, in the order filters run:
 | `original`, `replacement` | The replaced text (the `range` span) and what replaced it. Operator swaps replace just the token (`<` → `<=`); `ror-const`, `bool-const`, `bool-operand-drop`, `not-insertion`, `region-rest`, `return-value-to-none` and `assign-value-to-none` replace the whole expression or value (`a < b` → `False`). |
 | `line` | 1-based line of `range.start`. |
 | `stmt_line` | First line of the enclosing statement; differs from `line` on a continuation line. |
+| `body_line` | Header mutants only (decorator, parameter default, annotation): first line of the function body, whose coverage picks the tests. Omitted otherwise. |
 | `site` | Present on compare and `and`/`or` mutants that the [operator profiles](operators/profiles.md) model: `start` (byte offset of the whole compare / boolean expression, shared by the site's mutants), `mask` (bitmask of the input regions where the mutant's truth differs from the original's), `minimal` (`true` when it is in the site's dominator set). |
 
 ## `fermut next`

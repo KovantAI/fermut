@@ -500,7 +500,9 @@ fn verify(runner: &dyn Runner, m: &Mutant) -> Result<Verdict> {
     // Suite-green check first: `baseline()` builds a one-shot mirror, so it
     // reflects the just-appended test on whatever thread we call it.
     match runner.baseline()? {
-        BaselineStatus::Failed { output } => return Ok(Verdict::SuiteRed(output)),
+        BaselineStatus::Failed { output } | BaselineStatus::TimedOut { output } => {
+            return Ok(Verdict::SuiteRed(output));
+        }
         BaselineStatus::Passed { .. } => {}
     }
     // Mutant-kill check on a fresh thread → fresh thread-local mirror that
@@ -662,6 +664,7 @@ mod tests {
             replacement: "<".into(),
             line: 2,
             stmt_line: 2,
+            body_line: 0,
             site: None,
         }
     }

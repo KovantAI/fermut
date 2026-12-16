@@ -13,6 +13,21 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
   per-test coverage. `merge` sets it when any input did.
 - `fermut score` (and MCP `fermut_score`) report `scored`, the mutants the
   latest run scored.
+- `fermut coverage --subprocess` credits lines a test runs in a child
+  Python process (`subprocess.run([sys.executable, ...])`,
+  `python -m coverage run ...`) to that test. Without it they land in the
+  shared `""` context, so fermut never selects such a test and its mutants
+  can survive though the suite kills them (typer: 2 of them). Off by
+  default: on typer each mutant then runs about 650 more tests, and the run
+  took 8× longer. A plain child is measured with coverage.py 7.13+ (its
+  `.pth` hook); a child that runs coverage itself, with any version. Later
+  refreshes keep the setting until a `--full` rebuild without it.
+- `--keep-output` (`keep_output = true`): the JSON report keeps the last
+  lines (up to 1,500 characters) of each killing test's failure
+  (`killer_output` on `killed`) and of each errored run's pytest output
+  (`output` on `error`), in both normal and schemata runs (pytest). It shows
+  whether a kill came from the mutant or from a test failing for its own
+  reasons. Off by default, since test output can hold secrets; never cached.
 
 ### Changed
 - GitHub Action (`KovantAI/fermut` and `sweep`): new `verify-baseline`
@@ -21,13 +36,37 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
   fails the job. It helps a suite under about 8 s with hanging mutants;
   locally, without cache: more-itertools 269 → 93 s, markupsafe 34 → 12 s,
   pyjwt 47 → 34 s, same scores. A longer suite gains nothing from it.
-
-### Changed
+- `--no-verify-baseline` (what the GitHub Action passes by default) no longer
+  leaves every mutant on the flat `--timeout`. fermut runs the unmutated
+  suite for up to `(--timeout − 5) / --timeout-factor` seconds (8.3 s at the
+  defaults), the longest suite the budget can still tighten. Finished green:
+  mutant timeouts, and the default `--max-memory` cap, are sized from it.
+  Longer: it is stopped and mutants keep the flat `--timeout`. Red: a
+  warning, and the flat `--timeout`. It never fails the run.
+  `--baseline-secs` skips it. markupsafe with `--no-verify-baseline`: 0.6 s
+  probe, per-mutant timeout 30 → 7 s. The warning that `--timeout-factor`
+  needs the baseline is gone.
 - The workflow written by `fermut init --with-gha` pins exact versions
   (the fermut release that wrote it, and `pytest-cov==7.1.0`) instead of
   installing the latest: the job holds `GH_TOKEN`.
 
 ### Fixed
+- Mutants in a function's header (a parameter default, a decorator, an
+  annotation) now run against the tests that call the function. That code
+  runs once, at import, so per-test coverage credited its line only to
+  import-time contexts, and fermut ran almost no tests on them: they
+  survived even when the suite kills them. markupsafe `__init__.py`: 9 such
+  survivors now killed (e.g. `splitlines(keepends=False)` `False → True`,
+  `@`-decorator removal), score 62.9% → 67.3%, no verdict went the other way.
+- The result cache, `--sample` and `--shard` no longer depend on where the
+  repo is checked out. Cache keys and the sample/shard hashes used the
+  absolute file path, so a second clone, a worktree, or a CI cache restored
+  at another workspace path got 0 cache hits and a different sample for the
+  same seed. They now use paths relative to the project root, and so does
+  the interpreter's cache identity when the venv is inside the project.
+  Existing cache entries are moved to the new keys on load; with an
+  in-project `.venv` the first run after upgrading is still cold. The same
+  `--sample-seed` picks a different subset once after upgrading.
 - The GitHub Actions cut `report.md` in the job summary to stay under
   GitHub's 1 MiB step-summary limit. A larger summary was dropped whole,
   so big runs showed no summary at all. The full report stays in the

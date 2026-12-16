@@ -659,6 +659,8 @@ def test_serve_kills_survives_and_flags_pre_fork_functions(served):
     assert killed["exit"] == 1 and killed["failed"] == ["tests/test_core.py::test_add"]
     # The first line of its error, for the no-mutant check's log.
     assert killed["why"]["tests/test_core.py::test_add"].startswith("assert")
+    # The tail of the killer's failure text, for the report.
+    assert "assert" in killed["out"] and "test_add" in killed["out"], killed
     # The tests it ran, in order: what a kill's confirmation re-runs.
     assert killed["ran"] == ["tests/test_core.py::test_add"]
     both = server.run(

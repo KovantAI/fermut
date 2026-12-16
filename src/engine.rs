@@ -140,6 +140,7 @@ pub fn run(cfg: &Config) -> Result<(Report, Option<HistoryEntry>)> {
         scope_maps: &state.files.scope_maps,
         cov_identity: state.files.cov.as_ref(),
         anchors: &state.files.anchors,
+        root: &state.files.root,
         scope_prefix: &state.scope_prefix,
         test_tree: &state.test_tree,
         equiv: state.equiv.as_ref(),
@@ -393,6 +394,7 @@ fn prepare(cfg: &Config, mutants: &[Arc<Mutant>]) -> Result<RunState> {
         matches!(cfg.cache_scope, CacheScope::Scope),
         cfg.equiv_detect,
     );
+    files.root = crate::history::resolve_root(&cfg.source_root);
     if let (true, CacheScope::Coverage, Some(ctx)) = (cfg.cache, cfg.cache_scope, &cfg.coverage) {
         files.cov = Some(CovIdentity::build(
             ctx,
@@ -404,7 +406,9 @@ fn prepare(cfg: &Config, mutants: &[Arc<Mutant>]) -> Result<RunState> {
     // Walked and hashed once; each mutant's test fingerprint folds from it.
     let test_tree = TestTree::walk(&cfg.tests_path());
     let cache = if cfg.cache {
-        Mutex::new(Cache::load(&cfg.cache_path))
+        let mut c = Cache::load(&cfg.cache_path);
+        c.relativize_keys(&files.root);
+        Mutex::new(c)
     } else {
         Mutex::new(Cache::default())
     };
@@ -435,7 +439,7 @@ fn prepare(cfg: &Config, mutants: &[Arc<Mutant>]) -> Result<RunState> {
         }
         None
     } else {
-        preflight_baseline(cfg, runner.as_ref(), mutants)?
+        preflight_baseline(cfg, runner.as_mut(), mutants)?
     };
     let narrowed = if own_baseline.is_some() {
         let d = runner.baseline_deselection();
@@ -603,7 +607,7 @@ fn is_cached(
         return false;
     };
     let scope = compute_mutant_scope(scope_prefix, cfg, test_tree, mutant);
-    let key = cache_key(mutant, &files.anchors);
+    let key = cache_key(mutant, &files.root, &files.anchors);
     cache.lookup_entry(&key, &hash, &scope).is_some()
         || cache
             .lookup_killer(&key, &hash, |t| {
@@ -729,14 +733,18 @@ fn dominator_score(cfg: &Config, outcomes: &[MutantOutcome]) -> Option<f64> {
 /// runner counts as "killed" — yielding a confidently-wrong score near 100%.
 /// No-op when there's nothing to mutate or the user opted out.
 /// Returns how long the green suite's test process ran (`None` when the
-/// baseline didn't run).
+/// baseline didn't run). Under `--no-verify-baseline` it runs the capped
+/// [`probe_baseline`] instead, which never fails the run.
 fn preflight_baseline(
     cfg: &Config,
-    runner: &dyn Runner,
+    runner: &mut dyn Runner,
     mutants: &[Arc<Mutant>],
 ) -> Result<Option<Duration>> {
-    if !cfg.verify_baseline || mutants.is_empty() {
+    if mutants.is_empty() {
         return Ok(None);
+    }
+    if !cfg.verify_baseline {
+        return probe_baseline(cfg, runner);
     }
     info!("verifying baseline: running the unmutated test suite");
     match runner.baseline()? {
@@ -744,8 +752,9 @@ fn preflight_baseline(
             info!("baseline suite is green");
             Ok(Some(wall))
         }
-        runner::BaselineStatus::Failed { output } => Err(anyhow::anyhow!(
-            "baseline test suite is not green — aborting before mutation.\n\n\
+        runner::BaselineStatus::Failed { output } | runner::BaselineStatus::TimedOut { output } => {
+            Err(anyhow::anyhow!(
+                "baseline test suite is not green — aborting before mutation.\n\n\
              A failing or erroring suite makes every covered mutant exit \
              non-zero, which fermut counts as \"killed\", producing a \
              falsely high mutation score. Fix the suite (run your tests \
@@ -758,18 +767,71 @@ fn preflight_baseline(
              fails only here.{}\n\n\
              Common causes: {}\n\n\
              --- test output (tail) ---\n{output}",
-            crate::ISSUES_URL,
-            if cfg.private_home {
-                "\n\nfermut runs tests with a private, empty HOME, so a suite \
+                crate::ISSUES_URL,
+                if cfg.private_home {
+                    "\n\nfermut runs tests with a private, empty HOME, so a suite \
                  that reads ~/.gitconfig, credentials or caches under your \
                  home fails here; --no-private-home (private_home = false) \
                  keeps your real home."
-            } else {
-                ""
-            },
-            crate::TROUBLESHOOTING_URL,
-        )),
+                } else {
+                    ""
+                },
+                crate::TROUBLESHOOTING_URL,
+            ))
+        }
     }
+}
+
+/// The unmutated suite, run only to size the `--timeout-factor` budget when
+/// verification is off (`--no-verify-baseline`, as in the GitHub Action). The
+/// budget is capped at `--timeout`, so it only tightens for a suite under
+/// [`probe_cap`]; the run is stopped there and the mutants keep the flat
+/// `--timeout`, as they did before the probe existed. A red suite only warns:
+/// verification was turned off. Skipped when `--baseline-secs` already gives
+/// the time or no factor is set.
+fn probe_baseline(cfg: &Config, runner: &mut dyn Runner) -> Result<Option<Duration>> {
+    let Some(cap) = cfg
+        .timeout_factor
+        .filter(|_| cfg.baseline_secs.is_none())
+        .and_then(|f| probe_cap(cfg.timeout_secs, f))
+    else {
+        return Ok(None);
+    };
+    info!(
+        cap_secs = format!("{:.1}", cap.as_secs_f64()),
+        "sizing per-mutant timeouts: running the unmutated suite (capped, --no-verify-baseline)"
+    );
+    runner.set_baseline_timeout(cap);
+    let status = runner.baseline()?;
+    runner.set_baseline_timeout(Duration::from_secs(cfg.baseline_timeout_secs));
+    Ok(match status {
+        runner::BaselineStatus::Passed { wall } => Some(wall),
+        runner::BaselineStatus::TimedOut { .. } => {
+            info!(
+                timeout_secs = cfg.timeout_secs,
+                "the suite runs longer than {:.1}s, so --timeout-factor can't tighten \
+                 the per-mutant timeout: keeping --timeout",
+                cap.as_secs_f64()
+            );
+            None
+        }
+        runner::BaselineStatus::Failed { output } => {
+            warn!(
+                "the unmutated suite is not green (--no-verify-baseline): keeping the flat \
+                 --timeout. A red suite scores mutants killed that nothing detects.\n\
+                 --- test output (tail) ---\n{output}"
+            );
+            None
+        }
+    })
+}
+
+/// Longest suite the `--timeout-factor` budget can still tighten:
+/// `factor × wall + floor < timeout` ⇔ `wall < (timeout − floor) / factor`.
+/// `None` below a second: not worth a run.
+fn probe_cap(timeout_secs: u64, factor: f64) -> Option<Duration> {
+    let secs = (timeout_secs as f64 - BUDGET_FLOOR_SECS) / factor;
+    (secs >= 1.0).then(|| Duration::from_secs_f64(secs))
 }
 
 /// Fixed part of the `--timeout-factor` budget: interpreter start, imports and
@@ -922,6 +984,8 @@ struct EvalCtx<'a> {
     cov_identity: Option<&'a CovIdentity>,
     /// Top-level def/class positions per file, for [`cache_key`].
     anchors: &'a HashMap<PathBuf, Anchors>,
+    /// Project root, for [`cache_key`].
+    root: &'a Path,
     scope_prefix: &'a str,
     test_tree: &'a TestTree,
     equiv: Option<&'a EquivPipeline>,
@@ -981,7 +1045,7 @@ fn evaluate_admitted(ctx: &EvalCtx, mutant: &Arc<Mutant>) -> MutantOutcome {
         ctx.scope_maps,
         ctx.cov_identity,
     );
-    let key = cache_key(mutant, ctx.anchors);
+    let key = cache_key(mutant, ctx.root, ctx.anchors);
 
     if let Some(hash) = &identity_hash {
         let cached = lock_recover(ctx.cache).lookup_entry(&key, hash, &scope);
@@ -1309,7 +1373,7 @@ fn audit_one(ctx: &EvalCtx, hit: &KillerHit) -> Option<MutantOutcome> {
         "cache audit: cached kill did not reproduce against its killer alone \
          (flaky or order-dependent test?); re-running the mutant"
     );
-    let key = cache_key(&hit.mutant, ctx.anchors);
+    let key = cache_key(&hit.mutant, ctx.root, ctx.anchors);
     lock_recover(ctx.cache).remove(&key);
     let scope = compute_mutant_scope(ctx.scope_prefix, ctx.cfg, ctx.test_tree, &hit.mutant);
     let identity_hash = mutant_identity_hash(
@@ -1356,19 +1420,27 @@ fn sample_for_audit(mut hits: Vec<KillerHit>, rate: f64) -> Vec<KillerHit> {
 /// the identity hash's and scope's job, not the key's. Module-level mutants
 /// (and files that didn't parse) keep `mutant.id`, so their entries from
 /// before this key existed still hit.
-fn cache_key(mutant: &Mutant, anchors: &HashMap<PathBuf, Anchors>) -> String {
+///
+/// The file part is relative to the project `root`, so a clone, worktree or
+/// CI cache restored at another path hits too ([`Cache::relativize_keys`]
+/// moves older absolute keys over on load).
+fn cache_key(mutant: &Mutant, root: &Path, anchors: &HashMap<PathBuf, Anchors>) -> String {
     match anchors
         .get(&mutant.file)
         .and_then(|a| a.locate(mutant.range))
     {
         Some((def, offset)) => format!(
             "{}::{def}@{offset}:{}:{}->{}",
-            mutant.file.display(),
+            mutant
+                .file
+                .strip_prefix(root)
+                .unwrap_or(&mutant.file)
+                .display(),
             mutant.operator.name(),
             mutant.original,
             mutant.replacement
         ),
-        None => mutant.id.clone(),
+        None => mutant.relative_id(root),
     }
 }
 
@@ -1490,7 +1562,8 @@ fn compute_scope_prefix(cfg: &Config) -> String {
     // v8: `|python=` hashes the interpreter actually used, by identity
     // (`interpreter_identity`), not the configured path's spelling — the same
     // venv reached via `$VIRTUAL_ENV`, `PATH` or `x/../.venv` keyed three
-    // different caches that evicted each other.
+    // different caches that evicted each other. A venv inside the project is
+    // identified relative to it, so another checkout shares the cache.
     //
     // v7: `Killed` entries also carry a killer scope (see
     // `compute_killer_scope`) and the runner names the killing test.
@@ -1522,7 +1595,13 @@ fn compute_scope_prefix(cfg: &Config) -> String {
             .unwrap_or_else(|| crate::runner::python::interpreter(None)),
         RunnerKind::Unittest => crate::runner::python::interpreter(cfg.python.as_deref()),
     };
-    h.update(crate::runner::python::interpreter_identity(&used).as_bytes());
+    h.update(
+        crate::runner::python::interpreter_identity(
+            &used,
+            &crate::history::resolve_root(&cfg.source_root),
+        )
+        .as_bytes(),
+    );
     h.update(b"|timeout=");
     h.update(cfg.timeout_secs.to_le_bytes());
     // A budgeted timeout can turn a slow survivor into a timeout, so the
@@ -1725,6 +1804,8 @@ struct FileArtifacts {
     sources: HashMap<PathBuf, String>,
     /// `coverage` cache mode with a coverage DB; `None` otherwise.
     cov: Option<CovIdentity>,
+    /// Project root; [`cache_key`] makes paths relative to it.
+    root: PathBuf,
 }
 
 /// Read + parse each unique mutated file exactly once, deriving every per-file
@@ -1783,6 +1864,7 @@ fn analyze_unique_files(
         anchors,
         sources,
         cov: None,
+        root: PathBuf::new(),
     }
 }
 
@@ -1858,6 +1940,7 @@ mod tests {
             replacement: replacement.into(),
             line: 1,
             stmt_line: 1,
+            body_line: 0,
             site: None,
         }
     }
@@ -1990,6 +2073,7 @@ mod tests {
             replacement: "return".into(),
             line: 2,
             stmt_line: 2,
+            body_line: 0,
             site: None,
         };
         let cached = MutantOutcome::survived(m.clone());
@@ -2492,6 +2576,7 @@ mod tests {
             ignore_patterns: Vec::new(),
             verify_baseline: false,
             private_home: true,
+            keep_output: false,
             baseline_timeout_secs: 300,
             max_time_secs: None,
             timeout_factor: None,
@@ -2555,6 +2640,7 @@ mod tests {
             scope_maps: &HashMap::new(),
             cov_identity: None,
             anchors: &HashMap::new(),
+            root: Path::new(""),
             scope_prefix: "",
             test_tree: &TestTree::default(),
             equiv: None,
@@ -2654,6 +2740,7 @@ mod tests {
             replacement: ">".into(),
             line,
             stmt_line: line,
+            body_line: 0,
             site: None,
         })
     }
@@ -2680,6 +2767,7 @@ mod tests {
             scope_maps: &a.scope_maps,
             cov_identity: None,
             anchors: &a.anchors,
+            root: Path::new(""),
             scope_prefix: "",
             test_tree: &TestTree::default(),
             equiv: None,
@@ -2765,7 +2853,7 @@ mod tests {
         let path = tmp.path().join("m.py");
         let m = ge_mutant_in(&path, BAR);
         let a = analyze_unique_files(std::slice::from_ref(&m), false, false);
-        let key = cache_key(&m, &a.anchors);
+        let key = cache_key(&m, Path::new(""), &a.anchors);
         let rel = BAR.find(">=").unwrap() - BAR.find("def bar").unwrap();
         assert!(
             key.ends_with(&format!("::bar@{rel}:boundary-shift:>=->>")),
@@ -2775,7 +2863,7 @@ mod tests {
         // Module level: no enclosing def, the id is the key.
         let top = ge_mutant_in(&path, "LIMIT = 1 >= 0\n");
         let a = analyze_unique_files(std::slice::from_ref(&top), false, false);
-        assert_eq!(cache_key(&top, &a.anchors), top.id);
+        assert_eq!(cache_key(&top, Path::new(""), &a.anchors), top.id);
     }
 
     #[test]
@@ -2983,6 +3071,7 @@ mod tests {
             replacement: "return".into(),
             line: 2,
             stmt_line: 2,
+            body_line: 0,
             site: None,
         };
         let out = MutantOutcome::survived(m.clone());
@@ -3108,6 +3197,7 @@ mod tests {
             scope_maps: &HashMap::new(),
             cov_identity: None,
             anchors: &HashMap::new(),
+            root: Path::new(""),
             scope_prefix: &prefix,
             test_tree: &tree,
             equiv: None,
@@ -3586,23 +3676,104 @@ mod tests {
         let mut cfg = base_test_config();
         let ms = vec![Arc::new(arith_mutant("return x + 0", "+", "-"))];
         cfg.verify_baseline = true;
-        let took = preflight_baseline(&cfg, &SlowGreenRunner, &ms).unwrap();
+        let took = preflight_baseline(&cfg, &mut SlowGreenRunner, &ms).unwrap();
         assert_eq!(
             took,
             Some(Duration::from_secs(5)),
             "the runner's wall, not ours"
         );
-        let err = preflight_baseline(&cfg, &RedBaselineRunner, &ms).unwrap_err();
+        let err = preflight_baseline(&cfg, &mut RedBaselineRunner, &ms).unwrap_err();
         assert!(err.to_string().contains("1 failed"), "{err}");
         assert_eq!(
-            preflight_baseline(&cfg, &RedBaselineRunner, &[]).unwrap(),
+            preflight_baseline(&cfg, &mut RedBaselineRunner, &[]).unwrap(),
             None
         );
         cfg.verify_baseline = false;
         assert_eq!(
-            preflight_baseline(&cfg, &RedBaselineRunner, &ms).unwrap(),
+            preflight_baseline(&cfg, &mut RedBaselineRunner, &ms).unwrap(),
             None
         );
+    }
+
+    /// Runner that answers its baseline with `status` and records the
+    /// baseline timeouts it was given.
+    struct ProbeRunner {
+        status: fn() -> runner::BaselineStatus,
+        timeouts: Vec<Duration>,
+        ran: bool,
+    }
+    impl Runner for ProbeRunner {
+        fn run(&self, _m: &Arc<Mutant>) -> Result<MutantOutcome> {
+            unreachable!()
+        }
+        fn baseline(&self) -> Result<runner::BaselineStatus> {
+            Ok((self.status)())
+        }
+        fn set_baseline_timeout(&mut self, t: Duration) {
+            self.timeouts.push(t);
+            self.ran = true;
+        }
+    }
+
+    #[test]
+    fn no_verify_baseline_probes_capped_and_never_fails() {
+        let ms = vec![Arc::new(arith_mutant("return x + 0", "+", "-"))];
+        let mut cfg = base_test_config();
+        cfg.verify_baseline = false;
+        cfg.timeout_secs = 30;
+        cfg.timeout_factor = Some(3.0);
+        cfg.baseline_timeout_secs = 300;
+        let probe = |cfg: &Config, status: fn() -> runner::BaselineStatus| {
+            let mut r = ProbeRunner {
+                status,
+                timeouts: Vec::new(),
+                ran: false,
+            };
+            let got = preflight_baseline(cfg, &mut r, &ms).unwrap();
+            (got, r)
+        };
+        let green = || runner::BaselineStatus::Passed {
+            wall: Duration::from_secs(2),
+        };
+        let (got, r) = probe(&cfg, green);
+        assert_eq!(
+            got,
+            Some(Duration::from_secs(2)),
+            "green probe sizes the budget"
+        );
+        // (30 − 5) / 3 ≈ 8.3 s, then restored for anything after it.
+        assert_eq!(r.timeouts.len(), 2);
+        assert!(
+            (r.timeouts[0].as_secs_f64() - 25.0 / 3.0).abs() < 1e-9,
+            "{:?}",
+            r.timeouts
+        );
+        assert_eq!(r.timeouts[1], Duration::from_secs(300));
+
+        let slow = || runner::BaselineStatus::TimedOut {
+            output: "killed".into(),
+        };
+        assert_eq!(
+            probe(&cfg, slow).0,
+            None,
+            "over the cap: flat --timeout, no error"
+        );
+        let red = || runner::BaselineStatus::Failed {
+            output: "1 failed".into(),
+        };
+        assert_eq!(probe(&cfg, red).0, None, "red: warns, no error");
+
+        // Nothing to size, or already sized: no probe.
+        for tweak in [
+            (|c: &mut Config| c.timeout_factor = None) as fn(&mut Config),
+            |c| c.baseline_secs = Some(4.0),
+            |c| c.timeout_secs = 7, // (7 − 5) / 3 < 1 s
+        ] {
+            let mut c = cfg.clone();
+            tweak(&mut c);
+            let (got, r) = probe(&c, green);
+            assert_eq!((got, r.ran), (None, false));
+        }
     }
 
     #[test]
@@ -3917,6 +4088,7 @@ mod tests {
             scope_maps: &empty_maps,
             cov_identity: None,
             anchors: &HashMap::new(),
+            root: Path::new(""),
             scope_prefix: "",
             test_tree: &tree,
             equiv: None,
@@ -4155,7 +4327,7 @@ mod tests {
                 private_home,
                 ..base_test_config()
             };
-            preflight_baseline(&cfg, &RedBaselineRunner, &ms)
+            preflight_baseline(&cfg, &mut RedBaselineRunner, &ms)
                 .unwrap_err()
                 .to_string()
         };
@@ -4209,6 +4381,7 @@ mod tests {
             scope_maps: &empty_maps,
             cov_identity: None,
             anchors: &HashMap::new(),
+            root: Path::new(""),
             scope_prefix: "",
             test_tree: &tree,
             equiv: None,
@@ -4458,7 +4631,7 @@ mod tests {
             ..base_test_config()
         };
         let msg = |cfg: &Config| {
-            preflight_baseline(cfg, &RedBaselineRunner, &ms)
+            preflight_baseline(cfg, &mut RedBaselineRunner, &ms)
                 .unwrap_err()
                 .to_string()
         };

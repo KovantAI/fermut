@@ -318,6 +318,7 @@ mod tests {
             sample_seed: None,
             shard: None,
             mutants_from: None,
+            select: None,
             runner: RunnerKind::Pytest,
             python: None,
             unittest_pattern: None,
@@ -585,5 +586,19 @@ mod tests {
             ..cfg()
         };
         assert_ne!(universe_hash(&sampled), full);
+    }
+
+    #[test]
+    fn universe_hash_ignores_select() {
+        // A `--mutant` run splices into the full run's report only while the
+        // two share a universe hash.
+        let picked = Config {
+            select: Some(crate::config::Selection {
+                selectors: vec!["src/m.py*".into()],
+                ids: ["src/m.py@1:arith-op-swap:+->-".to_string()].into(),
+            }),
+            ..cfg()
+        };
+        assert_eq!(universe_hash(&picked), universe_hash(&cfg()));
     }
 }

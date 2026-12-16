@@ -2201,6 +2201,167 @@ fn leftover_wave_completes_a_sweep_a_shard_ran_out_of_time_on() {
     assert_eq!(statuses(&p("final.json")), statuses(&p("full.json")));
 }
 
+/// `fermut run` on the sample with history and `.fermut/last.json` on (no
+/// `--json`), `extra` args appended; returns the assert for its exit code.
+fn sample_rerun(sample: &std::path::Path, extra: &[&str]) -> assert_cmd::assert::Assert {
+    Command::cargo_bin("fermut")
+        .unwrap()
+        .arg("run")
+        .arg(sample.join("src"))
+        .arg("--tests")
+        .arg(sample.join("tests"))
+        .args(["--no-ty-filter", "--fail-under", "0"])
+        .args(extra)
+        .assert()
+}
+
+fn history_lines(sample: &std::path::Path) -> usize {
+    std::fs::read_to_string(sample.join(".fermut/history.jsonl"))
+        .map(|s| s.lines().count())
+        .unwrap_or(0)
+}
+
+#[test]
+#[ignore = "requires pytest on PATH; enable once env is set up"]
+fn rerun_mutant_flips_its_verdict_and_keeps_the_rest_of_last_json() {
+    let tmp = tempfile::tempdir().unwrap();
+    let sample = tmp.path().join("sample");
+    copy_dir(&sample_path(), &sample);
+    let last = sample.join(".fermut/last.json");
+
+    sample_rerun(&sample, &[]).success();
+    let before = statuses(&last);
+    let history = history_lines(&sample);
+    assert!(history > 0, "the full run records history");
+    // `lo <= x` in `in_range`: the sample's weak test leaves it alive.
+    let id = before
+        .iter()
+        .find(|(id, st)| *st == "survived" && id.ends_with(":boundary-shift:<=-><"))
+        .map(|(id, _)| id.clone())
+        .expect("an in_range boundary survivor");
+
+    let mut tests = std::fs::read_to_string(sample.join("tests/test_calculator.py")).unwrap();
+    tests.push_str(
+        "\n\ndef test_in_range_bounds():\n    assert in_range(1, 1, 10) is True\n    \
+         assert in_range(10, 1, 10) is True\n",
+    );
+    std::fs::write(sample.join("tests/test_calculator.py"), tests).unwrap();
+
+    sample_rerun(&sample, &["--mutant", &id])
+        .success()
+        .stdout(contains("survived → killed"));
+    let after = statuses(&last);
+    assert_eq!(after.len(), before.len(), "last.json keeps every mutant");
+    for (k, v) in &before {
+        if *k == id {
+            assert_eq!(after[k], "killed");
+        } else {
+            assert_eq!(&after[k], v, "{k} untouched");
+        }
+    }
+    assert_eq!(
+        history_lines(&sample),
+        history,
+        "a selected run records no history"
+    );
+}
+
+#[test]
+#[ignore = "requires pytest on PATH; enable once env is set up"]
+fn rerun_status_survived_runs_exactly_the_survivors() {
+    let tmp = tempfile::tempdir().unwrap();
+    let sample = tmp.path().join("sample");
+    copy_dir(&sample_path(), &sample);
+    sample_rerun(&sample, &[]).success();
+    let survivors: std::collections::BTreeSet<String> = statuses(&sample.join(".fermut/last.json"))
+        .into_iter()
+        .filter(|(_, st)| st == "survived")
+        .map(|(id, _)| id)
+        .collect();
+    assert!(!survivors.is_empty());
+
+    let out = tmp.path().join("sel.json");
+    sample_rerun(
+        &sample,
+        &["--status", "survived", "--json", out.to_str().unwrap()],
+    )
+    .success();
+    let json: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&out).unwrap()).unwrap();
+    let ran: std::collections::BTreeSet<String> = json["outcomes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|o| o["filter"] != "unselected")
+        .map(|o| o["mutant"]["id"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(ran, survivors, "--json gets this run's selection");
+}
+
+#[test]
+#[ignore = "requires pytest on PATH; enable once env is set up"]
+fn rerun_repeat_flags_a_verdict_that_flips() {
+    // The test only consults the counter when the assertion fails, i.e. under
+    // the mutant: the first run kills it, the second lets it survive.
+    let tmp = tempfile::tempdir().unwrap();
+    let proj = tmp.path().join("proj");
+    let counter = tmp.path().join("counter");
+    let write = |rel: &str, body: &str| {
+        let p = proj.join(rel);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, body).unwrap();
+    };
+    write(
+        "pyproject.toml",
+        "[tool.fermut]\nsource_root = \"src\"\ntests = \"tests\"\n\n\
+         [tool.pytest.ini_options]\npythonpath = [\"src\"]\n",
+    );
+    write("src/m.py", "def f(x):\n    return x + 1\n");
+    write(
+        "tests/test_m.py",
+        &format!(
+            "import pathlib\nfrom m import f\n\nC = pathlib.Path(r\"{}\")\n\n\n\
+             def flip():\n    n = int(C.read_text()) if C.exists() else 0\n    \
+             C.write_text(str(n + 1))\n    return n % 2 == 1\n\n\n\
+             def test_f():\n    assert f(1) == 2 or flip()\n",
+            counter.display()
+        ),
+    );
+
+    Command::cargo_bin("fermut")
+        .unwrap()
+        .arg("run")
+        .arg(proj.join("src"))
+        .arg("--tests")
+        .arg(proj.join("tests"))
+        .args([
+            "--no-ty-filter",
+            "--no-cache",
+            "--mutant",
+            "*:arith-op-swap:+->-",
+            "--repeat",
+            "2",
+        ])
+        .assert()
+        .code(1)
+        .stdout(contains("killed 1/2, survived 1/2  ← flaky"))
+        .stderr(contains("changed verdict across 2 runs"));
+    let json: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(proj.join(".fermut/last.json")).unwrap())
+            .unwrap();
+    let flipped: Vec<&serde_json::Value> = json["outcomes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|o| o["status"] == "error")
+        .collect();
+    assert_eq!(flipped.len(), 1, "{json:#}");
+    assert_eq!(
+        flipped[0]["message"],
+        "verdict flipped across 2 runs: killed 1, survived 1"
+    );
+}
+
 #[test]
 fn merge_combines_reports() {
     let dir = tempfile::tempdir().unwrap();

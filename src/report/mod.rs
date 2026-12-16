@@ -595,6 +595,47 @@ impl Report {
         }
     }
 
+    /// `prev` (the last full report) updated with what a `--mutant`/`--status`
+    /// run tested: each mutant it ran replaces its previous outcome, one that
+    /// didn't exist before is appended, everything else is kept. The summary
+    /// is recomputed; `prev`'s duration, shard and coverage flag stay. `None`
+    /// when the two runs scored different universes (other ops, profile or
+    /// scope): the caller then keeps only `run`. Not `merge`: two verdicts
+    /// for one mutant are its point, not a conflict.
+    pub fn splice(prev: Report, run: &Report) -> Option<Report> {
+        if prev.config_hash.is_none() || prev.config_hash != run.config_hash {
+            return None;
+        }
+        let mut fresh: std::collections::HashMap<&str, &MutantOutcome> = run
+            .outcomes
+            .iter()
+            .filter(|o| !matches!(o, MutantOutcome::Skipped { filter, .. } if filter == crate::filter::select::UNSELECTED_FILTER))
+            .map(|o| (o.mutant().id.as_str(), o))
+            .collect();
+        let mut outcomes: Vec<MutantOutcome> = prev
+            .outcomes
+            .into_iter()
+            .map(|o| match fresh.remove(o.mutant().id.as_str()) {
+                Some(new) => new.clone(),
+                None => o,
+            })
+            .collect();
+        outcomes.extend(
+            run.outcomes
+                .iter()
+                .filter(|o| fresh.contains_key(o.mutant().id.as_str()))
+                .cloned(),
+        );
+        Some(Report {
+            outcomes,
+            config_hash: prev.config_hash,
+            duration_ms: prev.duration_ms,
+            shard: prev.shard,
+            coverage_selection: prev.coverage_selection,
+            ..Report::new(Vec::new())
+        })
+    }
+
     /// Headline counts + score for this run. Mirrors the human summary line.
     pub fn summary(&self) -> Summary {
         let c = self.counts();
@@ -827,6 +868,57 @@ mod tests {
     use crate::mutator::Operator;
     use ruff_text_size::TextRange;
     use std::path::PathBuf;
+
+    #[test]
+    fn splice_replaces_appends_and_keeps_the_rest() {
+        use crate::filter::select::UNSELECTED_FILTER;
+        let m = |id: &str| Mutant {
+            id: id.into(),
+            ..crate::report::testing::make_mutant()
+        };
+        let mut prev = Report::new(vec![
+            MutantOutcome::survived(m("a")),
+            MutantOutcome::survived(m("b")),
+            MutantOutcome::killed(m("c")),
+        ]);
+        prev.config_hash = Some("u".into());
+        prev.duration_ms = Some(9_000);
+        let mut run = Report::new(vec![
+            MutantOutcome::killed(m("a")),
+            MutantOutcome::skipped(m("b"), UNSELECTED_FILTER),
+            MutantOutcome::skipped(m("c"), UNSELECTED_FILTER),
+            MutantOutcome::survived(m("new")),
+        ]);
+        run.config_hash = Some("u".into());
+        run.duration_ms = Some(10);
+        let out = Report::splice(prev.clone(), &run).unwrap();
+        let got: Vec<_> = out
+            .outcomes
+            .iter()
+            .map(|o| (o.mutant().id.as_str(), o.status_label()))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("a", "killed"),
+                ("b", "survived"),
+                ("c", "killed"),
+                ("new", "survived")
+            ]
+        );
+        assert_eq!(out.summary().killed, 2);
+        assert_eq!(
+            out.duration_ms,
+            Some(9_000),
+            "keeps the full run's duration"
+        );
+
+        // Another universe (or a report from before the hash): no splice.
+        run.config_hash = Some("other".into());
+        assert!(Report::splice(prev.clone(), &run).is_none());
+        prev.config_hash = None;
+        assert!(Report::splice(prev, &run).is_none());
+    }
 
     #[test]
     fn mutant_mut_edits_every_outcome_kind() {

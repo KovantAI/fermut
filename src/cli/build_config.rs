@@ -604,6 +604,7 @@ pub(crate) fn build_config(
         sample_seed,
         shard,
         mutants_from: cli_mutants_from,
+        select: None,
         runner,
         python,
         unittest_pattern: file.unittest_pattern.clone(),

@@ -115,6 +115,10 @@ pub struct Config {
     /// `--mutants-from`: a (merged) report whose unresolved mutants
     /// (`shard`/`time-budget` placeholders) are the only ones this run tests.
     pub mutants_from: Option<PathBuf>,
+    /// `fermut run --mutant`/`--status`: test only these mutants; every other
+    /// one is skipped as `unselected`. Selected mutants bypass the cache lookup
+    /// (an explicit re-run must run) and the run records no history.
+    pub select: Option<Selection>,
     pub runner: RunnerKind,
     /// Resolved Python interpreter to run pytest with (`<python> -m pytest`),
     /// or `None` to spawn a bare `pytest` from `PATH`. Set via `--python` /
@@ -224,6 +228,18 @@ pub struct Config {
 
 /// [`Config::max_memory`]: how big a mutant's process may grow before it
 /// fails with `MemoryError` (scored killed).
+/// The mutants a `--mutant`/`--status` run tests. Resolved against the
+/// mutants generated this run (see [`crate::filter::select::resolve`]).
+#[derive(Debug, Clone, Default)]
+pub struct Selection {
+    /// `--mutant` selectors: an exact id or def-relative key, a glob over
+    /// either, else a substring of either or of `describe()`. Each must match.
+    pub selectors: Vec<String>,
+    /// Absolute ids `--status` picked from the last report. One that no longer
+    /// exists (its file changed) is counted and warned about, not an error.
+    pub ids: HashSet<String>,
+}
+
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Default)]
 pub enum MemoryCap {
     /// Sized from the baseline's peak RSS; off when fermut ran no baseline.

@@ -11,6 +11,7 @@ pub mod parity;
 pub mod profile;
 pub mod ruff;
 pub mod sample;
+pub mod select;
 pub mod shard;
 pub mod tce;
 pub mod ty;
@@ -404,6 +405,7 @@ mod chain_order_tests {
             sample_seed: None,
             shard: None,
             mutants_from: None,
+            select: None,
             runner: RunnerKind::Pytest,
             python: None,
             unittest_pattern: None,

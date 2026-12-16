@@ -8,6 +8,7 @@
 //! (flattened into [`RunArgs`] and handed to `build_config`); the report/gate
 //! flags stay on [`RunArgs`] because the `run` arm consumes them directly.
 
+use std::collections::HashMap;
 use std::path::Path;
 use std::path::PathBuf;
 
@@ -15,11 +16,28 @@ use anyhow::Result;
 
 use crate::cli::build_config::build_config;
 use crate::cli::{Format, RunConfigArgs};
+use crate::config::{Config, Selection};
+use crate::filter::select::UNSELECTED_FILTER;
 use crate::history::HistoryEntry;
-use crate::report::{Report, ReportSinks};
+use crate::report::{MutantOutcome, Report, ReportSinks};
 
 /// `fermut run` argument struct (flattened into `Cmd::Run`).
 #[derive(clap::Args, Debug)]
+#[command(group(
+    clap::ArgGroup::new("selection")
+        .multiple(true)
+        .args(["mutant", "status"])
+        .conflicts_with_all([
+            "watch",
+            "shard",
+            "mutants_from",
+            "sample",
+            "record_kill_sets",
+            "only_dominators",
+            "trend",
+            "fail_on_regression",
+        ])
+))]
 pub(crate) struct RunArgs {
     /// Python source root (package or module path).
     /// Omitted: the config's `source_root`, else the current directory.
@@ -90,6 +108,31 @@ pub(crate) struct RunArgs {
     /// suite that errors under mutation.
     #[arg(long, conflicts_with_all = ["fail_under", "fail_on_regression"])]
     pub(crate) no_fail: bool,
+
+    /// Test only the mutants this selects; every other one is skipped as
+    /// `unselected`. Repeatable. An exact id (`src/m.py@120:boundary-shift:<=-><`),
+    /// a def-relative id (`src/m.py::bar@12:boundary-shift:<=-><`), a glob over
+    /// either, else a substring of either or of the printed row; a number is
+    /// the N-th outcome of `.fermut/last.json` (as in `show N`). Selected
+    /// mutants always run (no cache lookup), the verdicts are spliced into
+    /// `last.json`, and no history is recorded. `--json` and the other report
+    /// flags get this run's report only.
+    #[arg(long = "mutant", value_name = "SEL")]
+    pub(crate) mutant: Vec<String>,
+
+    /// Re-run every mutant `.fermut/last.json` recorded with this status.
+    /// Repeatable; combines with `--mutant`.
+    #[arg(long, value_name = "STATUS", value_parser = [
+        "survived", "killed", "timeout", "timed_out", "error", "skipped", "equivalent",
+    ])]
+    pub(crate) status: Vec<String>,
+
+    /// Run the selection N times and report each mutant's tally. A mutant
+    /// whose verdict changed between runs is recorded as `error` and the run
+    /// exits 1. Needs `--mutant` or `--status`.
+    #[arg(long, value_name = "N", requires = "selection",
+          value_parser = clap::value_parser!(u32).range(1..))]
+    pub(crate) repeat: Option<u32>,
 }
 
 /// Every `fermut run` flag, mirrored from the `Cmd::Run` clap variant. The
@@ -107,6 +150,9 @@ pub struct RunOpts {
     pub trend_branch: Option<String>,
     pub fail_on_regression: Option<f64>,
     pub no_fail: bool,
+    pub mutant: Vec<String>,
+    pub status: Vec<String>,
+    pub repeat: Option<u32>,
 }
 
 impl From<RunArgs> for RunOpts {
@@ -125,6 +171,9 @@ impl From<RunArgs> for RunOpts {
             trend_branch,
             fail_on_regression,
             no_fail,
+            mutant,
+            status,
+            repeat,
         } = a;
         RunOpts {
             path,
@@ -142,6 +191,9 @@ impl From<RunArgs> for RunOpts {
             trend_branch,
             fail_on_regression,
             no_fail,
+            mutant,
+            status,
+            repeat,
         }
     }
 }
@@ -158,11 +210,17 @@ pub fn run(opts: RunOpts) -> Result<()> {
         trend_branch,
         fail_on_regression,
         no_fail,
+        mutant,
+        status,
+        repeat,
     } = opts;
-    let cfg = build_config(path, cfg_args)?;
+    let mut cfg = build_config(path, cfg_args)?;
     let want_annotations = annotate || std::env::var("GITHUB_ACTIONS").as_deref() == Ok("true");
     let fmt = format.into();
     let last_report = crate::cli::last_report_path(&cfg.source_root);
+    let prev = apply_selection(&mut cfg, mutant, &status, &last_report)?;
+    let selected = cfg.select.is_some();
+    let human = matches!(format, Format::Human);
     // The closure receives the *prior* history (entries that
     // existed before this run started) so the markdown trend
     // block plots "this run vs every earlier run" without
@@ -172,13 +230,23 @@ pub fn run(opts: RunOpts) -> Result<()> {
     // responsible for handing us the snapshot.
     let on_report = move |report: &Report, prior: &[HistoryEntry]| -> Result<()> {
         report.print(fmt);
+        if selected && human {
+            for line in selection_lines(report, prev.as_ref()) {
+                println!("{line}");
+            }
+        }
         if want_annotations {
             report.print_github_annotations();
         }
         // Always kept, so `show` / `next` / `explain` work without `--json`
         // (the `mutmut results` workflow). Best-effort: a read-only tree
         // mustn't fail the run.
-        if let Err(e) = report.write_json(&last_report) {
+        let written = if selected {
+            write_spliced(&last_report, report, prev.clone())
+        } else {
+            report.write_json(&last_report)
+        };
+        if let Err(e) = written {
             tracing::warn!("could not write {}: {e:#}", last_report.display());
         }
         if let Some(p) = &sinks.json {
@@ -215,12 +283,43 @@ pub fn run(opts: RunOpts) -> Result<()> {
         } else {
             Vec::new()
         };
-        let (report, current_entry) = crate::engine::run(&cfg)?;
+        let (report, current_entry, flipped) = match repeat {
+            Some(n) if n > 1 => {
+                // No cache writes: a flipping verdict must not be stored as
+                // whichever run happened to come last. Selected mutants skip
+                // the lookup anyway, so this only drops the write.
+                let repeat_cfg = Config {
+                    cache: false,
+                    ..cfg.clone()
+                };
+                let runs = (0..n)
+                    .map(|_| crate::engine::run(&repeat_cfg).map(|(r, _)| r))
+                    .collect::<Result<Vec<_>>>()?;
+                let (report, lines, flipped) = combine_repeats(runs);
+                if human {
+                    for line in lines {
+                        println!("{line}");
+                    }
+                }
+                (report, None, flipped)
+            }
+            _ => {
+                let (report, entry) = crate::engine::run(&cfg)?;
+                (report, entry, 0)
+            }
+        };
         on_report(&report, &prior_snapshot)?;
         if let Some(note) = &cfg.coverage_note {
             eprintln!("note: {note}");
         }
         let mut gate_failed = false;
+        if flipped > 0 {
+            eprintln!(
+                "{flipped} mutant(s) changed verdict across {} runs: recorded as `error`",
+                repeat.unwrap_or(1)
+            );
+            gate_failed = true;
+        }
         // `--only-dominators`: an inferred kill that didn't reproduce means
         // the recorded kill-sets are stale, so every other inference this run
         // is suspect too. The bad ones were re-run; fail so it gets noticed.
@@ -290,6 +389,159 @@ pub fn run(opts: RunOpts) -> Result<()> {
         }
         Ok(())
     }
+}
+
+/// `--mutant`/`--status` into `cfg.select`, with history off: a hand-picked
+/// subset is no score to trend. A number becomes the id of that outcome in
+/// `last`, and a status the ids of every outcome `last` recorded with it.
+/// Returns the last report, when it reads: the run splices its verdicts into
+/// it and prints each one against it.
+pub(crate) fn apply_selection(
+    cfg: &mut Config,
+    mutants: Vec<String>,
+    statuses: &[String],
+    last: &Path,
+) -> Result<Option<Report>> {
+    if mutants.is_empty() && statuses.is_empty() {
+        return Ok(None);
+    }
+    let prev = crate::report::load(last).ok();
+    let need = || {
+        prev.as_ref().ok_or_else(|| {
+            anyhow::anyhow!(
+                "no readable report at {}: run `fermut run` once first",
+                last.display()
+            )
+        })
+    };
+    let root = crate::history::resolve_root(&cfg.source_root);
+    let mut sel = Selection::default();
+    for s in mutants {
+        if s.parse::<usize>().is_ok() {
+            let o = super::explain::locate_outcome_impl(&need()?.outcomes, &s)?;
+            let id = o.mutant().relative_id(&root);
+            eprintln!("--mutant {s}: {id}");
+            sel.selectors.push(id);
+        } else {
+            sel.selectors.push(s);
+        }
+    }
+    for status in statuses {
+        let label = if status == "timed_out" {
+            "timeout"
+        } else {
+            status
+        };
+        sel.ids.extend(
+            need()?
+                .outcomes
+                .iter()
+                .filter(|o| o.status_label() == label)
+                .map(|o| o.mutant().relative_id(&root)),
+        );
+    }
+    anyhow::ensure!(
+        !sel.selectors.is_empty() || !sel.ids.is_empty(),
+        "no mutant in {} has status {}",
+        last.display(),
+        statuses.join(" or ")
+    );
+    cfg.select = Some(sel);
+    cfg.history = false;
+    Ok(prev)
+}
+
+/// Write `run` (a selected run) to `path` spliced into `prev`; this run's
+/// report alone, with a note, when there's no comparable previous report.
+pub(crate) fn write_spliced(path: &Path, run: &Report, prev: Option<Report>) -> Result<()> {
+    match prev.and_then(|p| Report::splice(p, run)) {
+        Some(spliced) => spliced.write_json(path),
+        None => {
+            eprintln!(
+                "note: no comparable previous report: {} now holds only the re-run mutants",
+                path.display()
+            );
+            run.write_json(path)
+        }
+    }
+}
+
+fn is_unselected(o: &MutantOutcome) -> bool {
+    matches!(o, MutantOutcome::Skipped { filter, .. } if filter == UNSELECTED_FILTER)
+}
+
+/// One row per selected mutant: its verdict, after the previous one when it
+/// changed (`survived → killed`), the answer to "did my test kill it".
+fn selection_lines(run: &Report, prev: Option<&Report>) -> Vec<String> {
+    let before: HashMap<&str, &str> = prev
+        .map(|p| {
+            p.outcomes
+                .iter()
+                .map(|o| (o.mutant().id.as_str(), o.status_label()))
+                .collect()
+        })
+        .unwrap_or_default();
+    run.outcomes
+        .iter()
+        .filter(|o| !is_unselected(o))
+        .map(|o| {
+            let now = o.status_label();
+            match before.get(o.mutant().id.as_str()) {
+                Some(&was) if was != now => format!("{}  {was} → {now}", o.mutant().describe()),
+                _ => format!("{}  {now}", o.mutant().describe()),
+            }
+        })
+        .collect()
+}
+
+/// `--repeat N`: fold N reports of the same selection into one. A mutant
+/// keeps its verdict only when every run agreed; otherwise it becomes an
+/// `error` naming the split, so a flaky verdict counts as neither a kill nor
+/// a survivor. Returns the report, one tally row per mutant, and how many
+/// flipped.
+fn combine_repeats(mut runs: Vec<Report>) -> (Report, Vec<String>, usize) {
+    let n = runs.len();
+    let mut tallies: HashMap<String, Vec<(&'static str, usize)>> = HashMap::new();
+    for o in runs.iter().flat_map(|r| &r.outcomes) {
+        if is_unselected(o) {
+            continue;
+        }
+        let t = tallies.entry(o.mutant().id.clone()).or_default();
+        match t.iter_mut().find(|(l, _)| *l == o.status_label()) {
+            Some((_, c)) => *c += 1,
+            None => t.push((o.status_label(), 1)),
+        }
+    }
+    let mut report = runs.pop().expect("--repeat runs at least once");
+    let (mut lines, mut flipped) = (Vec::new(), 0);
+    for o in &mut report.outcomes {
+        let Some(t) = tallies.get_mut(&o.mutant().id) else {
+            continue;
+        };
+        t.sort_by_key(|a| std::cmp::Reverse(a.1));
+        let tally = t
+            .iter()
+            .map(|(l, c)| format!("{l} {c}/{n}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let row = format!("{}  {tally}", o.mutant().describe());
+        if t.len() > 1 {
+            flipped += 1;
+            let split = t
+                .iter()
+                .map(|(l, c)| format!("{l} {c}"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            *o = MutantOutcome::error(
+                o.mutant_mut().clone(),
+                format!("verdict flipped across {n} runs: {split}"),
+            );
+            lines.push(format!("{row}  ← flaky"));
+        } else {
+            lines.push(row);
+        }
+    }
+    (report, lines, flipped)
 }
 
 /// Load history from disk and drop the tail entry if it is the run we
@@ -444,6 +696,120 @@ mod tests {
         assert!(!note.contains("and the gate fails"));
     }
 
+    fn named(id: &str) -> crate::mutator::Mutant {
+        crate::mutator::Mutant {
+            id: format!("/p/{id}"),
+            file: PathBuf::from("/p/a.py"),
+            ..scoreless_mutant(id)
+        }
+    }
+
+    #[test]
+    fn apply_selection_resolves_indexes_and_statuses_and_turns_history_off() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        std::fs::write(root.join("fermut.toml"), "").unwrap();
+        let cfg = || build_config(Some(root.clone()), RunConfigArgs::default()).unwrap();
+        let last = root.join("last.json");
+        // No report yet: a plain selector is fine, an index or status isn't.
+        let err = apply_selection(&mut cfg(), vec!["2".into()], &[], &last).unwrap_err();
+        assert!(
+            err.to_string().contains("run `fermut run` once first"),
+            "{err}"
+        );
+        assert!(apply_selection(&mut cfg(), vec![], &["survived".into()], &last).is_err());
+        assert!(apply_selection(&mut cfg(), vec!["a.py".into()], &[], &last)
+            .unwrap()
+            .is_none());
+
+        let at = |id: &str| crate::mutator::Mutant {
+            id: format!("{}/{id}", root.display()),
+            file: root.join("a.py"),
+            ..scoreless_mutant(id)
+        };
+        Report::new(vec![
+            MutantOutcome::killed(at("a.py@1:k")),
+            MutantOutcome::survived(at("a.py@2:s")),
+            MutantOutcome::timed_out(at("a.py@3:t")),
+        ])
+        .write_json(&last)
+        .unwrap();
+        let mut c = cfg();
+        assert!(c.history);
+        let prev = apply_selection(
+            &mut c,
+            vec!["1".into(), "glob*".into()],
+            &["survived".into(), "timed_out".into()],
+            &last,
+        )
+        .unwrap();
+        assert!(prev.is_some());
+        assert!(!c.history, "a selected run records no history");
+        let sel = c.select.unwrap();
+        assert_eq!(sel.selectors, ["a.py@1:k", "glob*"], "index → relative id");
+        assert_eq!(
+            sel.ids,
+            std::collections::HashSet::from(["a.py@2:s".to_string(), "a.py@3:t".to_string()])
+        );
+        // A status nothing has is an error, not an empty run.
+        assert!(apply_selection(&mut cfg(), vec![], &["error".into()], &last).is_err());
+    }
+
+    #[test]
+    fn combine_repeats_keeps_agreed_verdicts_and_errors_flips() {
+        let run = |second: MutantOutcome| {
+            Report::new(vec![
+                MutantOutcome::killed(named("steady")),
+                second,
+                MutantOutcome::skipped(named("other"), UNSELECTED_FILTER),
+            ])
+        };
+        let mut runs: Vec<Report> = (0..9)
+            .map(|_| run(MutantOutcome::killed(named("flaky"))))
+            .collect();
+        runs.push(run(MutantOutcome::survived(named("flaky"))));
+        let (report, lines, flipped) = combine_repeats(runs);
+        assert_eq!(flipped, 1);
+        assert_eq!(report.outcomes[0].status_label(), "killed");
+        match &report.outcomes[1] {
+            MutantOutcome::Error { message, .. } => {
+                assert_eq!(
+                    message,
+                    "verdict flipped across 10 runs: killed 9, survived 1"
+                )
+            }
+            o => panic!("expected error, got {}", o.status_label()),
+        }
+        assert_eq!(report.outcomes[2].status_label(), "skipped");
+        assert_eq!(lines.len(), 2);
+        assert!(lines[0].ends_with("killed 10/10"), "{}", lines[0]);
+        assert!(
+            lines[1].ends_with("killed 9/10, survived 1/10  ← flaky"),
+            "{}",
+            lines[1]
+        );
+
+        let (_, _, flipped) = combine_repeats(vec![run(MutantOutcome::survived(named("x")))]);
+        assert_eq!(flipped, 0);
+    }
+
+    #[test]
+    fn selection_lines_show_the_previous_verdict_when_it_changed() {
+        let prev = Report::new(vec![
+            MutantOutcome::survived(named("a")),
+            MutantOutcome::killed(named("b")),
+        ]);
+        let run = Report::new(vec![
+            MutantOutcome::killed(named("a")),
+            MutantOutcome::killed(named("b")),
+            MutantOutcome::skipped(named("c"), UNSELECTED_FILTER),
+        ]);
+        let lines = selection_lines(&run, Some(&prev));
+        assert_eq!(lines.len(), 2);
+        assert!(lines[0].ends_with("  survived → killed"), "{}", lines[0]);
+        assert!(lines[1].ends_with("`  killed"), "{}", lines[1]);
+    }
+
     fn hist_entry(ts: &str, sha: Option<&str>, score: f64) -> HistoryEntry {
         let mut e: HistoryEntry = serde_json::from_value(serde_json::json!({
             "timestamp": ts, "mutation_score": score, "killed": 1,
@@ -523,6 +889,9 @@ mod tests {
             fail_on_regression: Some(0.0),
             // Keeps the regression gate from calling process::exit in-test.
             no_fail: true,
+            mutant: Vec::new(),
+            status: Vec::new(),
+            repeat: None,
         }
     }
 

@@ -226,7 +226,8 @@ fn tool_definitions() -> Value {
                     "max_time": {"type": "integer", "description": "Wall-clock ceiling (seconds) on the testing phase. Highest-value mutants (covered first) run before the deadline; the rest are recorded skipped/`time-budget` and excluded from the score. Bounds testing only, not baseline/generation/ty. Use for a predictable inner-loop latency cap on large suites."},
                     "python": {"type": "string", "description": "Python interpreter path or virtualenv dir to run pytest with (`<python> -m pytest`); avoids relying on PATH. Auto-discovers a venv when omitted."},
                     "report_path": {"type": "string", "description": "Where to write the JSON report. Defaults to <project>/.fermut/last.json."},
-                    "history_path": {"type": "string", "description": "History log to append this run to. Defaults to the scratch <project>/.fermut/agent-history.jsonl; pass <project>/.fermut/history.jsonl to record into the shared trend."}
+                    "history_path": {"type": "string", "description": "History log to append this run to. Defaults to the scratch <project>/.fermut/agent-history.jsonl; pass <project>/.fermut/history.jsonl to record into the shared trend."},
+                    "mutants": {"type": "array", "items": {"type": "string"}, "description": "Re-run only these mutants (ids, globs, or substrings, as `fermut run --mutant`): did my new test kill it? They always run (no cache), their verdicts are spliced into the existing report, and no history is recorded. The returned summary covers only these."}
                 }
             }
         },
@@ -598,7 +599,7 @@ fn tool_run(args: &Value) -> Result<Value> {
     };
     // Build the runtime config the same way `fermut run` does, so a project's
     // fermut.toml is honored and only the explicitly-passed args override it.
-    let cfg = crate::cli::build_config::build_config(
+    let mut cfg = crate::cli::build_config::build_config(
         str_arg(args, "path").map(PathBuf::from),
         crate::cli::RunConfigArgs {
             tests,
@@ -612,8 +613,6 @@ fn tool_run(args: &Value) -> Result<Value> {
         },
     )?;
 
-    let (report, _entry) = crate::engine::run(&cfg)?;
-
     // Persist the report so fermut_next / fermut_list_survivors can read it.
     let report_path = str_arg(args, "report_path")
         .map(PathBuf::from)
@@ -622,7 +621,25 @@ fn tool_run(args: &Value) -> Result<Value> {
                 .join(".fermut")
                 .join("last.json")
         });
-    report.write_json(&report_path)?;
+    let mutants: Vec<String> = args
+        .get("mutants")
+        .and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default();
+    let prev = super::run::apply_selection(&mut cfg, mutants, &[], &report_path)?;
+
+    let (report, _entry) = crate::engine::run(&cfg)?;
+
+    if cfg.select.is_some() {
+        super::run::write_spliced(&report_path, &report, prev)?;
+    } else {
+        report.write_json(&report_path)?;
+    }
 
     let summary = serde_json::to_value(report.summary())?;
     Ok(json!({
@@ -693,6 +710,10 @@ mod tests {
         assert_eq!(
             run["inputSchema"]["properties"]["max_time"]["type"], "integer",
             "fermut_run must expose an integer max_time"
+        );
+        assert_eq!(
+            run["inputSchema"]["properties"]["mutants"]["items"]["type"], "string",
+            "fermut_run must take a list of mutant selectors"
         );
     }
 

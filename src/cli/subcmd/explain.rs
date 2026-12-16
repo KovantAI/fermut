@@ -615,6 +615,7 @@ fn print_skeleton(r: &ExplainReport) {
     println!("```python");
     print!("{}", r.skeleton.code);
     println!("```");
+    println!("then check it kills: fermut run --mutant '{}'", r.mutant.id);
 }
 
 /// Optional Anthropic-generated prose + killing test.

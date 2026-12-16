@@ -131,8 +131,19 @@ def test_scale_multiplies():
     assert scale(4, 5) == 20
 ```
 
-Step 4: re-run. The mutant fails the tightened test (`2 + 3 == 6`
-is False) → killed.
+Step 4: re-run just that mutant. The mutant fails the tightened test
+(`2 + 3 == 6` is False) → killed:
+
+```text
+$ fermut run --mutant 1
+--mutant 1: src/parser.py@412:arith-op-swap:*->+
+…
+src/parser.py:18@412 [arith-op-swap] `*` → `+`  survived → killed
+```
+
+`--mutant` takes the `show` index, an id, or a glob; `--status survived`
+re-runs every survivor. The rest of `.fermut/last.json` is kept. See
+[Re-running chosen mutants](../reference/cli/run.md#rerun-mutants).
 
 The lesson: surviving mutants usually point at one of three things —
 *missing input case* (boundary not tested), *weak assertion*

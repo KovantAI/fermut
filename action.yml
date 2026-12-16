@@ -121,7 +121,7 @@ inputs:
     required: false
     default: "fermut-report"
   verify-baseline:
-    description: '"true" runs the whole test suite once, unmutated, before testing mutants, and fails the job if it is red or slower than `--baseline-timeout` (300 s by default). Off, fermut still runs the suite for up to about 8 s to size each mutant''s timeout (min(30 s, 3 × its wall time + 5 s)) and never fails the job on it.'
+    description: '"true" runs the whole test suite once, unmutated, before testing mutants, fails the job if it is red or slower than `--baseline-timeout` (300 s by default), and sizes each mutant''s timeout from it: 3 × its wall time + 5 s (capped at `--timeout` if `args` sets one, else `--baseline-timeout`), so slow mutant runs of a long suite are not cut at 30 s. Off, fermut still runs the suite for up to about 8 s to size each mutant''s timeout (min(30 s, 3 × its wall time + 5 s)) and never fails the job on it.'
     required: false
     default: "false"
   args:

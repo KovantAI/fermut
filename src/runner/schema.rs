@@ -64,6 +64,11 @@ pub(crate) trait SchemaInner: Runner {
     fn schema_env(&self) -> SchemaEnv;
     /// The per-mutant timeout, read per request: set after the baseline.
     fn timeout(&self) -> Duration;
+    /// The most a slow run may take in all (see [`super::stall`]); no
+    /// extension when it is [`Self::timeout`].
+    fn timeout_ceiling(&self) -> Duration {
+        self.timeout()
+    }
     /// The helper's arguments after its script path: the command, the
     /// mirror root, `schema_json`, then the runner's own.
     fn serve_args(&self, mirror: &Mirror, schema_json: &Path) -> Vec<OsString>;
@@ -114,6 +119,10 @@ impl SchemaInner for PytestRunner {
 
     fn timeout(&self) -> Duration {
         self.timeout
+    }
+
+    fn timeout_ceiling(&self) -> Duration {
+        self.timeout_ceiling
     }
 
     fn serve_args(&self, mirror: &Mirror, schema_json: &Path) -> Vec<OsString> {
@@ -678,9 +687,19 @@ impl<R: SchemaInner> SchemaRunner<R> {
             if template.is_unsafe(idx) {
                 return Ok(Some(Err(Normal::Unsafe)));
             }
-            let mut served = template.request(idx, ids.as_deref(), all, self.inner.timeout())?;
+            // Out of time while still making progress: the template extends
+            // the deadline, up to the ceiling.
+            let mut served = template.request_extending(
+                idx,
+                ids.as_deref(),
+                all,
+                self.inner.timeout(),
+                self.inner.timeout_ceiling(),
+            )?;
             // A kill or a hang must be the mutant's doing.
-            if served.status.is_some_and(|s| self.inner.killed(s)) || hung_in_a_test(&served) {
+            if served.status.is_some_and(|s| self.inner.killed(s))
+                || (hung_in_a_test(&served) && too_slow(&served).is_none())
+            {
                 served.unconfirmed =
                     drifted(schema) || !self.confirm(schema, template, &served.ran);
             }
@@ -1051,6 +1070,12 @@ fn hung_in_a_test(served: &Served) -> bool {
     served.status.is_none() && served.error.is_none() && served.result.unfinished.is_some()
 }
 
+/// A run that ran out of its extended time still making progress: too slow
+/// to decide (see [`super::stall`]). With the extended budget.
+fn too_slow(served: &Served) -> Option<(super::stall::Stall, Duration)> {
+    served.stall.filter(|(s, total)| s.slow(*total))
+}
+
 /// Whether the shared mirror has drifted from its build (see
 /// [`Schema::pristine`]); checked after each kill or hang, since a test that
 /// fails midway is what skips its cleanup. Drift is put back before the next
@@ -1251,6 +1276,10 @@ impl<R: SchemaInner> Runner for SchemaRunner<R> {
                 if timed_out {
                     self.hangs.fetch_add(1, Ordering::Relaxed);
                 }
+                if let Some((s, total)) = too_slow(&served) {
+                    let outcome = self.inner.served_outcome(mutant, &served, true);
+                    return Ok(s.settle(mutant, outcome, total));
+                }
                 let survived = served.status.and_then(|s| s.code()) == Some(0);
                 if (survived || timed_out) && !served.reordered && self.audit_pick(&mutant.id) {
                     return self.audit_normal(mutant, served);
@@ -1342,6 +1371,10 @@ pub(crate) struct Served {
     /// Re-run in coverage order after the selected order failed with no
     /// mutant active; the spawn path can't stand in for it (it reorders).
     reordered: bool,
+    /// How a run the template gave more time (see [`super::stall`]) ran out
+    /// of it, with the extended budget; `None` unless it was extended and
+    /// timed out.
+    stall: Option<(super::stall::Stall, Duration)>,
 }
 
 #[derive(Deserialize)]
@@ -1396,6 +1429,11 @@ struct Done {
     test_secs: f64,
     #[serde(default)]
     unfinished: Option<String>,
+    #[serde(default)]
+    unfinished_since: Option<f64>,
+    /// The total budget the template extended a slow run to.
+    #[serde(default)]
+    extended: Option<f64>,
     #[serde(default)]
     error: Option<String>,
     #[serde(default)]
@@ -1582,10 +1620,24 @@ impl Template {
         all: bool,
         timeout: Duration,
     ) -> Result<Served> {
-        self.send(
-            &serde_json::json!({"idx": idx, "ids": ids, "all": all}),
-            timeout,
-        )
+        self.request_extending(idx, ids, all, timeout, timeout)
+    }
+
+    /// [`Self::request`], where the template may extend a run still making
+    /// progress at `timeout` up to `ceiling` in all (see [`super::stall`]).
+    fn request_extending(
+        &self,
+        idx: u64,
+        ids: Option<&[String]>,
+        all: bool,
+        timeout: Duration,
+        ceiling: Duration,
+    ) -> Result<Served> {
+        let mut req = serde_json::json!({"idx": idx, "ids": ids, "all": all});
+        if ceiling > timeout {
+            req["ceiling"] = ceiling.as_secs_f64().into();
+        }
+        self.send(&req, timeout)
     }
 
     fn send(&self, req: &serde_json::Value, timeout: Duration) -> Result<Served> {
@@ -1638,10 +1690,24 @@ impl Template {
             serde_json::from_str(&recv(rx, FORK_TIMEOUT)?).context("parsing the fork reply")?;
         let started = Instant::now();
         let watch = super::memory::watch(pid.pid, self.mem_cap);
-        let line = recv(rx, timeout + REAP_GRACE)?;
+        // An extended run may take up to its ceiling.
+        let most = req["ceiling"]
+            .as_f64()
+            .map_or(timeout, |c| timeout.max(Duration::from_secs_f64(c)));
+        let line = recv(rx, most + REAP_GRACE)?;
         drop(watch);
         let wall = started.elapsed();
         let done: Done = serde_json::from_str(&line).context("parsing the run result")?;
+        // The template answers right after the kill: stopped ≈ now.
+        let stall = done.extended.filter(|_| done.timed_out).map(|total| {
+            let s = super::stall::Stall::new(
+                done.unfinished_since,
+                std::time::SystemTime::now(),
+                done.ran.len(),
+                req["ids"].as_array().map_or(0, Vec::len),
+            );
+            (s, Duration::from_secs_f64(total))
+        });
         let from_mirror = |id: String| self.mirror.text_from_mirror(&id);
         Ok(Served {
             status: (!done.timed_out).then(|| ExitStatus::from_raw(done.status)),
@@ -1662,6 +1728,7 @@ impl Template {
                 .collect(),
             unconfirmed: false,
             reordered: false,
+            stall,
         })
     }
 }
@@ -1877,6 +1944,7 @@ mod tests {
             why: HashMap::new(),
             unconfirmed: false,
             reordered: false,
+            stall: None,
         }
     }
 
@@ -2253,6 +2321,7 @@ done"#,
             tests: dir.join("tests"),
             timeout: Duration::from_secs(30),
             baseline_timeout: Duration::from_secs(30),
+            timeout_ceiling: Duration::from_secs(30),
             private_home: true,
             hypothesis_seed: None,
             extra_args: Vec::new(),
@@ -2601,6 +2670,7 @@ done"#
             why: HashMap::new(),
             unconfirmed: false,
             reordered: false,
+            stall: None,
         };
         assert!(!usable(&served(libc::SIGSEGV)));
         assert!(!usable(&served(libc::SIGABRT)));
@@ -2667,6 +2737,61 @@ done"#
         runner.first_audited.store(true, Ordering::Relaxed);
         assert!(!runner.audit_pick(&mutant.id));
         (runner, mutant)
+    }
+
+    /// A fake template that extends mutant 5's run and times it out at the
+    /// extended deadline in a test that began `ago` seconds before.
+    fn extended(dir: &std::path::Path, ago: u32) -> (SchemaRunner<PytestRunner>, Arc<Mutant>) {
+        let log = dir.canonicalize().unwrap().join("requests");
+        let script = format!(
+            r#"echo '{{"ready":true}}'
+while read req; do
+  idof "$req"; reply '{{"pid":0}}'
+  case "$req" in
+    *'"idx":5'*)
+      echo "$req" >> '{log}'
+      reply "{{\"status\":9,\"timed_out\":true,\"extended\":2.0,\"unfinished\":\"t.py::b\",\"unfinished_since\":$(python3 -c 'import time; print(time.time() - {ago})'),\"ran\":[\"t.py::a\",\"t.py::b\"]}}" ;;
+    *) reply '{{"status":0}}' ;;
+  esac
+done"#,
+            log = log.display()
+        );
+        let mut schema = fake_schema(dir, &script);
+        let mutant = some_mutant();
+        schema.index.insert(mutant.id.clone(), 5);
+        let mut runner = fake_runner(&dir.canonicalize().unwrap());
+        runner.set_timeout(Duration::from_secs(1));
+        assert!(runner.schema.set(Some(schema)).is_ok());
+        runner.first_audited.store(true, Ordering::Relaxed);
+        (runner, mutant)
+    }
+
+    #[test]
+    fn a_run_still_slow_when_extended_is_an_error_without_a_second_run() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (runner, mutant) = extended(tmp.path(), 0);
+        let o = runner.run(&mutant).unwrap();
+        assert!(
+            matches!(&o, MutantOutcome::Error { message, .. } if message.contains("too slow to decide")),
+            "{o:?}"
+        );
+        let requests = std::fs::read_to_string(tmp.path().join("requests")).unwrap();
+        assert_eq!(requests.lines().count(), 1, "{requests}");
+        let req: serde_json::Value = serde_json::from_str(requests.trim()).unwrap();
+        assert_eq!(req["timeout"].as_f64(), Some(1.0));
+        assert_eq!(req["ceiling"].as_f64(), Some(30.0), "{req}");
+        assert_eq!(runner.spawned.load(Ordering::Relaxed), 0);
+    }
+
+    #[test]
+    fn an_extended_run_that_then_hangs_is_timed_out() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (runner, mutant) = extended(tmp.path(), 100);
+        let o = runner.run(&mutant).unwrap();
+        assert!(
+            matches!(&o, MutantOutcome::TimedOut { hung_in: Some(t), .. } if t == "t.py::b"),
+            "{o:?}"
+        );
     }
 
     #[test]

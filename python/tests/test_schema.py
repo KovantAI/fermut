@@ -756,6 +756,8 @@ def test_serve_kills_a_hung_child_at_its_timeout_and_recovers(served):
     assert hung["timed_out"] is True
     assert hung["exit"] is None and hung["signal"] == 9
     assert hung["unfinished"] == "tests/test_core.py::test_spin"
+    # Began within the run: how long it sat there tells a hang from a slow run.
+    assert time.time() - 5 < hung["unfinished_since"] <= time.time()
     assert server.run(0, ["tests/test_core.py::test_spin"])["exit"] == 0
     server.close()
 
@@ -1358,3 +1360,94 @@ def test_exception_line_skips_notes():
         schema.exception_line((AssertionError, err, None)).strip()
         == "AssertionError: 1 != 2"
     )
+
+
+def test_summarize_of_no_events_reports_every_field_empty():
+    assert schema.summarize(b"") == {
+        "failed": [],
+        "why": {},
+        "test_secs": 0.0,
+        "unfinished": None,
+        "unfinished_since": None,
+        "ran": [],
+    }
+
+
+def _run_at_deadline(
+    began_ago, ran, selected=4, ceiling=10.0, timeout=1.0, ended=False
+):
+    run = schema.Run(
+        0,
+        None,
+        {
+            "id": 1,
+            "timeout": timeout,
+            "ceiling": ceiling,
+            "ids": [f"t{i}" for i in range(selected)],
+        },
+    )
+    now = time.time()
+    run.buf = b"".join(
+        json.dumps({"ev": "begin", "nodeid": f"t{i}", "t": now - began_ago}).encode()
+        + b"\n"
+        for i in range(ran)
+    ) + (b'{"ev": "end", "code": 0}\n' if ended else b"")
+    return run
+
+
+def test_a_run_starts_with_its_id_and_deadline():
+    run = _run_at_deadline(began_ago=0, ran=0, timeout=2.0)
+    assert run.id == 1
+    assert run.deadline == pytest.approx(run.start + 2.0)
+    assert _run_at_deadline(began_ago=0, ran=0, timeout=None).deadline is None
+
+
+def test_a_finished_run_gets_no_more_time():
+    assert _run_at_deadline(began_ago=0.1, ran=1, ended=True).extend() is False
+
+
+def test_a_test_begun_under_half_the_budget_ago_still_counts_as_progress():
+    assert _run_at_deadline(began_ago=0.4, ran=1).extend() is True
+
+
+def test_a_test_begun_exactly_half_the_budget_ago_counts_as_stuck(monkeypatch):
+    run = _run_at_deadline(began_ago=0.5, ran=1)
+    began = json.loads(run.buf)["t"]
+    monkeypatch.setattr(schema.time, "time", lambda: began + 0.5)
+    assert run.extend() is False
+
+
+@pytest.mark.parametrize(
+    "selected,ran,expected",
+    [
+        (4, 2, 6.0),  # 1.5 x 2 s x 4 / 2 projected
+        (1, 1, 4.0),  # projected 3 s, floored at twice the budget
+    ],
+)
+def test_an_extension_is_the_projected_run_floored_at_twice_the_budget(
+    selected, ran, expected
+):
+    run = _run_at_deadline(began_ago=0.1, ran=ran, selected=selected, timeout=2.0)
+    assert run.extend() is True
+    assert run.extended == expected
+
+
+def test_a_ceiling_no_higher_than_the_budget_gives_no_more_time():
+    assert _run_at_deadline(began_ago=0.1, ran=1, ceiling=1.0).extend() is False
+
+
+def test_a_run_still_starting_tests_gets_more_time_once():
+    run = _run_at_deadline(began_ago=0.1, ran=1)
+    assert run.extend() is True
+    # 1 of 4 tests in 1 s: 1.5 x 4 s projected.
+    assert run.extended == 6.0
+    assert run.deadline == pytest.approx(run.start + 6.0)
+    assert run.extend() is False
+
+
+def test_a_run_stuck_in_a_test_or_without_a_ceiling_gets_no_more_time():
+    assert _run_at_deadline(began_ago=0.5, ran=1).extend() is False
+    assert _run_at_deadline(began_ago=0.1, ran=0).extend() is False
+    assert _run_at_deadline(began_ago=0.1, ran=1, ceiling=None).extend() is False
+    capped = _run_at_deadline(began_ago=0.1, ran=1, ceiling=3.0)
+    assert capped.extend() is True and capped.extended == 3.0

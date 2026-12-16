@@ -54,12 +54,15 @@ serve, serve-unittest
         -> {"ready": true, "unsafe": [[lo, hi], ...], "data": bytes | null}
                                                         once, after collection
         <- {"id": r, "idx": n, "ids": [nodeid, ...] | null, "all": false,
-            "timeout": secs | null, "db_suffix": s (optional)}
+            "timeout": secs | null, "ceiling": secs (optional),
+            "db_suffix": s (optional)}
         -> {"id": r, "pid": p}
         -> {"id": r, "status": <raw waitpid status>, "timed_out": bool,
             "failed": [nodeid, ...], "why": {nodeid: first line of its error},
             "out": tail of the first failure's text (optional),
             "test_secs": s, "unfinished": nodeid | null,
+            "unfinished_since": Unix time it began | null,
+            "extended": total budget a slow run was extended to | null,
             "ran": [nodeid, ...],
             "error": traceback (only when the child itself broke: exit 3)}
 
@@ -71,6 +74,8 @@ serve, serve-unittest
     test DB, after the fork), so side-by-side children don't share one.
 
     `unfinished` is the test a child was in when it was killed (a timeout).
+    `ceiling`: a child still starting tests at `timeout` gets more time, once,
+    up to `ceiling` in all (see `Run.extend`); `extended` says how much.
     Exit codes are pytest's under both runners: 0 passed, 1 failed, 4 an id
     that wasn't collected, 5 nothing ran; a unittest child interrupted by
     KeyboardInterrupt dies of SIGINT, as a cold `python -m unittest` does.
@@ -860,8 +865,7 @@ class Template:
                     for line in filter(None, lines):
                         req = json.loads(line)
                         r, pid = self.fork(driver, req)
-                        timeout = req.get("timeout")
-                        running[pid] = Run(req.get("id"), pid, r, timeout)
+                        running[pid] = Run(pid, r, req)
                         sel.register(r, selectors.EVENT_READ, pid)
                         self.send({"id": req.get("id"), "pid": pid})
                     continue
@@ -885,7 +889,7 @@ class Template:
                     if exited:
                         self.finish(sel, running, c, status=status)
                         continue
-                if c.deadline and now >= c.deadline:
+                if c.deadline and now >= c.deadline and not c.extend():
                     self.finish(sel, running, c, timed_out=True)
 
     def finish(self, sel, running, c, end=None, timed_out=False, status=None):
@@ -909,7 +913,13 @@ class Template:
             status = code << 8 if code >= 0 else -code
         # Answer first: cleanup must not eat into the caller's deadline.
         self.send(
-            {"id": c.id, "status": status, "timed_out": timed_out, **summarize(c.buf)}
+            {
+                "id": c.id,
+                "status": status,
+                "timed_out": timed_out,
+                "extended": c.extended,
+                **summarize(c.buf),
+            }
         )
         shutil.rmtree(self.child_temp(c.pid), ignore_errors=True)
         shutil.rmtree(self.child_home(c.pid), ignore_errors=True)
@@ -1152,7 +1162,7 @@ class PytestDriver:
 
         class Listen:
             def pytest_runtest_logstart(self, nodeid, location):
-                emit(ev="begin", nodeid=nodeid)
+                emit(ev="begin", nodeid=nodeid, t=time.time())
 
             def pytest_runtest_logreport(self, report):  # pluggy matches by name
                 if report.failed:
@@ -1302,9 +1312,34 @@ def cap_memory():
 class Run:
     """A child serving one request."""
 
-    def __init__(self, rid, pid, fd, timeout):
-        self.id, self.pid, self.fd, self.buf = rid, pid, fd, b""
-        self.deadline = None if timeout is None else time.monotonic() + timeout
+    def __init__(self, pid, fd, req):
+        self.id, self.pid, self.fd, self.buf = req.get("id"), pid, fd, b""
+        self.start = time.monotonic()
+        self.budget = req.get("timeout")
+        self.deadline = None if self.budget is None else self.start + self.budget
+        self.ceiling = req.get("ceiling")
+        self.selected = len(req.get("ids") or ())
+        self.extended = None  # the total budget, once extended
+
+    def extend(self):
+        """At the deadline: more time, once, for a run still making progress.
+        Mirrors `Stall::slow` / `Stall::extended_budget` in
+        src/runner/stall.rs: the current test began less than half the budget
+        ago; the new total is 1.5x the projected run, at least twice the
+        budget, at most the ceiling."""
+        if self.extended is not None or not self.ceiling:
+            return False
+        s = summarize(self.buf)
+        since, began = s["unfinished_since"], len(s["ran"])
+        if not began or since is None or time.time() - since >= self.budget / 2:
+            return False
+        projected = 1.5 * self.budget * self.selected / began
+        total = min(max(projected, 2 * self.budget), self.ceiling)
+        if total <= self.budget:
+            return False
+        self.extended = total
+        self.deadline = self.start + total
+        return True
 
 
 def end_event(buf):
@@ -1437,7 +1472,14 @@ def data_size():
 
 def summarize(events):
     """Fold a child's event stream into one result."""
-    out = {"failed": [], "why": {}, "test_secs": 0.0, "unfinished": None, "ran": []}
+    out = {
+        "failed": [],
+        "why": {},
+        "test_secs": 0.0,
+        "unfinished": None,
+        "unfinished_since": None,
+        "ran": [],
+    }
     ended = False
     for line in events.decode(errors="replace").splitlines():
         try:
@@ -1447,6 +1489,7 @@ def summarize(events):
         ev = e.get("ev")
         if ev == "begin":
             out["unfinished"] = e["nodeid"]
+            out["unfinished_since"] = e.get("t")  # Unix time: hang or slow run
             if e["nodeid"] not in out["ran"]:
                 out["ran"].append(
                     e["nodeid"]
@@ -1465,6 +1508,7 @@ def summarize(events):
             ended = True
     if ended:
         out["unfinished"] = None  # only a killed child leaves one behind
+        out["unfinished_since"] = None
     return out
 
 

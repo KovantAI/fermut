@@ -191,8 +191,9 @@ behavioral gap in your tests.
 
 ## Timed out
 
-Outcome: pytest ran past the per-mutant limit, `min(--timeout,
-3 × baseline + 5 s)` by default (see `--timeout-factor`).
+Outcome: pytest ran past the per-mutant limit, `3 × baseline + 5 s` by
+default (see `--timeout-factor`), stuck in one test. A run still starting
+tests at the deadline gets more time first.
 Usually means the mutant introduced an infinite loop (a boundary
 shift flipped a `<` to `<=` and broke loop termination). Counted as
 killed for scoring — the mutant changed behavior enough to wedge the

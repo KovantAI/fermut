@@ -56,6 +56,8 @@ def test_passing_run_records_session_and_durations(pytester, report):
     assert isinstance(events[2]["dur"], float)
     assert events[-1]["exit"] == 0
     assert all("pid" in e for e in events)
+    # Unix start time: a timed-out run tells a hang from a slow run.
+    assert isinstance(events[1]["t"], float)
 
 
 def test_failures_name_the_test_and_phase(pytester, report):

@@ -30,9 +30,16 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
   reasons. Off by default, since test output can hold secrets; never cached.
 
 ### Changed
+- A mutant run still starting tests at its deadline gets more time, once,
+  projected from its progress, instead of counting as `timed_out`. One
+  stuck in a test for half the budget is still a hang. A run still slow at
+  the extended deadline is `error` ("too slow to decide"), unscored. Slow runs under load (tests starting child Pythons)
+  no longer turn survivors into detected timeouts.
+- The default `--timeout` (30 s) no longer caps a `--timeout-factor` budget;
+  `--baseline-timeout` does. An explicit `--timeout` still caps it.
 - GitHub Action (`KovantAI/fermut` and `sweep`): new `verify-baseline`
   input, off by default. `"true"` runs the unmutated suite first, so mutant
-  timeouts are sized from it (min(30 s, 3 × its time + 5 s)) and a red suite
+  timeouts are sized from it (3 × its time + 5 s) and a red suite
   fails the job. It helps a suite under about 8 s with hanging mutants;
   locally, without cache: more-itertools 269 → 93 s, markupsafe 34 → 12 s,
   pyjwt 47 → 34 s, same scores. A longer suite gains nothing from it.

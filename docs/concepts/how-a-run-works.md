@@ -71,7 +71,10 @@ and finishes in well under a second ([Caching](caching.md)).
 Before the first mutant runs, fermut runs your unmutated suite once. If it
 fails, fermut stops: a red suite would make every mutant look killed. The
 baseline's wall time also sizes the per-mutant timeout: `3 × baseline
-+ 5 s` by default, capped at `--timeout` (`--timeout-factor 0` turns it off).
++ 5 s` by default, capped at an explicit `--timeout`, else at
+`--baseline-timeout` (`--timeout-factor 0` turns it off). A run that runs out
+of time while still starting tests gets more time, once; one stuck
+in a test is a hang ([Timeout budgets](../reference/cli/run.md#timeout-budgets)).
 
 **In the code:** `Runner::baseline` in `src/runner/mod.rs` (pytest and unittest implement it).
 

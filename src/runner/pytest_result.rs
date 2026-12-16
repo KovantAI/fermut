@@ -66,6 +66,8 @@ pub(crate) struct RunResult {
     /// The last test that began in a session that never finished. On a
     /// timed-out run, the test it hung in.
     pub unfinished: Option<String>,
+    /// When [`Self::unfinished`] began (Unix seconds), if the reporter said.
+    pub unfinished_since: Option<f64>,
     /// Seconds spent in reported test phases (see [`crate::report::Timing`]).
     pub test_secs: f64,
     /// Node ids of every test that began, in order.
@@ -88,6 +90,8 @@ struct Event {
     #[serde(default)]
     dur: Option<f64>,
     #[serde(default)]
+    t: Option<f64>,
+    #[serde(default)]
     out: Option<String>,
 }
 
@@ -101,7 +105,7 @@ impl RunResult {
         let mut out = Self::default();
         let mut started = false;
         // Latest `begin` per session (pid), dropped when that session finishes.
-        let mut running: Vec<(u64, String)> = Vec::new();
+        let mut running: Vec<(u64, String, Option<f64>)> = Vec::new();
         for line in text.lines() {
             let Ok(event) = serde_json::from_str::<Event>(line) else {
                 continue;
@@ -141,17 +145,20 @@ impl RunResult {
                 "dur" => out.test_secs += event.dur.unwrap_or(0.0),
                 "begin" => {
                     if let Some(id) = event.nodeid {
-                        running.retain(|(pid, _)| *pid != event.pid);
-                        running.push((event.pid, id.clone()));
+                        running.retain(|(pid, ..)| *pid != event.pid);
+                        running.push((event.pid, id.clone(), event.t));
                         out.began.push(id);
                     }
                 }
                 "deselect" => out.deselected.extend(event.nodeid),
-                "finish" => running.retain(|(pid, _)| *pid != event.pid),
+                "finish" => running.retain(|(pid, ..)| *pid != event.pid),
                 _ => {}
             }
         }
-        out.unfinished = running.pop().map(|(_, id)| id);
+        if let Some((_, id, t)) = running.pop() {
+            out.unfinished = Some(id);
+            out.unfinished_since = t;
+        }
         (started || out.conftest_error || out.config_error.is_some()).then_some(out)
     }
 
@@ -256,10 +263,11 @@ mod tests {
         let text = r#"{"v":1,"ev":"start","pid":1}
 {"ev":"begin","nodeid":"tests/t.py::a","pid":1}
 {"ev":"dur","nodeid":"tests/t.py::a","dur":0.1,"pid":1}
-{"ev":"begin","nodeid":"tests/t.py::b","pid":1}
+{"ev":"begin","nodeid":"tests/t.py::b","t":1700000000.5,"pid":1}
 "#;
         let r = RunResult::parse(text).unwrap();
         assert_eq!(r.unfinished.as_deref(), Some("tests/t.py::b"));
+        assert_eq!(r.unfinished_since, Some(1_700_000_000.5));
     }
 
     #[test]

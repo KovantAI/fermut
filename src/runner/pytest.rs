@@ -45,6 +45,9 @@ pub struct PytestRunner {
     /// Per-mutant memory cap in bytes, set after the baseline.
     pub(super) mem_cap: Option<u64>,
     pub(super) baseline_timeout: Duration,
+    /// The most a slow run may take in all, extension included (see
+    /// [`super::stall`]).
+    pub(super) timeout_ceiling: Duration,
     pub(super) hypothesis_seed: Option<u64>,
     pub(super) extra_args: Vec<String>,
     pub(super) isolation: IsolationMode,
@@ -103,6 +106,7 @@ pub struct PytestConfig {
     pub tests: PathBuf,
     pub timeout: Duration,
     pub baseline_timeout: Duration,
+    pub timeout_ceiling: Duration,
     pub hypothesis_seed: Option<u64>,
     pub extra_args: Vec<String>,
     pub private_home: bool,
@@ -128,6 +132,7 @@ impl PytestRunner {
             tests,
             timeout,
             baseline_timeout,
+            timeout_ceiling,
             hypothesis_seed,
             extra_args,
             private_home,
@@ -161,6 +166,7 @@ impl PytestRunner {
             timeout,
             mem_cap: None,
             baseline_timeout,
+            timeout_ceiling,
             hypothesis_seed,
             extra_args,
             private_home,
@@ -795,7 +801,32 @@ pub(crate) fn wait_draining_stdout(
     timeout: Duration,
     on_timeout: impl FnMut(&mut Child),
 ) -> Result<(Option<ExitStatus>, Option<String>)> {
-    wait_draining_stdout_with_grace(child, timeout, DRAIN_SETTLE, DRAIN_GRACE, on_timeout)
+    wait_draining_stdout_with_grace(
+        child,
+        timeout,
+        || None,
+        DRAIN_SETTLE,
+        DRAIN_GRACE,
+        on_timeout,
+    )
+}
+
+/// [`wait_draining_stdout`], but at the deadline `extend` may grant the child
+/// more time (once): `Some(more)` waits `more` longer before killing it.
+fn wait_draining_stdout_extending(
+    child: Child,
+    timeout: Duration,
+    extend: impl FnOnce() -> Option<Duration>,
+    on_timeout: impl FnMut(&mut Child),
+) -> Result<(Option<ExitStatus>, Option<String>)> {
+    wait_draining_stdout_with_grace(
+        child,
+        timeout,
+        extend,
+        DRAIN_SETTLE,
+        DRAIN_GRACE,
+        on_timeout,
+    )
 }
 
 /// [`wait_draining_stdout`] with the settle and grace injected, so a test can
@@ -803,6 +834,7 @@ pub(crate) fn wait_draining_stdout(
 fn wait_draining_stdout_with_grace(
     mut child: Child,
     timeout: Duration,
+    extend: impl FnOnce() -> Option<Duration>,
     settle: Duration,
     grace: Duration,
     mut on_timeout: impl FnMut(&mut Child),
@@ -845,10 +877,15 @@ fn wait_draining_stdout_with_grace(
             None => None,
         };
 
-    match child
+    let mut status = child
         .wait_timeout(timeout)
-        .context("waiting on test runner")?
-    {
+        .context("waiting on test runner")?;
+    if status.is_none() {
+        if let Some(more) = extend() {
+            status = child.wait_timeout(more).context("waiting on test runner")?;
+        }
+    }
+    match status {
         Some(status) => {
             // Only the short settle here — an exited leader's own output drains
             // in microseconds, so an *un-EOF'd* pipe past the settle means a
@@ -907,8 +944,13 @@ fn wait_draining_stdout_with_grace(
 
 impl PytestRunner {
     /// One mutant run: the coverage selection, or only the tests in `only`
-    /// (a cached survivor re-checked against new or changed tests).
+    /// (a cached survivor re-checked against new or changed tests). A run
+    /// still making progress at its deadline gets more time, once (see
+    /// [`super::stall`]).
     fn run_selected(&self, mutant: &Arc<Mutant>, only: Option<&[&str]>) -> Result<MutantOutcome> {
+        // A run that timed out after its deadline was extended, with the
+        // extended budget.
+        let mut stall = None;
         // The ordered ids of a run a failing test killed, confirmed below once
         // the patch is reverted.
         let mut killed_by: Option<Vec<String>> = None;
@@ -928,13 +970,49 @@ impl PytestRunner {
                 } = self.build_mutant_command(mirror, mutant, &key_file, key_op, only)?;
                 let result = result.map(ResultFile);
                 let started = Instant::now();
+                let spawned = std::time::SystemTime::now();
                 let child = cmd.spawn().context("spawning test runner")?;
                 let watch = super::memory::watch(child.id(), self.mem_cap);
-                let (status, output) = wait_draining_stdout(child, self.timeout, kill_group)?;
+                // The reporter writes line by line, so the result file says
+                // at the deadline whether the run is hung or only slow.
+                let stall_now = || {
+                    let r = result.as_ref()?.read(mirror)?;
+                    Some(super::stall::Stall::new(
+                        r.unfinished_since,
+                        std::time::SystemTime::now(),
+                        r.began.len(),
+                        ids.len(),
+                    ))
+                };
+                let mut extended = None;
+                let extend = || {
+                    let total = stall_now()?.extended_budget(self.timeout, self.timeout_ceiling)?;
+                    tracing::debug!(
+                        mutant = %mutant.id,
+                        budget_secs = total.as_secs(),
+                        "out of time while still making progress; extending the deadline"
+                    );
+                    extended = Some(total);
+                    Some(total.saturating_sub(started.elapsed()))
+                };
+                let (status, output) =
+                    wait_draining_stdout_extending(child, self.timeout, extend, kill_group)?;
                 drop(watch);
                 let waited = (status, output.map(|o| mirror.text_from_mirror(&o)));
                 let wall = started.elapsed();
                 let reported = read_reported(mirror, result.as_ref(), waited.0.is_some());
+                if waited.0.is_none() {
+                    // Stopped at the extended deadline, not when the kill returned.
+                    stall = extended.zip(reported.as_ref()).map(|(total, r)| {
+                        let s = super::stall::Stall::new(
+                            r.unfinished_since,
+                            spawned + total,
+                            r.began.len(),
+                            ids.len(),
+                        );
+                        (s, total)
+                    });
+                }
                 let captured = waited.1.clone().filter(|_| self.keep_output);
                 // Exit 4 is ambiguous under node-id selection (see `exit.rs`). The
                 // reporter plugin saw whether test code failed to import; without
@@ -1005,7 +1083,11 @@ impl PytestRunner {
                 )
                 .with_output(killer_output))
             }
-            (_, outcome) => Ok(outcome),
+            (_, outcome) => Ok(match stall {
+                // Still slow at the extended deadline: too slow to decide.
+                Some((s, total)) => s.settle(mutant, outcome, total),
+                None => outcome,
+            }),
         }
     }
 
@@ -1506,12 +1588,18 @@ mod tests {
         let grace = Duration::from_millis(300);
         let mut fired = 0;
         let start = std::time::Instant::now();
-        let (status, output) =
-            wait_draining_stdout_with_grace(child, Duration::from_secs(30), settle, grace, |c| {
+        let (status, output) = wait_draining_stdout_with_grace(
+            child,
+            Duration::from_secs(30),
+            || None,
+            settle,
+            grace,
+            |c| {
                 fired += 1;
                 kill_group(c); // reap the lingering grandchild → releases the pipe
-            })
-            .unwrap();
+            },
+        )
+        .unwrap();
         let elapsed = start.elapsed();
 
         assert!(
@@ -1555,11 +1643,17 @@ mod tests {
         let settle = Duration::from_millis(100);
         let grace = Duration::from_secs(5); // deliberately >> settle
         let start = std::time::Instant::now();
-        let (status, output) =
-            wait_draining_stdout_with_grace(child, Duration::from_secs(30), settle, grace, |c| {
+        let (status, output) = wait_draining_stdout_with_grace(
+            child,
+            Duration::from_secs(30),
+            || None,
+            settle,
+            grace,
+            |c| {
                 kill_group(c);
-            })
-            .unwrap();
+            },
+        )
+        .unwrap();
         let elapsed = start.elapsed();
 
         assert!(status.expect("child exited").success());
@@ -1601,11 +1695,17 @@ mod tests {
 
         let settle = Duration::from_millis(2);
         let grace = Duration::from_secs(10);
-        let (status, output) =
-            wait_draining_stdout_with_grace(child, Duration::from_secs(30), settle, grace, |_| {
+        let (status, output) = wait_draining_stdout_with_grace(
+            child,
+            Duration::from_secs(30),
+            || None,
+            settle,
+            grace,
+            |_| {
                 panic!("group-kill must not fire when the pipe is already EOF'd (no grandchild)");
-            })
-            .unwrap();
+            },
+        )
+        .unwrap();
 
         assert!(status.expect("child exited, not timed out").success());
         let out = output.expect("lagging drain must still be recovered over the grace");
@@ -1766,6 +1866,7 @@ mod tests {
             tests: PathBuf::from("tests"),
             timeout: Duration::from_secs(30),
             baseline_timeout: Duration::from_secs(300),
+            timeout_ceiling: Duration::from_secs(300),
             hypothesis_seed: None,
             private_home: true,
             extra_args: Vec::new(),
@@ -2292,6 +2393,98 @@ mod tests {
         let m = Arc::new(mutant_in(&proj));
         let o = r.audit(&m, "tests/t.py::k").unwrap().unwrap();
         assert!(matches!(o, MutantOutcome::TimedOut { .. }), "{o:?}");
+    }
+
+    /// A runner whose fake interpreter writes reporter events from `body`
+    /// (sh, with `$R` the result file and `begin NAME [SECS_AGO]` emitting a
+    /// timestamped `begin`), 1 s budget and a 10 s ceiling.
+    #[cfg(unix)]
+    fn progress_runner(tmp: &Path, body: &str) -> (PytestRunner, Arc<Mutant>) {
+        use std::os::unix::fs::PermissionsExt;
+        let proj = tmp.join("proj");
+        std::fs::create_dir_all(proj.join("tests")).unwrap();
+        std::fs::write(proj.join("pyproject.toml"), "").unwrap();
+        let py = tmp.join("python");
+        std::fs::write(
+            &py,
+            format!(
+                "#!/bin/sh\ncase \"$*\" in *compileall*) exit 0;; esac\nR=\"$FERMUT_RESULT\"\n\
+                 begin() {{ echo \"{{\\\"ev\\\":\\\"begin\\\",\\\"nodeid\\\":\\\"$1\\\",\
+                 \\\"t\\\":$(python3 -c \"import time; print(time.time() - ${{2:-0}})\"),\\\"pid\\\":1}}\" >> \"$R\"; }}\n\
+                 echo '{{\"v\":1,\"ev\":\"start\",\"pid\":1}}' >> \"$R\"\n{body}\n"
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&py, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let mut r = runner(false, breadth_ctx(&proj));
+        r.tests = proj.join("tests");
+        r.python = Some(py);
+        r.plugin = true;
+        r.set_timeout(Duration::from_secs(1));
+        r.timeout_ceiling = Duration::from_secs(10);
+        (r, Arc::new(mutant_in(&proj)))
+    }
+
+    /// Still starting tests at the deadline: the deadline moves, and the
+    /// run's verdict stands.
+    #[cfg(unix)]
+    #[test]
+    fn a_slow_run_gets_more_time() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (r, m) = progress_runner(
+            tmp.path(),
+            "for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do begin t$i; sleep 0.1; done\n\
+             echo '{\"ev\":\"finish\",\"exit\":0,\"pid\":1}' >> \"$R\"; exit 0",
+        );
+        // All 15 selected: the extension projects from the observed rate, so
+        // a slow host (each `begin` spawns python3) still fits with margin.
+        let ids: Vec<String> = (1..=15).map(|i| format!("tests/t.py::t{i}")).collect();
+        let o = r.run_tests(&m, &ids).unwrap().unwrap();
+        assert!(matches!(o, MutantOutcome::Survived { .. }), "{o:?}");
+    }
+
+    /// One test running for half the budget: a hang, no more time.
+    #[cfg(unix)]
+    #[test]
+    fn a_test_stuck_half_the_budget_is_timed_out_at_the_deadline() {
+        let tmp = tempfile::tempdir().unwrap();
+        let runs = tmp.path().join("runs");
+        let (r, m) = progress_runner(
+            tmp.path(),
+            &format!("echo run >> '{}'; begin loops 30; sleep 5", runs.display()),
+        );
+        let o = r.run_tests(&m, &["tests/t.py::k".into()]).unwrap().unwrap();
+        assert!(
+            matches!(&o, MutantOutcome::TimedOut { hung_in: Some(t), .. } if t == "loops"),
+            "{o:?}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&runs).unwrap().lines().count(),
+            1,
+            "restarted"
+        );
+    }
+
+    /// Still making progress at the extended deadline: too slow to decide,
+    /// and the run was never restarted.
+    #[cfg(unix)]
+    #[test]
+    fn still_slow_when_extended_is_an_error() {
+        let tmp = tempfile::tempdir().unwrap();
+        let runs = tmp.path().join("runs");
+        let (r, m) = progress_runner(
+            tmp.path(),
+            &format!(
+                "echo run >> '{}'; i=0; while :; do i=$((i+1)); begin t$i; sleep 0.1; done",
+                runs.display()
+            ),
+        );
+        let o = r.run_tests(&m, &["tests/t.py::k".into()]).unwrap().unwrap();
+        assert!(
+            matches!(&o, MutantOutcome::Error { message, .. } if message.contains("too slow to decide")),
+            "{o:?}"
+        );
+        assert_eq!(std::fs::read_to_string(&runs).unwrap().lines().count(), 1);
     }
 
     /// A mutant that allocates past `set_memory_cap` fails with `MemoryError`

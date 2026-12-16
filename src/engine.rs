@@ -841,12 +841,15 @@ fn probe_cap(timeout_secs: u64, factor: f64) -> Option<Duration> {
 const BUDGET_FLOOR_SECS: f64 = 5.0;
 
 /// Per-mutant timeout under `--timeout-factor`: `factor × baseline + floor`,
-/// rounded up to whole seconds and never above the configured `--timeout`.
+/// rounded up to whole seconds and never above `ceiling`
+/// ([`Config::timeout_ceiling_secs`]: an explicit `--timeout`, else
+/// `--baseline-timeout`; the default `--timeout` doesn't cut a budget the
+/// baseline says a full re-run needs).
 /// The baseline ran the whole suite alone; a mutant may rerun all of it beside
 /// other workers, hence the factor floor of 2 in `build_config`.
-fn budget_timeout_secs(timeout_secs: u64, factor: f64, baseline: Duration) -> u64 {
+fn budget_timeout_secs(ceiling: u64, factor: f64, baseline: Duration) -> u64 {
     let budget = (factor * baseline.as_secs_f64() + BUDGET_FLOOR_SECS).ceil() as u64;
-    budget.min(timeout_secs)
+    budget.min(ceiling)
 }
 
 /// The `--timeout-factor` budget for the runner. `None` without a factor or a
@@ -855,7 +858,7 @@ fn budgeted_timeout_secs(cfg: &Config, baseline_wall: Option<Duration>) -> Optio
     let (Some(factor), Some(wall)) = (cfg.timeout_factor, baseline_wall) else {
         return None;
     };
-    let secs = budget_timeout_secs(cfg.timeout_secs, factor, wall);
+    let secs = budget_timeout_secs(cfg.timeout_ceiling_secs(), factor, wall);
     info!(
         baseline_secs = format!("{:.1}", wall.as_secs_f64()),
         timeout_secs = secs,
@@ -2530,6 +2533,7 @@ mod tests {
             tests: None,
             jobs: None,
             timeout_secs: 30,
+            timeout_explicit: false,
             ty_filter: false,
             ruff_filter: false,
             tce: false,
@@ -3643,6 +3647,24 @@ mod tests {
         cfg.timeout_factor = Some(3.0);
         assert_eq!(budgeted_timeout_secs(&cfg, None), None, "no baseline");
         assert_eq!(budgeted_timeout_secs(&cfg, wall), Some(32));
+    }
+
+    #[test]
+    fn only_an_explicit_timeout_caps_the_budget() {
+        let mut cfg = base_test_config();
+        cfg.timeout_factor = Some(3.0);
+        cfg.baseline_timeout_secs = 100;
+        let wall = Some(Duration::from_secs(20));
+        // Default `--timeout 30`: 3 × 20 + 5 = 65 s stands, under the
+        // baseline timeout.
+        assert_eq!(budgeted_timeout_secs(&cfg, wall), Some(65));
+        assert_eq!(
+            budgeted_timeout_secs(&cfg, Some(Duration::from_secs(60))),
+            Some(100)
+        );
+        cfg.timeout_explicit = true;
+        assert_eq!(budgeted_timeout_secs(&cfg, wall), Some(30));
+        assert_eq!(cfg.timeout_ceiling_secs(), 30);
     }
 
     /// Runner whose baseline is green and reports a 5 s test process.

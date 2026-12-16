@@ -24,7 +24,8 @@ several pytest sessions that append to the same file):
   imports the package under test; ``project`` as for ``config_error``
 - ``{"ev":"deselect","nodeid":...}`` -- a test was deselected (``--deselect``,
   ``-k``, ``-m``, or a plugin calling ``pytest_deselected``)
-- ``{"ev":"begin","nodeid":...}`` -- a test started
+- ``{"ev":"begin","nodeid":...,"t":...}`` -- a test started (``t``: Unix
+  time, so a timed-out run tells a hang from a slow run)
 - ``{"ev":"test","nodeid":...,"when":...,"dur":...,"out":...}`` -- a test phase
   failed; ``out`` is the tail of its failure text
 - ``{"ev":"dur","nodeid":...,"dur":...}`` -- a passing test's call duration
@@ -63,6 +64,7 @@ import glob
 import json
 import os
 import sqlite3
+import time
 
 import pytest
 
@@ -332,7 +334,7 @@ def pytest_collection_finish(session):
 
 
 def pytest_runtest_logstart(nodeid, location):
-    _emit({"ev": "begin", "nodeid": nodeid})
+    _emit({"ev": "begin", "nodeid": nodeid, "t": time.time()})
 
 
 def _tail(text, lines=15, limit=1500):

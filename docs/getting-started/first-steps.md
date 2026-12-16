@@ -232,8 +232,8 @@ The most common surprises, in roughly the order people hit them:
   arithmetic mutants (infinite loops on boundary-shifted
   conditions). Those already count as detected. If slow but correct
   tests time out, raise `--timeout-factor` (the limit is
-  `min(--timeout, 3 × baseline + 5 s)`), or `--timeout` when the 30 s
-  cap is the smaller one.
+  `3 × baseline + 5 s`, capped at `--timeout` when you set one), or that
+  `--timeout`.
 - **Score lower than expected.** Not a bug. Even mature libraries
   score 67–86%; see the note above the "What can go wrong" header.
 - **Run is much slower than the wall-clock table.** Check that

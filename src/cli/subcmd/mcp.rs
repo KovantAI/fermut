@@ -1086,6 +1086,57 @@ mod tests {
     }
 
     #[test]
+    fn run_with_mutants_splices_rerun_into_existing_report() {
+        let Some(py) = python_with_pytest() else {
+            eprintln!("skipping: python3 with pytest + pytest-cov not available");
+            return;
+        };
+        let tmp = tiny_project();
+        // No `report_path`: the report lands at the default `.fermut/last.json`.
+        let report = crate::history::resolve_root(tmp.path())
+            .join(".fermut")
+            .join("last.json");
+        let run = |extra: Value| {
+            let mut args = json!({
+                "path": tmp.path().display().to_string(),
+                "tests": tmp.path().join("tests").display().to_string(),
+                "python": py,
+                "jobs": 1,
+                "timeout": 30,
+            });
+            args.as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            let result = tools_call(&json!({"name": "fermut_run", "arguments": args})).unwrap();
+            assert_eq!(result["isError"], false, "{result}");
+            serde_json::from_str::<Value>(result["content"][0]["text"].as_str().unwrap()).unwrap()
+        };
+        run(json!({}));
+        let full = crate::report::load(&report).unwrap();
+        assert!(
+            full.outcomes.len() > 1,
+            "need several mutants to splice into"
+        );
+        let id = full.outcomes[0].mutant().id.clone();
+
+        // Non-string entries are ignored, not an error.
+        let payload = run(json!({"mutants": [id, 7]}));
+        // The summary covers only the re-run mutant...
+        assert_eq!(payload["summary"]["scored"], 1, "{payload}");
+        // ...while the report on disk keeps every mutant from the full run.
+        let labels = |r: &Report| -> Vec<String> {
+            r.outcomes
+                .iter()
+                .map(|o| o.status_label().to_string())
+                .collect()
+        };
+        assert_eq!(
+            labels(&crate::report::load(&report).unwrap()),
+            labels(&full)
+        );
+    }
+
+    #[test]
     fn score_with_no_history_is_tool_error() {
         let tmp = tempfile::tempdir().unwrap();
         std::fs::write(tmp.path().join("pyproject.toml"), "[project]\nname='x'\n").unwrap();

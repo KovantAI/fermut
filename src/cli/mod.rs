@@ -479,6 +479,11 @@ enum Cmd {
     /// `dominator_score` to its JSON summary from that file.
     Subsume(subcmd::subsume::SubsumeArgs),
 
+    /// Edit the mutant ledger (`.fermut/ledger.toml`): mark mutants
+    /// equivalent or accepted by key, keeping them out of the score without
+    /// touching the source.
+    Ledger(subcmd::ledger::LedgerArgs),
+
     /// Enumerate mutations without running tests.
     ///
     /// By default the same pre-test filters as `run` apply (ty type-check,
@@ -794,6 +799,7 @@ impl Cli {
             Cmd::List(args) => subcmd::list::run(args),
             Cmd::Hom(args) => subcmd::hom::run(args),
             Cmd::Subsume(args) => subcmd::subsume::run(args),
+            Cmd::Ledger(args) => subcmd::ledger::run(args),
         }
     }
 }

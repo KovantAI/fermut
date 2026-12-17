@@ -93,6 +93,32 @@ counting against you.
 See the [inline-ignore reference](../reference/operators/inline-ignore.md)
 for the full syntax.
 
+### Without touching the source: `.fermut/ledger.toml`
+
+To keep the source clean, or to accept a legacy codebase's survivors
+the way a lint baseline does, list mutants by key in
+`.fermut/ledger.toml` (get keys with `fermut show --format ids`, or add
+entries with [`fermut ledger add`](../reference/cli/ledger.md)):
+
+```toml
+[[mutant]]
+key = "src/billing.py::add_offset@11:arith-op-swap:+->-"
+kind = "equivalent"          # or "accepted": a real gap you chose not to test
+reason = "adding zero"
+author = "ann"               # optional
+```
+
+A `survived` or `error` mutant with an entry is reported
+as `equivalent` with source `ledger:equivalent` or `ledger:accepted`
+and the reason, so it leaves the score's denominator (`fermut show
+--status equivalent` lists them). Commands that read the report see a
+ledger edit at once; the history entry (`fermut score`, `trend`, gates)
+updates on the next run. The cache keeps the real verdict, so deleting an
+entry counts the mutant again without re-running it. `fermut run` warns
+about stale entries: a key no mutant in a tested file has any more
+(edited source), or a mutant that is now killed. A malformed ledger
+fails the run rather than silently changing the score.
+
 ## Worked example
 
 Source:

@@ -1,7 +1,8 @@
 //! `fermut clean` — wipe the result cache.
 //!
 //! We deliberately keep the history log intact —
-//! historical mutation scores are observational data, not throwaway state.
+//! historical mutation scores are observational data, not throwaway state —
+//! and the mutant ledger (`ledger.toml`), which people write by hand.
 //! If a user really wants to nuke everything they can `rm -rf .fermut/`
 //! themselves.
 //!
@@ -38,7 +39,7 @@ pub fn clean_cache(path: &Path, history_path: &Path) -> Result<()> {
             (Some(a), Some(b)) => a == &b,
             _ => p == keep_lexical,
         };
-        if same {
+        if same || p.file_name().is_some_and(|n| n == "ledger.toml") {
             kept = true;
             continue;
         }
@@ -68,6 +69,18 @@ pub fn clean_cache(path: &Path, history_path: &Path) -> Result<()> {
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn preserves_mutant_ledger() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cache_dir = tmp.path().join(".fermut");
+        fs::create_dir_all(&cache_dir).unwrap();
+        fs::write(cache_dir.join("ledger.toml"), "").unwrap();
+        fs::write(cache_dir.join("cache.json"), "x").unwrap();
+        clean_cache(tmp.path(), &cache_dir.join("history.jsonl")).unwrap();
+        assert!(cache_dir.join("ledger.toml").exists());
+        assert!(!cache_dir.join("cache.json").exists());
+    }
 
     #[test]
     fn preserves_default_history_file() {

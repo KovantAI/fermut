@@ -22,6 +22,16 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
   `uncovered` for mutants no test covers), `--file <glob>`, `--op <name>`,
   and `--format text|json|ids|tsv`. `--format ids` prints one key per line
   for `fermut run --mutant`.
+- Mutant ledger: `.fermut/ledger.toml` marks mutants by key as
+  `equivalent` or `accepted`, with a reason and optional author, without
+  touching the source. A survived or errored mutant with an entry is
+  reported as `equivalent` (source `ledger:<kind>`) and leaves the score's
+  denominator; the cache keeps the real verdict. Entries whose mutant is
+  gone or now killed are reported as stale. `fermut ledger add <SELECTOR>...
+  --kind --reason [--author]` appends entries from the last report;
+  Commands that read the report (`show`, `next`, `explain`, MCP, …) apply
+  the ledger on load, so edits show without a re-run. `fermut clean` keeps
+  the ledger.
 
 ### Changed
 - `fermut show` (and `fermut results`) with no selector now lists every

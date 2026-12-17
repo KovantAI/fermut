@@ -155,6 +155,7 @@ pub fn run(cfg: &Config) -> Result<(Report, Option<HistoryEntry>)> {
     };
     audit_killer_hits(cfg, &ctx, &mutants, &mut outcomes)?;
     let audit_failures = audit_inferred(cfg, &ctx, &mutants, &mut outcomes, inferred)?;
+    crate::ledger::apply(&cfg.ledger_path, &state.files.root, &mut outcomes, true)?;
 
     let (mut report, entry) = persist(
         cfg,
@@ -2585,6 +2586,7 @@ mod tests {
             schemata: false,
             kill_order_path: PathBuf::from(".fermut/kill-order.json"),
             dominators_path: PathBuf::from(".fermut/dominators.json"),
+            ledger_path: PathBuf::from(".fermut/ledger.toml"),
             operator_profile: crate::config::OperatorProfile::Classic,
             only_dominators: false,
             inferred_audit_rate: 0.0,

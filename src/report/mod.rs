@@ -20,11 +20,25 @@ use crate::mutator::Mutant;
 pub use diff::unified_diff_for;
 pub use writers::ReportSinks;
 
-/// Read and deserialize a JSON report (from `fermut run --json`) off disk.
-/// The one place `show`/`explain`/`next`/`suggest`/`autofix`/`dashboard`/
-/// `merge`/`mcp` load a report, so the read + parse error context stays
-/// identical everywhere instead of being copy-pasted per call site.
+/// Read a JSON report (from `fermut run --json`) and apply the project's
+/// mutant ledger to it, so a `fermut ledger add` or a hand edit shows in
+/// `show`/`explain`/`next`/`suggest`/`autofix`/`dashboard`/`merge`/`mcp`
+/// without a re-run. The project is the report's own (`<root>/.fermut/
+/// last.json` → `<root>`), as `fermut run` resolves it.
 pub fn load(path: &std::path::Path) -> Result<Report> {
+    let mut report = load_raw(path)?;
+    let root = crate::history::resolve_root(path);
+    crate::ledger::apply(
+        &crate::ledger::default_ledger_path(&root),
+        &root,
+        &mut report.outcomes,
+        false,
+    )?;
+    Ok(report)
+}
+
+/// [`load`] without the ledger: the verdicts as the run recorded them.
+fn load_raw(path: &std::path::Path) -> Result<Report> {
     let text = std::fs::read_to_string(path)
         .with_context(|| format!("reading report {}", path.display()))?;
     serde_json::from_str(&text).with_context(|| format!("parsing report {}", path.display()))

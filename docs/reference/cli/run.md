@@ -372,7 +372,7 @@ checkout. It is an exact key (`src/m.py::scale@12:arith-op-swap:*->+`,
 printed by `show`, `explain` and `next`; it survives edits elsewhere in the
 file) or id, each absolute or relative to the project root, a glob (`*`,
 `?`, `[...]`) over either, else a substring of either or of the printed row. A selector that matches
-nothing is an error listing the closest ids. `--mutant` and `--status`
+nothing is an error listing the closest keys. `--mutant` and `--status`
 combine (union). `--status` matches by key, so an edit elsewhere in the file keeps its
 mutants selected; one whose own function changed no longer exists, and
 fermut counts those and carries on.

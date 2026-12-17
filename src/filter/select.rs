@@ -32,7 +32,7 @@ pub struct Candidate {
 }
 
 /// The absolute ids `sel` picks out of `cands`. Each `--mutant` selector must
-/// match at least one mutant, else an error listing the closest ids. A
+/// match at least one mutant, else an error listing the closest keys. A
 /// `--status` key (relative) that no longer exists is counted and warned about.
 pub fn resolve(sel: &Selection, cands: &[Candidate]) -> Result<HashSet<String>> {
     let mut ids = HashSet::new();
@@ -40,7 +40,7 @@ pub fn resolve(sel: &Selection, cands: &[Candidate]) -> Result<HashSet<String>> 
         let hits = matching(s, cands);
         if hits.is_empty() {
             bail!(
-                "no mutant matches `{s}`; closest ids:\n{}",
+                "no mutant matches `{s}`; closest keys:\n{}",
                 closest(s, cands)
             );
         }
@@ -84,12 +84,12 @@ fn matching<'a>(s: &str, cands: &'a [Candidate]) -> Vec<&'a Candidate> {
     pick(&|c| c.rel.contains(s) || c.key.contains(s) || c.describe.contains(s))
 }
 
-/// Up to five relative ids sharing the longest prefix with `s`.
+/// Up to five keys whose key or relative id shares the longest prefix with `s`.
 fn closest(s: &str, cands: &[Candidate]) -> String {
     let common = |a: &str| a.chars().zip(s.chars()).take_while(|(x, y)| x == y).count();
     let mut ranked: Vec<(usize, &str)> = cands
         .iter()
-        .map(|c| (common(&c.rel).max(common(&c.key)), c.rel.as_str()))
+        .map(|c| (common(&c.rel).max(common(&c.key)), c.key.as_str()))
         .collect();
     ranked.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(b.1)));
     ranked
@@ -208,10 +208,10 @@ mod tests {
     }
 
     #[test]
-    fn no_match_errors_with_closest_ids() {
+    fn no_match_errors_with_closest_keys() {
         let err = pick(&["src/m.py@41"]).unwrap_err().to_string();
         assert!(err.contains("no mutant matches `src/m.py@41`"), "{err}");
-        assert!(err.contains("src/m.py@40:boundary-shift"), "{err}");
+        assert!(err.contains("src/m.py::bar@12:boundary-shift"), "{err}");
     }
 
     #[test]

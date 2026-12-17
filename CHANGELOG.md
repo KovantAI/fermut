@@ -18,6 +18,15 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
   `run --mutant N` select by key, so mutants moved by an edit above them
   stay selected, and their new verdict replaces the old row in
   `.fermut/last.json` instead of sitting next to it.
+- `fermut show` filters and formats its list: `--status` (repeatable, plus
+  `uncovered` for mutants no test covers), `--file <glob>`, `--op <name>`,
+  and `--format text|json|ids|tsv`. `--format ids` prints one key per line
+  for `fermut run --mutant`.
+
+### Changed
+- `fermut show` (and `fermut results`) with no selector now lists every
+  mutant a test could still kill: survived, timeout, error and uncovered,
+  as `mutmut results` does. Before, it listed only survived and timeout.
 
 ## [0.9.3] - 2026-12-16
 

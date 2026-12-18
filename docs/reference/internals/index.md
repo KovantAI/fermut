@@ -130,7 +130,9 @@ both built from the same crate root. The module structure:
   id so children run side by side. Before serving, the suite runs on the
   schema with no mutant active, a slice per worker. A kill, or a timeout
   inside a test, only stands once the tests that child ran pass in a fork
-  with no mutant active (cached per test list); unconfirmed ones, timeouts
+  with no mutant active (cached per test list), and a kill also has to
+  fail the same tests again when they re-run with the mutant active (forks
+  share one mirror, so a test in another fork can break it); the rest, timeouts
   before any test began, crashed children and everything outside the schema
   go to the wrapped runner. A stable ~5% sample of survivors and
   timeouts is re-run there too (`AUDIT_RATE`), and that verdict is reported.

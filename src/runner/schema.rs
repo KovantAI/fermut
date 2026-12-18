@@ -337,6 +337,8 @@ enum Normal {
     Unimportable,
     /// Its kill or hang also happens with no mutant active (or the tree changed).
     Unconfirmed,
+    /// Its kill didn't happen again when the same tests re-ran with it active.
+    NotReproduced,
     /// The forked child broke itself (exit 3 with a traceback).
     ChildBroke,
     /// The forked child died of a crash signal.
@@ -361,6 +363,7 @@ impl Normal {
             Self::Unsafe => "ran in the template",
             Self::Unimportable => "file broke the template's import",
             Self::Unconfirmed => "kill or hang not confirmed",
+            Self::NotReproduced => "kill didn't reproduce",
             Self::ChildBroke => "fork broke",
             Self::Crashed => "fork crashed",
             Self::NotCollected => "test id not collected",
@@ -702,6 +705,10 @@ impl<R: SchemaInner> SchemaRunner<R> {
             {
                 served.unconfirmed =
                     drifted(schema) || !self.confirm(schema, template, &served.ran);
+                // Kills only: re-running a hang costs another full timeout.
+                if !served.unconfirmed && served.status.is_some() {
+                    served.unreproduced = !self.reproduces(template, idx, &served);
+                }
             }
             Ok(Some(Ok(served)))
         })
@@ -732,6 +739,30 @@ impl<R: SchemaInner> SchemaRunner<R> {
             warn_unconfirmed(ran, &run);
         }
         lock_recover(&schema.confirmed).insert(ran.to_vec(), ok);
+        ok
+    }
+
+    /// Whether a kill happens again, failing the same tests, when the tests
+    /// that ran re-run in the same order with the mutant still active. A test that broke only
+    /// because of something running at the same time won't break again
+    /// (#349: forks share one copy of the project, so a test in one fork
+    /// that briefly writes a file into it can break a `copytree` in
+    /// another), and the no-mutant confirmation can't tell that apart from
+    /// the mutant's doing. Under `-x` the killing test is usually the
+    /// first, so this costs one short fork per kill.
+    fn reproduces(&self, template: &Template, idx: u64, served: &Served) -> bool {
+        let again = template.request(idx, Some(&served.ran), false, self.inner.timeout());
+        // The same tests must fail: a mutant's kill is deterministic, while
+        // a second clash would most likely break a different test.
+        let ok = matches!(
+            &again,
+            Ok(s) if s.error.is_none()
+                && s.status.is_some_and(|st| self.inner.killed(st))
+                && s.result.failures == served.result.failures
+        );
+        if !ok {
+            warn_unreproduced(served, &again);
+        }
         ok
     }
 
@@ -1056,6 +1087,8 @@ fn unusable(served: &Served) -> Option<Normal> {
         Some(Normal::HungOutsideTest)
     } else if served.unconfirmed {
         Some(Normal::Unconfirmed)
+    } else if served.unreproduced {
+        Some(Normal::NotReproduced)
     } else if served.status.is_some_and(crash_signal) {
         Some(Normal::Crashed)
     } else if served.status.and_then(|s| s.code()) == Some(4) {
@@ -1176,6 +1209,34 @@ fn put_back(schema: &Schema) -> bool {
             false
         }
     }
+}
+
+fn warn_unreproduced(served: &Served, again: &Result<Served>) {
+    static WARNED: AtomicBool = AtomicBool::new(false);
+    if !WARNED.swap(true, Ordering::Relaxed) {
+        warn!("--schemata: {}", unreproduced_message(served, again));
+    }
+}
+
+fn unreproduced_message(served: &Served, again: &Result<Served>) -> String {
+    let failed = if served.result.failures.is_empty() {
+        "a test".to_string()
+    } else {
+        some_ids(&served.result.failures)
+    };
+    let rerun = match again {
+        Ok(s) if s.error.is_none() && s.status.is_some_and(|st| st.success()) => {
+            "passed".to_string()
+        }
+        again => format!("didn't fail the same way ({})", unconfirmed_cause(again)),
+    };
+    format!(
+        "{failed} failed with a mutant active{}, and re-run with it the same tests \
+         {rerun}; such kills run normally. Forks share one copy of the project: a \
+         test that writes files into it, even briefly, can break tests running at \
+         the same time in other forks (use tmp_path for files tests write)",
+        failure_reasons(&served.result.failures, &served.why)
+    )
 }
 
 fn warn_unconfirmed(ran: &[String], run: &Result<Served>) {
@@ -1368,6 +1429,9 @@ pub(crate) struct Served {
     /// A kill or hang that the same tests reproduce with no mutant active:
     /// not the mutant's doing (see [`SchemaRunner::confirm`]).
     unconfirmed: bool,
+    /// A kill that didn't happen again when the same tests re-ran with the
+    /// mutant active (see [`SchemaRunner::reproduces`]).
+    unreproduced: bool,
     /// Re-run in coverage order after the selected order failed with no
     /// mutant active; the spawn path can't stand in for it (it reorders).
     reordered: bool,
@@ -1727,6 +1791,7 @@ impl Template {
                 .map(|(id, why)| (from_mirror(id), why))
                 .collect(),
             unconfirmed: false,
+            unreproduced: false,
             reordered: false,
             stall,
         })
@@ -1943,6 +2008,7 @@ mod tests {
             ran: Vec::new(),
             why: HashMap::new(),
             unconfirmed: false,
+            unreproduced: false,
             reordered: false,
             stall: None,
         }
@@ -2112,7 +2178,33 @@ mod tests {
         let mut s = served(Some(1), None);
         s.unconfirmed = true;
         assert_eq!(unusable(&s), Some(Normal::Unconfirmed));
+        let mut s = served(Some(1), None);
+        s.unreproduced = true;
+        assert_eq!(unusable(&s), Some(Normal::NotReproduced));
         assert_eq!(unusable(&served(Some(1), None)), None);
+    }
+
+    #[test]
+    fn an_unreproduced_kill_names_the_test_and_the_shared_tree() {
+        let mut s = served(Some(1), None);
+        s.result.failures = vec!["t.py::copies".into()];
+        s.why
+            .insert("t.py::copies".into(), "shutil.Error: [...]".into());
+        let msg = unreproduced_message(&s, &Ok(served(Some(0), None)));
+        assert!(
+            msg.starts_with("t.py::copies failed with a mutant active"),
+            "{msg}"
+        );
+        assert!(msg.contains("shutil.Error: [...] (1)"), "{msg}");
+        assert!(msg.contains("same tests passed;"), "{msg}");
+        assert!(msg.contains("share one copy of the project"), "{msg}");
+        let mut other = served(Some(1), None);
+        other.result.failures = vec!["t.py::lists".into()];
+        let msg = unreproduced_message(&s, &Ok(other));
+        assert!(
+            msg.contains("didn't fail the same way (t.py::lists fail)"),
+            "{msg}"
+        );
     }
 
     #[test]
@@ -2669,6 +2761,7 @@ done"#
             ran: Vec::new(),
             why: HashMap::new(),
             unconfirmed: false,
+            unreproduced: false,
             reordered: false,
             stall: None,
         };
@@ -3061,6 +3154,60 @@ done"#
         (runner, mutant)
     }
 
+    /// A kill the no-mutant run clears must happen again with the mutant
+    /// still active; one that doesn't (a test broken by another fork
+    /// writing into the shared tree, #349) goes to the spawn path.
+    #[test]
+    fn a_kill_that_does_not_reproduce_goes_to_the_spawn_path() {
+        for (again, spawned) in [
+            (
+                r#"{"status":256,"failed":["t.py::a"],"ran":["t.py::a"]}"#,
+                0,
+            ),
+            (r#"{"status":0,"ran":["t.py::a"]}"#, 1),
+            (
+                r#"{"status":256,"failed":["t.py::b"],"ran":["t.py::b"]}"#,
+                1,
+            ),
+        ] {
+            let tmp = tempfile::tempdir().unwrap();
+            let dir = tmp.path().canonicalize().unwrap();
+            let seen = dir.join("seen");
+            let script = format!(
+                r#"echo '{{"ready":true}}'
+while read req; do
+  idof "$req"; reply '{{"pid":0}}'
+  case "$req" in
+    *'"idx":5'*) if [ -e '{seen}' ]; then reply '{again}'; else touch '{seen}'; reply '{{"status":256,"failed":["t.py::a"],"ran":["t.py::a"]}}'; fi ;;
+    *) reply '{{"status":0}}' ;;
+  esac
+done"#,
+                seen = seen.display()
+            );
+            let mut schema = fake_schema(&dir, &script);
+            let mutant = some_mutant();
+            schema.index.insert(mutant.id.clone(), 5);
+            let runner = fake_runner(&dir);
+            assert!(runner.schema.set(Some(schema)).is_ok());
+            runner.first_audited.store(true, Ordering::Relaxed);
+
+            let o = runner.run(&mutant);
+            assert_eq!(
+                runner.spawned.load(Ordering::Relaxed),
+                spawned,
+                "again={again}"
+            );
+            if spawned == 0 {
+                assert_eq!(o.unwrap().status_label(), "killed");
+            } else {
+                assert_eq!(
+                    lock_recover(&runner.normal).get(&Normal::NotReproduced),
+                    Some(&1)
+                );
+            }
+        }
+    }
+
     #[test]
     fn an_audit_stands_on_a_usable_fork_and_falls_back_otherwise() {
         let tmp = tempfile::tempdir().unwrap();
@@ -3232,6 +3379,7 @@ done"#
             Normal::Unsafe,
             Normal::Unimportable,
             Normal::Unconfirmed,
+            Normal::NotReproduced,
             Normal::ChildBroke,
             Normal::Crashed,
             Normal::NotCollected,

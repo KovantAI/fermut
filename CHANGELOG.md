@@ -8,6 +8,14 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
 
 ## [Unreleased]
 
+### Fixed
+- `--schemata`: a kill from a fork now has to fail the same tests again
+  when they re-run with the mutant active; one that doesn't runs the normal way
+  (reason `kill didn't reproduce`) with a warning naming the test. Forks
+  share one copy of the project, so a test that briefly writes a file into
+  it could break a test running at the same time in another fork (a
+  `copytree` of the project) and count as a kill. The docs now say so.
+
 ## [0.9.3] - 2026-12-16
 
 ### Added

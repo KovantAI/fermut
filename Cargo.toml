@@ -14,6 +14,7 @@ keywords = ["mutation-testing", "mutation", "testing", "pytest", "python"]
 categories = ["development-tools::testing", "command-line-utilities"]
 include = [
     "src/**/*",
+    "build.rs",
     "examples/github-actions/pr-gate.yml",
     # `fermut install-skills` embeds these via include_bytes!.
     "plugins/fermut/skills/*/SKILL.md",

@@ -10,6 +10,23 @@ permissions:
   contents: read
 
 jobs:
+  check-version:
+    # The Cargo.toml version is bumped by hand; refuse to publish a tag that
+    # doesn't match it (PyPI versions can't be reused).
+    name: Tag matches Cargo.toml version
+    runs-on: ubuntu-latest
+    if: startsWith(github.ref, 'refs/tags/v')
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Compare tag and Cargo.toml version
+        run: |
+          crate=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)
+          tag="${GITHUB_REF_NAME#v}"
+          if [ "$crate" != "$tag" ]; then
+            echo "::error::tag $GITHUB_REF_NAME does not match Cargo.toml version $crate"
+            exit 1
+          fi
+
   build-wheels:
     name: Build ${{ matrix.target }}
     strategy:
@@ -56,6 +73,51 @@ jobs:
           name: wheels-${{ matrix.target }}
           path: dist
 
+  smoke-wheels:
+    # Install each built wheel on its own platform and run a tiny mutation
+    # run on examples/sample before anything is published.
+    name: Smoke ${{ matrix.target }}
+    needs: [build-wheels]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+          - os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+          - os: macos-15-intel
+            target: x86_64-apple-darwin
+          - os: macos-latest
+            target: aarch64-apple-darwin
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: wheels-${{ matrix.target }}
+          path: dist
+      - name: Install wheel
+        run: python -m pip install --no-index --find-links dist fermut && python -m pip install pytest pytest-cov
+      - name: fermut --version
+        run: |
+          fermut --version
+          crate=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)
+          fermut -V | grep -F "fermut $crate (" || { echo "::error::wheel reports a version other than $crate"; exit 1; }
+      - name: Tiny run on examples/sample
+        working-directory: examples/sample
+        run: |
+          fermut run
+          python -c "import json,sys; s=json.load(open('.fermut/last.json'))['summary']; print(s); sys.exit(0 if s['killed'] > 0 else 1)"
+
   build-sdist:
     runs-on: ubuntu-latest
     steps:
@@ -75,7 +137,7 @@ jobs:
     # artifacts before a real tag/release. Uses trusted publishing (OIDC) — no
     # API token; configure a TestPyPI trusted publisher for this repo/workflow.
     name: Publish to TestPyPI
-    needs: [build-wheels, build-sdist]
+    needs: [smoke-wheels, build-sdist]
     runs-on: ubuntu-latest
     if: github.event_name == 'workflow_dispatch'
     environment: testpypi
@@ -95,7 +157,7 @@ jobs:
     # Real release: v* tags publish to PyPI via trusted publishing (OIDC) — no
     # API token; configure a PyPI trusted publisher for this repo/workflow.
     name: Publish to PyPI
-    needs: [build-wheels, build-sdist]
+    needs: [check-version, smoke-wheels, build-sdist]
     runs-on: ubuntu-latest
     if: startsWith(github.ref, 'refs/tags/v')
     environment: pypi
@@ -112,7 +174,7 @@ jobs:
   attest:
     # Provenance attestations only — holds the OIDC token but no repo write.
     name: Generate build provenance attestations
-    needs: [build-wheels, build-sdist]
+    needs: [check-version, smoke-wheels, build-sdist]
     runs-on: ubuntu-latest
     if: startsWith(github.ref, 'refs/tags/v')
     permissions:

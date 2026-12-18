@@ -7,6 +7,7 @@
 
 pub mod annotations;
 pub mod diff;
+pub mod env;
 pub mod fold;
 pub mod writers;
 
@@ -558,6 +559,10 @@ pub struct Report {
     /// reports from before this field.
     #[serde(default)]
     pub coverage_selection: Option<bool>,
+    /// Where and how the run happened (see [`env::RunEnv`]). `None` on
+    /// reports from before this field.
+    #[serde(default)]
+    pub env: Option<env::RunEnv>,
 }
 
 // Hand-written so JSON output carries a derived `summary` object alongside
@@ -568,6 +573,7 @@ impl Serialize for Report {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         #[derive(Serialize)]
         struct View<'a> {
+            schema_version: u32,
             summary: Summary,
             #[serde(skip_serializing_if = "Option::is_none")]
             shard: Option<Shard>,
@@ -579,15 +585,19 @@ impl Serialize for Report {
             projects: &'a [ProjectSummary],
             #[serde(skip_serializing_if = "Option::is_none")]
             coverage_selection: Option<bool>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            env: Option<&'a env::RunEnv>,
             outcomes: &'a [MutantOutcome],
         }
         View {
+            schema_version: env::SCHEMA_VERSION,
             summary: self.summary(),
             shard: self.shard,
             config_hash: self.config_hash.as_deref(),
             duration_ms: self.duration_ms,
             projects: &self.projects,
             coverage_selection: self.coverage_selection,
+            env: self.env.as_ref(),
             outcomes: &self.outcomes,
         }
         .serialize(serializer)
@@ -606,6 +616,7 @@ impl Report {
             duration_ms: None,
             projects: Vec::new(),
             coverage_selection: None,
+            env: None,
         }
     }
 
@@ -647,6 +658,8 @@ impl Report {
             duration_ms: prev.duration_ms,
             shard: prev.shard,
             coverage_selection: prev.coverage_selection,
+            // The run that just happened, not the one being amended.
+            env: run.env.clone(),
             ..Report::new(Vec::new())
         })
     }
@@ -883,6 +896,41 @@ mod tests {
     use crate::mutator::Operator;
     use ruff_text_size::TextRange;
     use std::path::PathBuf;
+
+    #[test]
+    fn report_json_carries_schema_version_and_env_round_trips() {
+        let mut r = Report::new(Vec::new());
+        r.env = Some(env::RunEnv {
+            fermut_version: "1.2.3".into(),
+            python_version: Some("3.12.1".into()),
+            ..env::RunEnv::default()
+        });
+        let json = serde_json::to_value(&r).unwrap();
+        assert_eq!(json["schema_version"], env::SCHEMA_VERSION);
+        assert_eq!(json["env"]["python_version"], "3.12.1");
+        let back: Report = serde_json::from_value(json).unwrap();
+        assert_eq!(back.env, r.env);
+        // Older reports have neither field.
+        let old: Report = serde_json::from_str(r#"{"outcomes": []}"#).unwrap();
+        assert!(old.env.is_none());
+    }
+
+    #[test]
+    fn splice_takes_env_from_the_new_run() {
+        let env_of = |v: &str| {
+            Some(env::RunEnv {
+                fermut_version: v.into(),
+                ..env::RunEnv::default()
+            })
+        };
+        let mut prev = Report::new(Vec::new());
+        prev.config_hash = Some("h".into());
+        prev.env = env_of("old");
+        let mut run = Report::new(Vec::new());
+        run.config_hash = Some("h".into());
+        run.env = env_of("new");
+        assert_eq!(Report::splice(prev, &run).unwrap().env, env_of("new"));
+    }
 
     #[test]
     fn splice_replaces_appends_and_keeps_the_rest() {

@@ -39,6 +39,7 @@ fermut [-v|-vv|-q] <subcommand> [flags...]
 | **[`hom`](hom.md)**                 | *Experimental.* Search recorded kill-sets for strongly-subsuming 2nd-order mutants. |
 | **[`dashboard`](dashboard.md)**     | Generate a self-contained HTML dashboard (trend + survivor drill-down).        |
 | **[`doctor`](doctor.md)**           | Diagnose environment + config.                                                 |
+| **[`bug-report`](bug-report.md)**   | Write a diagnostic report to attach to a bug report.                           |
 | **[`pr-comment`](pr-comment.md)**   | Post (and stickily update) a Markdown report to a PR.                          |
 | **[`clean`](clean.md)**             | Wipe `.fermut/` artifacts (cache, kill order, dominators) — keeps history + mutant ledger. |
 | **[`install-skills`](install-skills.md)** | Install the bundled agent skill into `.claude/skills/` (or `.agents/skills/`). |

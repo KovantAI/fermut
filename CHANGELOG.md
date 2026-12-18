@@ -9,6 +9,14 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
 ## [Unreleased]
 
 ### Added
+- `fermut bug-report` writes one Markdown document for a bug report:
+  version, environment, effective config, `doctor`'s checks, the files in
+  `.fermut/` and the last run's summary.
+- `fermut doctor --format json` prints the checks as JSON.
+- The JSON report (`.fermut/last.json`, `--json`) carries `schema_version`
+  and an `env` block: fermut version and build, OS, command line, runner,
+  the Python the tests ran on and the versions of pytest, coverage and every
+  installed pytest plugin.
 - `fermut --version` names the build: the git commit it was built from
   (`-dirty` when tracked files had local changes, `unknown` outside a git
   checkout) and the ruff release the parser and embedded ty are pinned to.

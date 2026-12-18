@@ -8,52 +8,16 @@ body:
         Thanks for reporting. Please include enough detail that we can reproduce.
         For security issues, do **not** open a public issue — see [SECURITY.md](https://github.com/KovantAI/fermut/blob/main/SECURITY.md).
 
-  - type: input
-    id: fermut-version
+  - type: textarea
+    id: bug-report
     attributes:
-      label: fermut version
-      description: Output of `fermut --version`.
-      placeholder: fermut 0.1.0
+      label: "`fermut bug-report` output"
+      description: |
+        Run `fermut bug-report -o fermut-bug-report.md` in the project and attach or paste the file.
+        It holds versions, your Python and test packages, the effective config and `doctor`'s checks.
+        It also holds absolute paths: remove anything private. On a fermut without `bug-report`, paste `fermut --version` and `fermut doctor` instead.
     validations:
       required: true
-
-  - type: input
-    id: rustc-version
-    attributes:
-      label: rustc version
-      description: Output of `rustc --version`.
-      placeholder: rustc 1.83.0 (… …)
-    validations:
-      required: true
-
-  - type: input
-    id: python-version
-    attributes:
-      label: Python version
-      placeholder: 3.12.x
-
-  - type: dropdown
-    id: os
-    attributes:
-      label: Operating system
-      options:
-        - Linux (x86_64)
-        - Linux (aarch64)
-        - macOS (Intel)
-        - macOS (Apple Silicon)
-        - Windows
-        - Other (specify in repro)
-    validations:
-      required: true
-
-  - type: dropdown
-    id: runner
-    attributes:
-      label: Test runner
-      options:
-        - pytest (default)
-        - unittest
-        - n/a (issue is about `list` / `show` / generation)
 
   - type: textarea
     id: command

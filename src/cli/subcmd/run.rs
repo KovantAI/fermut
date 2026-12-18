@@ -436,7 +436,7 @@ pub(crate) fn apply_selection(
     for s in mutants {
         if s.parse::<usize>().is_ok() {
             let o = super::explain::locate_outcome_impl(&need()?.outcomes, &s)?;
-            let id = o.mutant().relative_id(&root);
+            let id = o.mutant().relative_key(&root);
             eprintln!("--mutant {s}: {id}");
             sel.selectors.push(id);
         } else {
@@ -454,7 +454,7 @@ pub(crate) fn apply_selection(
                 .outcomes
                 .iter()
                 .filter(|o| o.status_label() == label)
-                .map(|o| o.mutant().relative_id(&root)),
+                .map(|o| o.mutant().relative_key(&root)),
         );
     }
     anyhow::ensure!(
@@ -494,7 +494,7 @@ fn selection_lines(run: &Report, prev: Option<&Report>) -> Vec<String> {
         .map(|p| {
             p.outcomes
                 .iter()
-                .map(|o| (o.mutant().id.as_str(), o.status_label()))
+                .map(|o| (o.mutant().key_or_id(), o.status_label()))
                 .collect()
         })
         .unwrap_or_default();
@@ -503,7 +503,7 @@ fn selection_lines(run: &Report, prev: Option<&Report>) -> Vec<String> {
         .filter(|o| !is_unselected(o))
         .map(|o| {
             let now = o.status_label();
-            match before.get(o.mutant().id.as_str()) {
+            match before.get(o.mutant().key_or_id()) {
                 Some(&was) if was != now => format!("{}  {was} → {now}", o.mutant().describe()),
                 _ => format!("{}  {now}", o.mutant().describe()),
             }
@@ -674,6 +674,7 @@ mod tests {
             line: 1,
             stmt_line: 1,
             body_line: 0,
+            key: String::new(),
             site: None,
         }
     }

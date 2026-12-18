@@ -72,6 +72,7 @@ an unexecuted line and need a brand-new test, not just an assertion.
   {
     "rank": 1,
     "id": "/home/me/proj/src/a.py@40:boundary-shift:>=->>",
+    "key": "src/a.py::check@22:boundary-shift:>=->>",
     "file": "/home/me/proj/src/a.py",
     "line": 12,
     "operator": "boundary-shift",

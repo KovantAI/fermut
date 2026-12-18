@@ -46,7 +46,7 @@
 //! Reads the JSON report from `fermut run --json`. JSON is the default
 //! format; this command is built for machine consumers.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::Result;
 use serde::Serialize;
@@ -126,6 +126,9 @@ fn ease(op: Operator) -> Ease {
 pub(crate) struct NextEntry {
     rank: usize,
     id: String,
+    /// [`Mutant::relative_key`]: survives edits elsewhere in the file; pass it
+    /// to `run --mutant`, `explain`, `show`.
+    key: String,
     file: String,
     line: u32,
     operator: String,
@@ -168,6 +171,7 @@ pub(crate) struct NextEntry {
 /// subcommand and the MCP server so both rank identically.
 pub(crate) fn rank_report(
     report: &Report,
+    root: &Path,
     limit: Option<usize>,
     max_tokens: Option<usize>,
 ) -> (Vec<NextEntry>, usize) {
@@ -193,7 +197,7 @@ pub(crate) fn rank_report(
             .any(|o| matches!(o, MutantOutcome::Skipped { filter, .. } if filter == "coverage" || filter == crate::filter::coverage::SELECTION_FILTER))
     });
 
-    let mut entries = rank(&survivors, denom);
+    let mut entries = rank(&survivors, denom, root);
     for e in &mut entries {
         e.coverage_selected = coverage_selected;
     }
@@ -226,7 +230,8 @@ pub fn next(opts: NextOpts) -> Result<()> {
     }
     let report = crate::report::load(&opts.report)?;
 
-    let (shown, total) = rank_report(&report, opts.limit, opts.max_tokens);
+    let root = crate::history::resolve_root(&crate::cli::current_project_root());
+    let (shown, total) = rank_report(&report, &root, opts.limit, opts.max_tokens);
     let coverage_selected = shown.first().map(|e| e.coverage_selected).unwrap_or(true);
 
     match opts.format {
@@ -298,7 +303,7 @@ const CLUSTER_LINE_GAP: u32 = 2;
 /// descending: cluster size first (one test often kills a tight cluster),
 /// then kill-ease. Ties break ascending on `(file, line, id)` for
 /// determinism, so the same report always yields the same ranking.
-fn rank(survivors: &[&Mutant], denom: usize) -> Vec<NextEntry> {
+fn rank(survivors: &[&Mutant], denom: usize, root: &Path) -> Vec<NextEntry> {
     use std::collections::{BTreeMap, HashMap};
     let groups = fold(survivors);
     let subsumed: HashMap<&str, &[&Mutant]> = groups
@@ -366,6 +371,7 @@ fn rank(survivors: &[&Mutant], denom: usize) -> Vec<NextEntry> {
             NextEntry {
                 rank: i + 1,
                 id: rep.id.clone(),
+                key: rep.relative_key(root),
                 file: rep.file.display().to_string(),
                 line: rep.line,
                 operator: rep.operator.name().to_string(),
@@ -436,7 +442,7 @@ fn print_human(entries: &[NextEntry], coverage_selected: bool) {
             if e.cluster_size == 1 { "" } else { "s" },
         );
         println!("   {}", e.hint);
-        println!("   check a new test: fermut run --mutant '{}'", e.id);
+        println!("   check a new test: fermut run --mutant '{}'", e.key);
         if !e.subsumed_ids.is_empty() {
             println!(
                 "   killing it also kills {} subsumed survivor{} at the same site",
@@ -510,7 +516,7 @@ mod tests {
         let (_d, path) = write_outcomes(outcomes);
         // No coverage skip in the report → the "no coverage selection" note.
         let report = crate::report::load(&path).unwrap();
-        let (shown, total) = rank_report(&report, None, None);
+        let (shown, total) = rank_report(&report, Path::new(""), None, None);
         assert_eq!(total, 3);
         assert!(!shown[0].coverage_selected);
         assert!(shown.iter().any(|e| !e.sibling_ids.is_empty()));
@@ -528,7 +534,7 @@ mod tests {
             MutantOutcome::survived(mutant("b.py", 0, Operator::ArithOpSwap, 1)),
         ]);
         let report = crate::report::load(&path).unwrap();
-        let (shown, total) = rank_report(&report, None, Some(1));
+        let (shown, total) = rank_report(&report, Path::new(""), None, Some(1));
         assert_eq!((shown.len(), total), (1, 2));
         next(next_opts(path, Some(1), Format::Json)).unwrap();
     }
@@ -544,6 +550,7 @@ mod tests {
             line,
             stmt_line: line,
             body_line: 0,
+            key: String::new(),
             site: None,
         }
     }
@@ -563,7 +570,7 @@ mod tests {
         // `<` site: `>` subsumes `>=`, so one target, two kills.
         let ms = site_survivors("if a < b:\n    pass\n", &[">", ">="]);
         let refs: Vec<&Mutant> = ms.iter().collect();
-        let ranked = rank(&refs, 10);
+        let ranked = rank(&refs, 10, Path::new(""));
         assert_eq!(ranked.len(), 1);
         assert_eq!(ranked[0].replacement, ">");
         assert_eq!(ranked[0].subsumed_ids.len(), 1);
@@ -578,7 +585,7 @@ mod tests {
         // `<=` and `>` share no containment: two targets, nothing folded.
         let ms = site_survivors("if a < b:\n    pass\n", &["<=", ">"]);
         let refs: Vec<&Mutant> = ms.iter().collect();
-        let ranked = rank(&refs, 10);
+        let ranked = rank(&refs, 10, Path::new(""));
         assert_eq!(ranked.len(), 2);
         assert!(ranked.iter().all(|e| e.subsumed_ids.is_empty()));
     }
@@ -591,7 +598,7 @@ mod tests {
         let a2 = mutant("a.py", 20, Operator::BoundaryShift, 2);
         let b1 = mutant("b.py", 30, Operator::BoundaryShift, 3);
         let survivors = vec![&a1, &a2, &b1];
-        let ranked = rank(&survivors, 10);
+        let ranked = rank(&survivors, 10, Path::new(""));
         assert_eq!(ranked[0].file, "a.py");
         assert_eq!(ranked[0].cluster_size, 2);
         assert_eq!(ranked[0].sibling_ids.len(), 1);
@@ -606,7 +613,7 @@ mod tests {
         let easy = mutant("a.py", 10, Operator::BoundaryShift, 1);
         let hard = mutant("b.py", 20, Operator::RemoveDecorator, 2);
         let survivors = vec![&hard, &easy];
-        let ranked = rank(&survivors, 10);
+        let ranked = rank(&survivors, 10, Path::new(""));
         assert_eq!(ranked[0].operator, "boundary-shift");
         assert_eq!(ranked[0].ease, Ease::High);
         assert_eq!(ranked[1].ease, Ease::Low);
@@ -619,7 +626,7 @@ mod tests {
         let late = mutant("a.py", 99, Operator::CompareOpSwap, 1);
         let early = mutant("a.py", 12, Operator::CompareOpSwap, 1);
         let survivors = vec![&late, &early];
-        let ranked = rank(&survivors, 10);
+        let ranked = rank(&survivors, 10, Path::new(""));
         assert_eq!(ranked[0].cluster_size, 2);
         assert!(ranked[0].id.contains("@12:"), "rep should be offset 12");
         assert_eq!(ranked[0].sibling_ids.len(), 1);
@@ -632,7 +639,7 @@ mod tests {
         // sites, so they must NOT share a cluster (one test won't kill both).
         let near = mutant("a.py", 10, Operator::BoundaryShift, 1);
         let far = mutant("a.py", 20, Operator::BoundaryShift, 51);
-        let ranked = rank(&[&near, &far], 10);
+        let ranked = rank(&[&near, &far], 10, Path::new(""));
         assert_eq!(ranked.len(), 2, "far-apart survivors are separate clusters");
         assert!(ranked.iter().all(|e| e.cluster_size == 1));
     }
@@ -642,7 +649,7 @@ mod tests {
         // Lines 1 and 3 — gap 2, within CLUSTER_LINE_GAP — stay together.
         let a = mutant("a.py", 10, Operator::BoundaryShift, 1);
         let b = mutant("a.py", 20, Operator::BoundaryShift, 3);
-        let ranked = rank(&[&a, &b], 10);
+        let ranked = rank(&[&a, &b], 10, Path::new(""));
         assert_eq!(ranked.len(), 1);
         assert_eq!(ranked[0].cluster_size, 2);
     }
@@ -655,7 +662,7 @@ mod tests {
         let m2 = mutant("a.py", 2, Operator::ArithOpSwap, 2);
         let m3 = mutant("a.py", 3, Operator::ArithOpSwap, 3);
         let survivors = vec![&m1, &m2, &m3];
-        let ranked = rank(&survivors, 30);
+        let ranked = rank(&survivors, 30, Path::new(""));
         assert!((ranked[0].min_gain_pts - 3.3).abs() < f64::EPSILON);
         assert!((ranked[0].max_gain_pts - 10.0).abs() < f64::EPSILON);
     }
@@ -663,7 +670,7 @@ mod tests {
     #[test]
     fn lone_survivor_has_equal_min_and_max_gain() {
         let m = mutant("a.py", 1, Operator::ArithOpSwap, 1);
-        let ranked = rank(&[&m], 10);
+        let ranked = rank(&[&m], 10, Path::new(""));
         assert_eq!(ranked[0].cluster_size, 1);
         assert!((ranked[0].min_gain_pts - ranked[0].max_gain_pts).abs() < f64::EPSILON);
     }
@@ -673,14 +680,14 @@ mod tests {
         let b = mutant("a.py", 10, Operator::BoundaryShift, 1);
         let c = mutant("a.py", 20, Operator::CompareOpSwap, 2);
         let survivors = vec![&b, &c];
-        let ranked = rank(&survivors, 10);
+        let ranked = rank(&survivors, 10, Path::new(""));
         assert_eq!(ranked.len(), 2);
         assert!(ranked.iter().all(|e| e.cluster_size == 1));
     }
 
     #[test]
     fn empty_survivors_yields_empty_ranking() {
-        assert!(rank(&[], 0).is_empty());
+        assert!(rank(&[], 0, Path::new("")).is_empty());
     }
 
     #[test]
@@ -690,7 +697,7 @@ mod tests {
         let a = mutant("a.py", 10, Operator::BoundaryShift, 1);
         let b = mutant("b.py", 20, Operator::CompareOpSwap, 2);
         let c = mutant("c.py", 30, Operator::RemoveDecorator, 3);
-        let ranked = rank(&[&a, &b, &c], 10);
+        let ranked = rank(&[&a, &b, &c], 10, Path::new(""));
         let per = estimate_tokens(&ranked[0]);
         // Budget for ~2 entries (each entry differs slightly; pad generously
         // but below 3×).
@@ -707,7 +714,7 @@ mod tests {
         // Budget of 0 still returns the single best target.
         let a = mutant("a.py", 10, Operator::BoundaryShift, 1);
         let b = mutant("b.py", 20, Operator::CompareOpSwap, 2);
-        let ranked = rank(&[&a, &b], 10);
+        let ranked = rank(&[&a, &b], 10, Path::new(""));
         let kept = take_within_budget(ranked, 0);
         assert_eq!(kept.len(), 1);
         assert_eq!(kept[0].rank, 1);
@@ -717,7 +724,7 @@ mod tests {
     fn budget_large_enough_keeps_all() {
         let a = mutant("a.py", 10, Operator::BoundaryShift, 1);
         let b = mutant("b.py", 20, Operator::CompareOpSwap, 2);
-        let ranked = rank(&[&a, &b], 10);
+        let ranked = rank(&[&a, &b], 10, Path::new(""));
         let kept = take_within_budget(ranked, 100_000);
         assert_eq!(kept.len(), 2);
     }
@@ -758,11 +765,11 @@ mod tests {
     fn rank_report_max_tokens_overrides_limit() {
         let tmp = tempfile::tempdir().unwrap();
         let report = crate::report::load(&write_report(tmp.path())).unwrap();
-        let (all, total) = rank_report(&report, None, None);
+        let (all, total) = rank_report(&report, Path::new(""), None, None);
         assert_eq!(all.len(), total);
         assert_eq!(total, 2, "boundary cluster + folded `<` site");
         // A zero budget still keeps the single best target, ignoring limit.
-        let (shown, total) = rank_report(&report, Some(5), Some(0));
+        let (shown, total) = rank_report(&report, Path::new(""), Some(5), Some(0));
         assert_eq!((shown.len(), total), (1, 2));
         assert!(!shown[0].coverage_selected, "no coverage skip in report");
     }
@@ -773,7 +780,7 @@ mod tests {
             MutantOutcome::survived(mutant("a.py", 10, Operator::BoundaryShift, 1)),
             MutantOutcome::skipped(mutant("a.py", 40, Operator::BoundaryShift, 9), "coverage"),
         ]);
-        let (shown, _) = rank_report(&report, None, None);
+        let (shown, _) = rank_report(&report, Path::new(""), None, None);
         assert!(shown[0].coverage_selected);
     }
 
@@ -792,7 +799,7 @@ mod tests {
         let path = tmp.path().join("r.json");
         report.write_json(&path).unwrap();
         let report = crate::report::load(&path).unwrap();
-        let (shown, _) = rank_report(&report, None, None);
+        let (shown, _) = rank_report(&report, Path::new(""), None, None);
         assert!(shown[0].coverage_selected);
     }
 
@@ -839,7 +846,7 @@ mod tests {
     #[test]
     fn zero_denominator_reports_zero_gain() {
         let m = mutant("a.py", 1, Operator::ArithOpSwap, 1);
-        let ranked = rank(&[&m], 0);
+        let ranked = rank(&[&m], 0, Path::new(""));
         assert_eq!((ranked[0].min_gain_pts, ranked[0].max_gain_pts), (0.0, 0.0));
     }
 
@@ -848,8 +855,8 @@ mod tests {
         let m1 = mutant("a.py", 10, Operator::BoundaryShift, 1);
         let m2 = mutant("b.py", 20, Operator::CompareOpSwap, 2);
         let m3 = mutant("c.py", 30, Operator::ArithOpSwap, 3);
-        let forward = rank(&[&m1, &m2, &m3], 10);
-        let reverse = rank(&[&m3, &m2, &m1], 10);
+        let forward = rank(&[&m1, &m2, &m3], 10, Path::new(""));
+        let reverse = rank(&[&m3, &m2, &m1], 10, Path::new(""));
         let ids_f: Vec<&str> = forward.iter().map(|e| e.id.as_str()).collect();
         let ids_r: Vec<&str> = reverse.iter().map(|e| e.id.as_str()).collect();
         assert_eq!(ids_f, ids_r);

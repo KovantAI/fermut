@@ -124,6 +124,10 @@ pub struct ExplainReport {
 #[derive(Debug, Serialize)]
 pub struct MutantSummary {
     pub id: String,
+    /// [`Mutant::relative_key`], the id to hand around. Empty (and omitted)
+    /// where the caller doesn't print it.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub key: String,
     pub file: String,
     pub line: u32,
     pub operator: String,
@@ -236,6 +240,7 @@ pub(crate) fn build_explain_report(opts: &ExplainOpts) -> Result<ExplainReport> 
     let report_obj = ExplainReport {
         mutant: MutantSummary {
             id: m.id.clone(),
+            key: m.relative_key(&crate::history::resolve_root(&opts.project_root)),
             file: m.file.display().to_string(),
             line: m.line,
             operator: m.operator.name().to_string(),
@@ -524,6 +529,9 @@ fn print_header(r: &ExplainReport) {
     println!("operator : {}", r.mutant.operator);
     println!("status   : {}", r.status);
     println!("id       : {}", r.mutant.id);
+    if !r.mutant.key.is_empty() {
+        println!("key      : {}", r.mutant.key);
+    }
     println!(
         "mutation : `{}` → `{}`",
         r.mutant.original, r.mutant.replacement
@@ -615,7 +623,12 @@ fn print_skeleton(r: &ExplainReport) {
     println!("```python");
     print!("{}", r.skeleton.code);
     println!("```");
-    println!("then check it kills: fermut run --mutant '{}'", r.mutant.id);
+    let sel = if r.mutant.key.is_empty() {
+        &r.mutant.id
+    } else {
+        &r.mutant.key
+    };
+    println!("then check it kills: fermut run --mutant '{sel}'");
 }
 
 /// Optional Anthropic-generated prose + killing test.
@@ -887,7 +900,8 @@ fn locate_outcome<'a>(report: &'a Report, target: &str) -> Result<&'a MutantOutc
 }
 
 /// Resolve a selector to exactly one outcome: a 1-based index, the full
-/// `mutant.id`, or any substring of the printed `describe()` row (so the
+/// `mutant.id` or key (absolute or relative, see [`Mutant::relative_key`]), or
+/// any substring of either key or id, or of the printed `describe()` row (so the
 /// `file:line@offset …` form shown in `run`/`show` works). A partial selector
 /// like `file:line@offset` can match several mutants when one offset hosts
 /// multiple operators — return an error listing the candidates rather than
@@ -905,13 +919,31 @@ pub(crate) fn locate_outcome_impl<'a>(
                 .ok_or_else(|| anyhow::anyhow!("no outcome at index {idx}"));
         }
     }
-    // Exact id wins outright — unique by construction, never ambiguous.
-    if let Some(o) = outcomes.iter().find(|o| o.mutant().id == target) {
+    // Exact id or key wins outright — unique by construction, never ambiguous.
+    if let Some(o) = outcomes
+        .iter()
+        .find(|o| o.mutant().id == target || o.mutant().key == target)
+    {
         return Ok(o);
+    }
+    // A relative key or id: the absolute one ends with a separator + it.
+    let ends = |s: &str| {
+        s.strip_suffix(target)
+            .is_some_and(|head| head.ends_with(['/', '\\']))
+    };
+    let suffixed: Vec<&MutantOutcome> = outcomes
+        .iter()
+        .filter(|o| ends(&o.mutant().id) || ends(&o.mutant().key))
+        .collect();
+    if let [one] = suffixed.as_slice() {
+        return Ok(one);
     }
     let matches: Vec<&MutantOutcome> = outcomes
         .iter()
-        .filter(|o| o.mutant().id.contains(target) || o.mutant().describe().contains(target))
+        .filter(|o| {
+            let m = o.mutant();
+            m.id.contains(target) || m.key.contains(target) || m.describe().contains(target)
+        })
         .collect();
     match matches.as_slice() {
         [] => Err(anyhow::anyhow!("no mutant matches `{target}`")),
@@ -1005,6 +1037,7 @@ mod tests {
             line,
             stmt_line: line,
             body_line: 0,
+            key: String::new(),
             site: None,
         }
     }
@@ -1151,6 +1184,24 @@ mod tests {
         // The full id still resolves to exactly the survivor.
         let hit = locate_outcome(&report, &survived.id).unwrap();
         assert_eq!(hit.mutant().id, survived.id);
+    }
+
+    #[test]
+    fn key_selects_absolute_or_relative_to_the_project() {
+        let mut m = make_mutant(PathBuf::from("/p/src/calc.py"), 14);
+        m.id = "/p/src/calc.py@216:boundary-shift:<=-><".into();
+        m.key = "/p/src/calc.py::f@12:boundary-shift:<=-><".into();
+        // A sibling whose key ends the same way but not at a path boundary.
+        let mut other = make_mutant(PathBuf::from("/p/src/xcalc.py"), 14);
+        other.id = "/p/src/xcalc.py@216:boundary-shift:<=-><".into();
+        other.key = "/p/src/xcalc.py::f@12:boundary-shift:<=-><".into();
+        let report = Report::new(vec![
+            MutantOutcome::survived(other),
+            MutantOutcome::survived(m.clone()),
+        ]);
+        for sel in [m.key.as_str(), "src/calc.py::f@12:boundary-shift:<=-><"] {
+            assert_eq!(locate_outcome(&report, sel).unwrap().mutant().id, m.id);
+        }
     }
 
     #[test]
@@ -1321,6 +1372,7 @@ mod tests {
         ExplainReport {
             mutant: MutantSummary {
                 id: "x.py@0".into(),
+                key: String::new(),
                 file: "x.py".into(),
                 line: 2,
                 operator: "boundary-shift".into(),
@@ -1604,6 +1656,7 @@ mod tests {
     fn render_human_walks_every_optional_block() {
         let mutant = MutantSummary {
             id: "id".into(),
+            key: String::new(),
             file: "calc.py".into(),
             line: 2,
             operator: "boundary".into(),
@@ -1658,6 +1711,7 @@ mod tests {
         let sparse = |coverage| ExplainReport {
             mutant: MutantSummary {
                 id: "id".into(),
+                key: String::new(),
                 file: "calc.py".into(),
                 line: 2,
                 operator: "boundary".into(),

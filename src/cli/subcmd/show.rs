@@ -62,6 +62,8 @@ fn print_detail(report: &Report, target: &str) -> Result<()> {
     println!("operator : {}", m.operator.name());
     println!("status   : {}", outcome.status_label());
     println!("id       : {}", m.id);
+    let root = crate::history::resolve_root(&crate::cli::current_project_root());
+    println!("key      : {}", m.relative_key(&root));
     println!("mutation : `{}` → `{}`", m.original, m.replacement);
     if let MutantOutcome::Skipped { filter, .. } = outcome {
         println!("filter   : {filter}");
@@ -94,7 +96,8 @@ pub(crate) struct ShowArgs {
     /// every `run` writes.
     pub(crate) report: Option<std::path::PathBuf>,
 
-    /// Optional mutant selector: 1-based index, or substring of mutant id.
+    /// Optional mutant selector: 1-based index, or mutant id or key (or a
+    /// substring of either).
     /// Omit to print a summary list of survivors.
     pub(crate) target: Option<String>,
 

@@ -96,6 +96,8 @@ $ fermut show 1
 /home/me/proj/src/parser.py:18
 operator : arith-op-swap
 status   : survived
+id       : /home/me/proj/src/parser.py@412:arith-op-swap:*->+
+key      : src/parser.py::scale@52:arith-op-swap:*->+
 …
 -    return n * factor
 +    return n + factor
@@ -136,12 +138,14 @@ Step 4: re-run just that mutant. The mutant fails the tightened test
 
 ```text
 $ fermut run --mutant 1
---mutant 1: src/parser.py@412:arith-op-swap:*->+
+--mutant 1: src/parser.py::scale@52:arith-op-swap:*->+
 …
 src/parser.py:18@412 [arith-op-swap] `*` → `+`  survived → killed
 ```
 
-`--mutant` takes the `show` index, an id, or a glob; `--status survived`
+`--mutant` takes the `show` index, a key, an id, or a glob. The index
+shifts between runs; the key doesn't, so paste the key into a PR comment
+or a ticket. `--status survived`
 re-runs every survivor. The rest of `.fermut/last.json` is kept. See
 [Re-running chosen mutants](../reference/cli/run.md#rerun-mutants).
 

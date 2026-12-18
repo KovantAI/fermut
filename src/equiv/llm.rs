@@ -315,6 +315,7 @@ mod tests {
             line,
             stmt_line: line,
             body_line: 0,
+            key: String::new(),
             site: None,
         }
     }

@@ -8,6 +8,17 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
 
 ## [Unreleased]
 
+### Added
+- Every mutant carries a `key` that survives edits elsewhere in its file:
+  `file::def@offset:op:orig->repl`, the offset counted from its top-level
+  `def`/`class`. `show`, `explain` and `next` print it (relative to the
+  project root), the JSON report, `next`/`explain --format json` and the
+  MCP `fermut_next`/`fermut_list_survivors` tools include it, and every
+  command that takes a mutant id also takes its key. `run --status` and
+  `run --mutant N` select by key, so mutants moved by an edit above them
+  stay selected, and their new verdict replaces the old row in
+  `.fermut/last.json` instead of sitting next to it.
+
 ## [0.9.3] - 2026-12-16
 
 ### Added

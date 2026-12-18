@@ -1974,6 +1974,7 @@ mod tests {
             line: 1,
             stmt_line: 1,
             body_line: 0,
+            key: String::new(),
             site: None,
         }
     }
@@ -2022,6 +2023,7 @@ mod tests {
             line: 2,
             stmt_line: 2,
             body_line: 0,
+            key: String::new(),
             ..mutant_in(tmp.path())
         });
         let recorded = ctx.tests_for_mutant(&m).map(<[String]>::to_vec);

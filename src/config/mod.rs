@@ -235,8 +235,9 @@ pub struct Selection {
     /// `--mutant` selectors: an exact id or def-relative key, a glob over
     /// either, else a substring of either or of `describe()`. Each must match.
     pub selectors: Vec<String>,
-    /// Absolute ids `--status` picked from the last report. One that no longer
-    /// exists (its file changed) is counted and warned about, not an error.
+    /// Keys ([`crate::mutator::Mutant::relative_key`]) `--status` picked from
+    /// the last report. One that no longer exists is counted and warned about,
+    /// not an error.
     pub ids: HashSet<String>,
     /// `--keep-mirror`: leave every mirror the run builds on disk.
     pub keep_mirror: bool,

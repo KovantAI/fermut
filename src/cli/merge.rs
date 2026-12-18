@@ -252,12 +252,14 @@ fn merge_group(inputs: &[PathBuf], expect_shards: Option<u32>) -> Result<Report>
     let mut hashes = Vec::with_capacity(inputs.len());
     let mut durations = Vec::with_capacity(inputs.len());
     let mut coverage = Vec::with_capacity(inputs.len());
+    let mut envs = Vec::with_capacity(inputs.len());
     let reports = inputs.iter().map(|path| -> Result<Vec<MutantOutcome>> {
         let report = crate::report::load(path)?;
         shards.add(path, report.shard)?;
         hashes.push(report.config_hash);
         durations.push(report.duration_ms);
         coverage.push(report.coverage_selection);
+        envs.push(report.env);
         Ok(report.outcomes)
     });
     let outcomes = combine_outcomes(reports)?;
@@ -268,6 +270,8 @@ fn merge_group(inputs: &[PathBuf], expect_shards: Option<u32>) -> Result<Report>
     // than a sum that silently undercounts.
     merged.duration_ms = durations.into_iter().sum();
     merged.coverage_selection = any_coverage(&coverage);
+    // The first shard that recorded one: shards of a run share a setup.
+    merged.env = envs.into_iter().flatten().next();
     Ok(merged)
 }
 
@@ -329,6 +333,7 @@ fn aggregate(groups: Groups, expect_shards: Option<u32>) -> Result<Report> {
     let mut projects = Vec::with_capacity(groups.len());
     let mut durations = Vec::with_capacity(groups.len());
     let mut coverage = Vec::with_capacity(groups.len());
+    let mut env = None;
     for (dir, paths) in groups {
         let report =
             merge_group(&paths, expect_shards).with_context(|| format!("project {dir}"))?;
@@ -346,18 +351,26 @@ fn aggregate(groups: Groups, expect_shards: Option<u32>) -> Result<Report> {
                     m.file.display()
                 )
             })?;
-            // Ids start with the file path; swap it so ids match the file.
+            // Ids and keys start with the file path; swap it so they match the file.
             let old = m.file.display().to_string();
-            m.id = match m.id.strip_prefix(&old) {
-                // `/` on every OS: ids are compared across platforms.
-                Some(rest) => format!("{}{rest}", file.display().to_string().replace('\\', "/")),
-                None => format!("{dir}/{}", m.id),
+            // `/` on every OS: ids are compared across platforms.
+            let new = file.display().to_string().replace('\\', "/");
+            let rebase = |id: &str| match id.strip_prefix(&old) {
+                Some(rest) => format!("{new}{rest}"),
+                None => format!("{dir}/{id}"),
             };
+            m.id = rebase(&m.id);
+            if !m.key.is_empty() {
+                m.key = rebase(&m.key);
+            }
             m.file = file;
             outcomes.push(o);
         }
         durations.push(report.duration_ms);
         coverage.push(report.coverage_selection);
+        if env.is_none() {
+            env = report.env;
+        }
         projects.push(ProjectSummary {
             dir,
             config_hash: report.config_hash,
@@ -374,6 +387,7 @@ fn aggregate(groups: Groups, expect_shards: Option<u32>) -> Result<Report> {
     merged.config_hash = aggregate_hash(&projects);
     merged.duration_ms = durations.into_iter().sum();
     merged.coverage_selection = any_coverage(&coverage);
+    merged.env = env;
     merged.projects = projects;
     Ok(merged)
 }
@@ -536,6 +550,7 @@ mod tests {
             line: 1,
             stmt_line: 1,
             body_line: 0,
+            key: String::new(),
             site: None,
         }
     }
@@ -1064,6 +1079,7 @@ mod tests {
     fn absolute_mutant_paths_are_rerooted_at_the_project_dir() {
         let mut m = mutant("/ci/repo/packages/a/src/x.py@3:op:+->-");
         m.file = PathBuf::from("/ci/repo/packages/a/src/x.py");
+        m.key = "/ci/repo/packages/a/src/x.py::f@1:op:+->-".into();
         let agg = aggregate_merge(vec![(
             "packages/a",
             Report::new(vec![MutantOutcome::killed(m.clone())]),
@@ -1072,6 +1088,7 @@ mod tests {
         let got = agg.outcomes[0].mutant();
         assert_eq!(got.file, Path::new("packages/a/src/x.py"));
         assert_eq!(got.id, "packages/a/src/x.py@3:op:+->-");
+        assert_eq!(got.key, "packages/a/src/x.py::f@1:op:+->-");
 
         let err = aggregate_merge(vec![(
             "packages/b",

@@ -8,6 +8,63 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
 
 ## [Unreleased]
 
+### Added
+- The Claude Code plugin has an opt-in Stop hook (`FERMUT_STOP_HOOK=1`):
+  when Claude finishes a turn with uncommitted Python changes, fermut
+  mutation-tests the changed lines and, if mutants survive, hands Claude
+  the list to write tests for before it stops.
+- The Claude Code plugin asks you before Claude adds a `# fermut: ignore`
+  marker, edits the mutant ledger, or changes a setting that drops mutants
+  or lowers `fail_under` (`FERMUT_GUARD=0` turns this off). New sessions
+  get a one-line summary of the last score. It also adds a
+  `survivor-killer` subagent and `/fermut:check`, `/fermut:pr` and
+  `/fermut:triage` commands.
+- `--diff-only` and `--since` count untracked files (not gitignored) as
+  changed, so a new module is mutated before it's committed.
+- `fermut bug-report` writes one Markdown document for a bug report:
+  version, environment, effective config, `doctor`'s checks, the files in
+  `.fermut/` and the last run's summary.
+- `fermut doctor --format json` prints the checks as JSON.
+- The JSON report (`.fermut/last.json`, `--json`) carries `schema_version`
+  and an `env` block: fermut version and build, OS, command line, runner,
+  the Python the tests ran on and the versions of pytest, coverage and every
+  installed pytest plugin.
+- `fermut --version` names the build: the git commit it was built from
+  (`-dirty` when tracked files had local changes, `unknown` outside a git
+  checkout) and the ruff release the parser and embedded ty are pinned to.
+  `-V` prints the first line only.
+- `fermut badge` writes a Shields endpoint badge (JSON) for the mutation
+  score, from `.fermut/last.json`, `--report` or `--score`. A run that
+  scored nothing shows a grey `N/A`.
+- Every mutant carries a `key` that survives edits elsewhere in its file:
+  `file::def@offset:op:orig->repl`, the offset counted from its top-level
+  `def`/`class`. `show`, `explain` and `next` print it (relative to the
+  project root), the JSON report, `next`/`explain --format json` and the
+  MCP `fermut_next`/`fermut_list_survivors` tools include it, and every
+  command that takes a mutant id also takes its key. `run --status` and
+  `run --mutant N` select by key, so mutants moved by an edit above them
+  stay selected, and their new verdict replaces the old row in
+  `.fermut/last.json` instead of sitting next to it.
+- `fermut show` filters and formats its list: `--status` (repeatable, plus
+  `uncovered` for mutants no test covers), `--file <glob>`, `--op <name>`,
+  and `--format text|json|ids|tsv`. `--format ids` prints one key per line
+  for `fermut run --mutant`.
+- Mutant ledger: `.fermut/ledger.toml` marks mutants by key as
+  `equivalent` or `accepted`, with a reason and optional author, without
+  touching the source. A survived or errored mutant with an entry is
+  reported as `equivalent` (source `ledger:<kind>`) and leaves the score's
+  denominator; the cache keeps the real verdict. Entries whose mutant is
+  gone or now killed are reported as stale. `fermut ledger add <SELECTOR>...
+  --kind --reason [--author]` appends entries from the last report;
+  Commands that read the report (`show`, `next`, `explain`, MCP, …) apply
+  the ledger on load, so edits show without a re-run. `fermut clean` keeps
+  the ledger.
+
+### Changed
+- `fermut show` (and `fermut results`) with no selector now lists every
+  mutant a test could still kill: survived, timeout, error and uncovered,
+  as `mutmut results` does. Before, it listed only survived and timeout.
+
 ### Fixed
 - `--schemata`: a kill from a fork now has to fail the same tests again
   when they re-run with the mutant active; one that doesn't runs the normal way
@@ -15,10 +72,33 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
   share one copy of the project, so a test that briefly writes a file into
   it could break a test running at the same time in another fork (a
   `copytree` of the project) and count as a kill. The docs now say so.
+- A run that was killed part-way (Ctrl+C, out of memory, a CI timeout)
+  lost every verdict it had, because the cache was written only at the
+  end. Each verdict is now also appended to `.fermut/cache.journal` as it
+  lands, and the next run picks them up, so rerunning the same command
+  resumes where the killed run stopped.
+- `fermut run m.py` on a module at the project root looked for tests in
+  `m.py/tests` and failed the baseline; `fermut run pkg` on a package
+  without its own `tests/` did the same with `pkg/tests`. With no `tests`
+  configured, fermut now looks beside a file target, then falls back to the
+  project root's `tests/`. `fermut coverage` uses the same default.
 
 ## [0.9.3] - 2026-12-16
 
 ### Added
+- `fermut run --mutant <SEL>` re-runs only the chosen mutants: an id, a
+  def-relative id, a glob, a substring, or `N` for the N-th outcome in
+  `last.json`. `--status survived` (or any status) re-runs every mutant the
+  last run left in that state. Selected mutants skip the cache lookup, their
+  verdicts are spliced into `.fermut/last.json` (the rest is kept), no
+  history is recorded, and the output shows each changed verdict
+  (`survived → killed`). `--repeat N` runs the selection N times and records
+  a mutant whose verdict changes as `error`, exiting 1. MCP `fermut_run`
+  takes the same selectors as `mutants`; `explain` and `next` suggest the
+  command after a kill hint. With coverage, the baseline runs only the tests
+  covering the selection (typer, one mutant: 146 → 4 s). The run logs each
+  mutant's test command and environment; `--keep-mirror` keeps fermut's copy
+  of the project to rerun it by hand.
 - The JSON report records `coverage_selection`: whether the run loaded
   per-test coverage. `merge` sets it when any input did.
 - `fermut score` (and MCP `fermut_score`) report `scored`, the mutants the

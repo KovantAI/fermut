@@ -18,6 +18,16 @@
 //! Stored at `.fermut/cache.json` under the source root by default; one JSON
 //! file, atomic write on save.
 //!
+//! ## Journal
+//!
+//! `cache.json` is rewritten only at the end of a run, so a run that is
+//! killed (Ctrl+C, OOM, a CI job timeout) would lose every verdict. The
+//! engine's cache ([`Cache::load`]) therefore also appends each insert and
+//! removal as one JSON line to `cache.journal` beside it, as it happens.
+//! Loading replays the journal over `cache.json` (entries verified like any
+//! other; a torn last line from a kill is skipped), and a successful
+//! [`Cache::save`] empties it.
+//!
 //! ## Killer-keyed hits
 //!
 //! A `Killed` entry whose killing test `T` is known also stores a
@@ -45,6 +55,8 @@
 //! base) and last run's skip may no longer apply.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::fs::File;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
@@ -180,6 +192,28 @@ pub struct Cache {
     /// are all cached can narrow without running the baseline (#54).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     deselection: Option<SavedDeselection>,
+    /// Open `cache.journal`, appended on every insert/remove (see the module
+    /// docs). `None` when no journal was opened or a write to it failed.
+    #[serde(skip)]
+    journal: Option<File>,
+}
+
+/// One journal line: an entry inserted under `id`, or `id` removed (`null`).
+#[derive(Serialize)]
+struct JournalOut<'a> {
+    id: &'a str,
+    entry: Option<&'a CacheEntry>,
+}
+
+#[derive(Deserialize)]
+struct JournalIn {
+    id: String,
+    entry: Option<CacheEntry>,
+}
+
+/// `cache.json` → `cache.journal`.
+pub fn journal_path(cache_path: &Path) -> PathBuf {
+    cache_path.with_extension("journal")
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -372,8 +406,82 @@ fn verify_entry(key: &[u8], mutant_id: &str, entry: &CacheEntry) -> bool {
 }
 
 impl Cache {
+    /// Load for a run: like [`Cache::load_with_key`] with `FERMUT_CACHE_KEY`,
+    /// then journal every change made from here on (see the module docs).
     pub fn load(path: &Path) -> Self {
-        Self::load_with_key(path, cache_key_from_env())
+        let mut cache = Self::load_with_key(path, cache_key_from_env());
+        cache.open_journal(path);
+        cache
+    }
+
+    /// Append from now on to `path`'s journal. A journal that can't be
+    /// opened only costs crash safety, so it warns and carries on.
+    pub(crate) fn open_journal(&mut self, path: &Path) {
+        let jpath = journal_path(path);
+        let opened = jpath
+            .parent()
+            .map_or(Ok(()), std::fs::create_dir_all)
+            .and_then(|()| File::options().create(true).append(true).open(&jpath));
+        match opened {
+            Ok(f) => self.journal = Some(f),
+            Err(e) => {
+                warn!(path = %jpath.display(), error = %e, "cache: can't open journal; an interrupted run will lose its verdicts");
+            }
+        }
+    }
+
+    /// Append one change to the journal, if one is open.
+    fn journal(&mut self, id: &str, entry: Option<&CacheEntry>) {
+        let Some(f) = self.journal.as_mut() else {
+            return;
+        };
+        let written = serde_json::to_vec(&JournalOut { id, entry })
+            .map_err(std::io::Error::from)
+            .and_then(|mut line| {
+                line.push(b'\n');
+                // One write per line: with O_APPEND a kill leaves at most a
+                // torn last line, which replay skips.
+                f.write_all(&line)
+            });
+        if let Err(e) = written {
+            warn!(error = %e, "cache: journal write failed; journaling off for this run");
+            self.journal = None;
+        }
+    }
+
+    /// Fold `path`'s journal into `entries`, in order. Entries that fail the
+    /// MAC (when a key is set) are dropped; unparsable lines are skipped.
+    /// Returns how many entries failed the MAC.
+    fn replay_journal(&mut self, path: &Path, key: Option<&[u8]>) -> usize {
+        let jpath = journal_path(path);
+        let Ok(raw) = std::fs::read_to_string(&jpath) else {
+            return 0;
+        };
+        let (mut replayed, mut torn, mut dropped) = (0usize, 0usize, 0usize);
+        for line in raw.lines().filter(|l| !l.trim().is_empty()) {
+            let Ok(JournalIn { id, entry }) = serde_json::from_str::<JournalIn>(line) else {
+                torn += 1;
+                continue;
+            };
+            match entry {
+                Some(e) if key.is_some_and(|k| !verify_entry(k, &id, &e)) => dropped += 1,
+                Some(e) => {
+                    self.entries.insert(id, e);
+                    replayed += 1;
+                }
+                None => {
+                    self.entries.remove(&id);
+                    replayed += 1;
+                }
+            }
+        }
+        if replayed > 0 {
+            tracing::info!(path = %jpath.display(), replayed, "cache: recovered verdicts from an interrupted run");
+        }
+        if torn > 0 {
+            warn!(path = %jpath.display(), skipped = torn, "cache: skipped unreadable journal lines");
+        }
+        dropped
     }
 
     /// Load with an explicit key. Pass `None` to disable signing &
@@ -382,10 +490,11 @@ impl Cache {
     /// tests that need to avoid touching the process-global env var.
     pub fn load_with_key(path: &Path, key: Option<Vec<u8>>) -> Self {
         let mut cache: Self = load_or_quarantine(path);
+        let journal_dropped = cache.replay_journal(path, key.as_deref());
         if let Some(ref k) = key {
             let before = cache.entries.len();
             cache.entries.retain(|id, entry| verify_entry(k, id, entry));
-            let dropped = before - cache.entries.len();
+            let dropped = before - cache.entries.len() + journal_dropped;
             cache.dropped_on_load = dropped;
             if dropped > 0 {
                 warn!(
@@ -446,9 +555,26 @@ impl Cache {
         self.entries.len()
     }
 
+    /// Write `cache.json`, then empty the journal: everything in it is now in
+    /// the file. A kill between the two only replays entries already saved.
     pub fn save(&self, path: &Path) -> Result<()> {
         let raw = serde_json::to_string_pretty(self).context("serializing cache")?;
-        atomic_write(path, raw)
+        atomic_write(path, raw)?;
+        match &self.journal {
+            // Truncate through a fresh write handle: Windows' append-only
+            // handle lacks FILE_WRITE_DATA, so `set_len` on it is denied.
+            // Appends through ours keep landing at the (new) end.
+            Some(_) => {
+                File::create(journal_path(path)).context("emptying cache journal")?;
+            }
+            None => match std::fs::remove_file(journal_path(path)) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                    return Err(e).context("removing cache journal");
+                }
+                _ => {}
+            },
+        }
+        Ok(())
     }
 
     #[cfg(test)]
@@ -554,6 +680,7 @@ impl Cache {
     /// reproduce).
     pub fn remove(&mut self, mutant_id: &str) {
         self.entries.remove(mutant_id);
+        self.journal(mutant_id, None);
     }
 
     #[cfg(test)]
@@ -619,6 +746,7 @@ impl Cache {
                 }
             }
         }
+        self.journal(&mutant_id, Some(&entry));
         self.entries.insert(mutant_id, entry);
     }
 }
@@ -660,8 +788,119 @@ mod tests {
             line: 1,
             stmt_line: 1,
             body_line: 0,
+            key: String::new(),
             site: None,
         }
+    }
+
+    /// A run's cache: loaded under `key`, journaling to `path`'s journal.
+    fn journaled(path: &Path, key: Option<&[u8]>) -> Cache {
+        let mut c = Cache::load_with_key(path, key.map(<[u8]>::to_vec));
+        c.open_journal(path);
+        c
+    }
+
+    fn insert_killed(c: &mut Cache, id: &str) {
+        c.insert(
+            id.into(),
+            "h".into(),
+            "s".into(),
+            MutantOutcome::killed(make_mutant(id)),
+        );
+    }
+
+    #[test]
+    fn journal_recovers_verdicts_of_a_run_that_never_saved() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join(".fermut/cache.json");
+        let mut c = journaled(&path, None);
+        insert_killed(&mut c, "a");
+        insert_killed(&mut c, "b");
+        c.remove("b");
+        drop(c); // killed mid-run: no save
+        assert!(!path.exists());
+        let back = Cache::load_with_key(&path, None);
+        assert!(back.lookup("a", "h", "s").is_some());
+        assert!(back.lookup("b", "h", "s").is_none(), "removal replays too");
+    }
+
+    #[test]
+    fn journal_skips_a_torn_last_line() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("cache.json");
+        let mut c = journaled(&path, None);
+        insert_killed(&mut c, "a");
+        drop(c);
+        let mut f = File::options()
+            .append(true)
+            .open(journal_path(&path))
+            .unwrap();
+        f.write_all(br#"{"id":"b","entry":{"file_h"#).unwrap();
+        let back = Cache::load_with_key(&path, None);
+        assert!(back.lookup("a", "h", "s").is_some());
+        assert_eq!(back.len(), 1);
+    }
+
+    #[test]
+    fn save_empties_the_journal_and_later_writes_still_land() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("cache.json");
+        let mut c = journaled(&path, None);
+        insert_killed(&mut c, "a");
+        c.save(&path).unwrap();
+        assert_eq!(std::fs::read(journal_path(&path)).unwrap().len(), 0);
+        // A watch loop keeps the handle: writes after the save still journal.
+        insert_killed(&mut c, "b");
+        drop(c);
+        let back = Cache::load_with_key(&path, None);
+        assert!(back.lookup("a", "h", "s").is_some());
+        assert!(back.lookup("b", "h", "s").is_some());
+        // A save without a journal handle removes the replayed journal.
+        back.save(&path).unwrap();
+        assert!(!journal_path(&path).exists());
+    }
+
+    #[test]
+    fn journal_entries_are_verified_like_saved_ones() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("cache.json");
+        let mut c = journaled(&path, Some(b"k1"));
+        insert_killed(&mut c, "a");
+        drop(c);
+        // A forged line: signed under another key.
+        let mut forger = journaled(&path, Some(b"k2"));
+        insert_killed(&mut forger, "b");
+        drop(forger);
+        let back = Cache::load_with_key(&path, Some(b"k1".to_vec()));
+        assert!(back.lookup("a", "h", "s").is_some());
+        assert!(back.lookup("b", "h", "s").is_none());
+        assert_eq!(back.dropped_on_load(), 1);
+    }
+
+    #[test]
+    fn journal_failures_only_cost_crash_safety() {
+        let tmp = tempfile::tempdir().unwrap();
+        // Parent is a file: the journal can't be opened, inserts still work.
+        let blocker = tmp.path().join("blocker");
+        std::fs::write(&blocker, "").unwrap();
+        let mut c = journaled(&blocker.join("cache.json"), None);
+        assert!(c.journal.is_none());
+        insert_killed(&mut c, "a");
+        assert_eq!(c.len(), 1);
+
+        // A write that fails turns journaling off.
+        let ro = tmp.path().join("ro.journal");
+        std::fs::write(&ro, "").unwrap();
+        c.journal = Some(File::open(&ro).unwrap());
+        insert_killed(&mut c, "b");
+        assert!(c.journal.is_none());
+        assert_eq!(c.len(), 2);
+
+        // A journal path that can't be removed fails the save.
+        let path = tmp.path().join("cache.json");
+        std::fs::create_dir(journal_path(&path)).unwrap();
+        let err = c.save(&path).unwrap_err();
+        assert!(format!("{err:#}").contains("removing cache journal"));
     }
 
     #[test]

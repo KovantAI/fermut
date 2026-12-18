@@ -37,10 +37,37 @@ use subcmd::{
     trend::{trend, TrendGroupBy, TrendScale},
 };
 
+/// `--version`: semver + git SHA, then the pinned ruff tag (build.rs).
+/// `-V` prints the first line only.
+pub(crate) const LONG_VERSION: &str = concat!(
+    env!("CARGO_PKG_VERSION"),
+    " (",
+    env!("FERMUT_GIT_SHA"),
+    ")\nruff parser: ",
+    env!("FERMUT_RUFF_TAG"),
+    "\nembedded ty: ",
+    embedded_ty!(),
+);
+
+#[cfg(feature = "embedded-ty")]
+macro_rules! embedded_ty {
+    () => {
+        env!("FERMUT_RUFF_TAG")
+    };
+}
+#[cfg(not(feature = "embedded-ty"))]
+macro_rules! embedded_ty {
+    () => {
+        "off (subprocess ty only)"
+    };
+}
+use embedded_ty;
+
 #[derive(Parser, Debug)]
 #[command(
     name = "fermut",
-    version,
+    version = concat!(env!("CARGO_PKG_VERSION"), " (", env!("FERMUT_GIT_SHA"), ")"),
+    long_version = LONG_VERSION,
     about = "Rust-powered, ty-aware mutation testing for Python"
 )]
 pub struct Cli {
@@ -163,7 +190,8 @@ pub(crate) struct FilterArgs {
 /// the variant because the `run` arm consumes them directly.
 #[derive(Args, Debug, Default)]
 pub(crate) struct RunConfigArgs {
-    /// Test directory passed to pytest. Defaults to `<path>/tests`.
+    /// Test directory passed to pytest. Defaults to `<path>/tests` (beside a
+    /// file `<path>`), else the project root's `tests/`.
     #[arg(long)]
     pub tests: Option<PathBuf>,
 
@@ -479,6 +507,11 @@ enum Cmd {
     /// `dominator_score` to its JSON summary from that file.
     Subsume(subcmd::subsume::SubsumeArgs),
 
+    /// Edit the mutant ledger (`.fermut/ledger.toml`): mark mutants
+    /// equivalent or accepted by key, keeping them out of the score without
+    /// touching the source.
+    Ledger(subcmd::ledger::LedgerArgs),
+
     /// Enumerate mutations without running tests.
     ///
     /// By default the same pre-test filters as `run` apply (ty type-check,
@@ -525,6 +558,26 @@ enum Cmd {
     /// default format. The `regressed` flag is true when the score dropped
     /// or a previously-killed mutant came back.
     Score(subcmd::score::ScoreArgs),
+
+    /// Write a Shields endpoint badge (JSON) for the mutation score.
+    ///
+    /// Reads the score from `.fermut/last.json` (or `--report`), or takes
+    /// it from `--score`. Colour: brightgreen ≥90, green ≥80, yellow ≥70,
+    /// red below; a run that scored nothing shows a grey `N/A`.
+    Badge(subcmd::badge::BadgeArgs),
+
+    /// Write a diagnostic report to attach to a bug report.
+    ///
+    /// One Markdown document: `--version`, the environment (Python, test
+    /// packages), the effective config, `doctor`'s checks, the files in
+    /// `.fermut/` and the last run's summary. It holds paths and command
+    /// lines: read it before posting.
+    BugReport(subcmd::bug_report::BugReportArgs),
+
+    /// Entry points for editor/agent hooks (the Claude Code plugin's Stop
+    /// hook). Not for direct use.
+    #[command(hide = true, subcommand)]
+    Hook(subcmd::hook::HookCmd),
 
     /// Generate a self-contained HTML dashboard combining the trend log
     /// with the latest run's survivor drill-down. The page is a single
@@ -781,6 +834,9 @@ impl Cli {
             Cmd::Completions(args) => subcmd::completions::run(args, Cli::command()),
             Cmd::Trend(args) => trend(args.into()),
             Cmd::Score(args) => score(args),
+            Cmd::Badge(args) => subcmd::badge::run(args),
+            Cmd::BugReport(args) => subcmd::bug_report::run(args),
+            Cmd::Hook(cmd) => subcmd::hook::run(cmd),
             Cmd::Dashboard(args) => dashboard(args),
             Cmd::Doctor(args) => doctor(args),
             Cmd::Baseline(args) => baseline(args),
@@ -794,6 +850,7 @@ impl Cli {
             Cmd::List(args) => subcmd::list::run(args),
             Cmd::Hom(args) => subcmd::hom::run(args),
             Cmd::Subsume(args) => subcmd::subsume::run(args),
+            Cmd::Ledger(args) => subcmd::ledger::run(args),
         }
     }
 }
@@ -801,6 +858,15 @@ impl Cli {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn long_version_names_ruff_pin() {
+        // build.rs parses the tag out of Cargo.toml; a reformatted
+        // dependency line would silently print "unknown".
+        assert!(LONG_VERSION.starts_with(env!("CARGO_PKG_VERSION")));
+        assert_ne!(env!("FERMUT_RUFF_TAG"), "unknown");
+        assert!(LONG_VERSION.contains(&format!("ruff parser: {}", env!("FERMUT_RUFF_TAG"))));
+    }
 
     #[test]
     fn report_positional_falls_back_to_last_json() {

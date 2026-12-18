@@ -55,7 +55,11 @@ costs that file's runtime, not a full-suite sweep.
 fermut coverage && fermut run src/ --tests tests/
 ```
 
-That single pair is the test→coverage→mutate cycle. The full manual
+That single pair is the test→coverage→mutate cycle. To check one
+survivor after writing its test, skip the full run:
+`fermut coverage && fermut run --mutant '<key>'` re-runs just that mutant
+and prints `survived → killed` when the test works (see
+[Re-running chosen mutants](../reference/cli/run.md#rerun-mutants)). The full manual
 pytest-cov recipe, the `.coverage`-vs-`coverage.json` tradeoff, and
 the context-flag gotchas live in **[Coverage](coverage.md)**.
 

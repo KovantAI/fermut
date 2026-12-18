@@ -58,7 +58,9 @@ sqlite DB lives in two places for fermut:
 
 Practical consequence: if your cosmic-ray workflow involved resuming
 a partial session after a crash, the fermut analogue is "rerun the
-same command — the cache absorbs the already-tested mutants."
+same command — the cache absorbs the already-tested mutants." That
+holds for a killed or crashed run too: each verdict is journaled as it
+lands (see [Caching](../concepts/caching.md#interrupted-runs)).
 
 ## Config
 

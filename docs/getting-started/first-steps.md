@@ -264,8 +264,10 @@ For everything else, see the
 ## 3. Inspect survivors
 
 ```sh
-fermut show                          # list survivors of the last run (default)
+fermut show                          # list what the last run didn't kill (default)
+fermut show --status survived        # list survivors only
 fermut show --all                    # list every outcome
+fermut show --format ids             # one key per line, for `fermut run --mutant`
 fermut show 42                       # detail view for outcome #42
 fermut show my-mutant                # match by substring of mutant id
 fermut show baseline.json 42         # read a saved --json report instead

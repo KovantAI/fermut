@@ -15,8 +15,9 @@ unkillable cases, see
 
 The detail view from `fermut show` is the unit of triage:
 
-`fermut show report.json` lists survived and timed-out outcomes with
-their index (`--all` lists every outcome); pass an index (or a mutant
+`fermut show report.json` lists every outcome a test could still kill
+(survived, timeout, error, uncovered) with its index (`--all` lists every
+outcome, `--status survived` only survivors); pass an index (or a mutant
 id) to see one. The index counts all outcomes, not just survivors:
 
 ```sh
@@ -96,6 +97,8 @@ $ fermut show 1
 /home/me/proj/src/parser.py:18
 operator : arith-op-swap
 status   : survived
+id       : /home/me/proj/src/parser.py@412:arith-op-swap:*->+
+key      : src/parser.py::scale@52:arith-op-swap:*->+
 …
 -    return n * factor
 +    return n + factor
@@ -131,8 +134,21 @@ def test_scale_multiplies():
     assert scale(4, 5) == 20
 ```
 
-Step 4: re-run. The mutant fails the tightened test (`2 + 3 == 6`
-is False) → killed.
+Step 4: re-run just that mutant. The mutant fails the tightened test
+(`2 + 3 == 6` is False) → killed:
+
+```text
+$ fermut run --mutant 1
+--mutant 1: src/parser.py::scale@52:arith-op-swap:*->+
+…
+src/parser.py:18@412 [arith-op-swap] `*` → `+`  survived → killed
+```
+
+`--mutant` takes the `show` index, a key, an id, or a glob. The index
+shifts between runs; the key doesn't, so paste the key into a PR comment
+or a ticket. `--status survived`
+re-runs every survivor. The rest of `.fermut/last.json` is kept. See
+[Re-running chosen mutants](../reference/cli/run.md#rerun-mutants).
 
 The lesson: surviving mutants usually point at one of three things —
 *missing input case* (boundary not tested), *weak assertion*
@@ -173,8 +189,8 @@ suite genuinely doesn't exercise.
 
 ## Surviving outcomes that aren't `SURVIVED`
 
-`fermut show --all` reports three outcomes you might mistake for "needs a
-test" (plain `fermut show` lists only `SURVIVED` and `TIMEOUT`):
+`fermut show` reports outcomes you might mistake for "needs a
+test" (`fermut show --status survived` lists only `SURVIVED`):
 
 - **`ERROR`** — pytest crashed before producing a verdict. Not a
   test gap; usually a test-suite side effect on the source tree.
@@ -183,8 +199,9 @@ test" (plain `fermut show` lists only `SURVIVED` and `TIMEOUT`):
   `3 × baseline + 5 s` (capped at an explicit `--timeout`) by default. Counts as
   killed for scoring. Worth investigating if the mutant introduced
   an infinite loop in code that *could* be reached at runtime.
-- **`SKIPPED`** — a filter dropped the mutant. Not a survivor at
-  all; nothing to triage.
+- **`SKIPPED`** — a filter dropped the mutant. The default list shows
+  only the coverage filter's skips (`--status uncovered`): no test runs
+  that line, so the gap is a missing test, not a weak one.
 
 Only triage rows with status `SURVIVED`.
 

@@ -9,7 +9,7 @@ fermut run [PATH] [flags...]
 | Flag                        | Default                          | Effect                                                              |
 |-----------------------------|----------------------------------|---------------------------------------------------------------------|
 | `PATH`                      | config `source_root`, else `.`   | Python source root.                                                 |
-| `--tests <dir>`             | `<PATH>/tests`                   | Test directory.                                                     |
+| `--tests <dir>`             | `<PATH>/tests`                   | Test directory. A file `PATH` looks beside the file; if that `tests/` is missing, the project root's `tests/` is used. |
 | `--jobs <n>`                | num CPUs                         | Parallel workers (one mutant per worker at a time).                  |
 | `--timeout <s>`             | `30`                             | Per-mutant test timeout.                                            |
 | `--no-ty-filter`            | off                              | Skip the ty pre-filter.                                             |
@@ -27,6 +27,10 @@ fermut run [PATH] [flags...]
 | `--sample-seed <N>`         | `0`                              | Seed for `--sample` selection.                                       |
 | `--shard <i/n>`             | off                              | Distributed exec: process only the i-th of n disjoint slices.        |
 | `--mutants-from <report>`   | off                              | Leftover wave: test only the mutants a (merged) report left unresolved (`time-budget` skips). See [Leftover waves](#leftover-waves-mutants-from). |
+| `--mutant <sel>`            | off                              | Test only the mutants this selects (repeatable): id, def-relative id, glob, substring, or `N` = the N-th outcome in `last.json`. See [Re-running chosen mutants](#rerun-mutants). |
+| `--status <status>`         | off                              | Re-run every mutant `last.json` recorded with this status (`survived`, `killed`, `timeout`, `error`, `skipped`, `equivalent`; repeatable). See [Re-running chosen mutants](#rerun-mutants). |
+| `--repeat <N>`              | `1`                              | Run the `--mutant`/`--status` selection N times; a mutant whose verdict changes is recorded as `error` and the run exits 1. Doesn't write the cache. |
+| `--keep-mirror`             | off                              | Keep fermut's copies of the project that the `--mutant`/`--status` selection ran in, instead of deleting them, and print their paths. See [Re-running chosen mutants](#rerun-mutants). |
 | `--runner pytest\|rstest\|unittest` | `pytest`                 | Pick the Python test runner. `rstest` is a pytest-CLI-compatible drop-in. |
 | `--python <PATH>`           | auto-discover                    | Interpreter (path) or virtualenv (dir) to run the tests with (pytest, rstest or unittest) — fermut launches the runner through that interpreter, no PATH reliance. Omitted → auto-discovers an active venv / nearby `.venv`; else pytest/rstest fall back to the bare executable on PATH and unittest to `python3`/`python`. See [Choosing the interpreter](#python-interpreter). |
 | `--isolation auto\|copy\|hardlink\|reflink` | `auto` | How worker mirrors are populated. See [Isolation](run-isolation.md). |
@@ -44,8 +48,8 @@ fermut run [PATH] [flags...]
 | `--operators <profile>`     | `minimal`                        | Compare / `and`-`or` operator set: `minimal`, `classic`, `full`. See [Operator profiles](../operators/profiles.md). |
 | `--ops <list>`              | all                              | Allowlist operators.                                                  |
 | `--skip-ops <list>`         | none                             | Denylist operators (wins over `--ops`).                                |
-| `--diff-only [base]`        | off                              | Restrict to lines changed vs base ref (default `main`).               |
-| `--since <SPEC>`            | off                              | Restrict to lines touched since commit or date. See [Incremental runs](#incremental-runs-since). |
+| `--diff-only [base]`        | off                              | Restrict to lines changed vs base ref (default `main`), uncommitted edits included. Untracked files (not gitignored) count as changed throughout. |
+| `--since <SPEC>`            | off                              | Restrict to lines touched since commit or date; untracked files (not gitignored) count as changed throughout. See [Incremental runs](#incremental-runs-since). |
 | `--no-diff-only`            | off                              | Override `diff_only`/`since` from config — force full sweep. Mutually exclusive with `--diff-only` and `--since`. |
 | `--coverage [path]`         | flag absent: auto-discover `.coverage`; bare `--coverage`: `coverage.json` | Per-mutant test selection from coverage contexts. Accepts a `.coverage` SQLite DB or a `coverage.json` export (format sniffed). Auto-discovery of `.coverage` at the project root happens only when the flag is absent; a bare `--coverage` with no path means `coverage.json`. See [Coverage](#coverage-integration). |
 | `--no-coverage`             | off                              | Override `coverage` from config — disable coverage filtering for this run. Mutually exclusive with `--coverage`. |
@@ -351,6 +355,69 @@ other mutant is a `shard` placeholder in its report, so merge fills the
 gaps from it. It combines with `--shard i/n` to split a large wave across
 jobs. It doesn't change the `config_hash` merge checks, so the wave merges
 with the shards' reports.
+
+## Re-running chosen mutants (`--mutant`, `--status`) { #rerun-mutants }
+
+"I wrote a test: did it kill that mutant?" Re-run just that mutant:
+
+```sh
+fermut run --mutant 'src/m.py::scale@12:arith-op-swap:*->+'  # a key from show/explain/next
+fermut run --mutant 'src/m.py::scale@*'                      # a glob over keys
+fermut run --mutant 3                                    # the 3rd outcome in last.json
+fermut run --status survived                             # every survivor of the last run
+```
+
+A selector matches the mutants generated this run, so it works on a fresh
+checkout. It is an exact key (`src/m.py::scale@12:arith-op-swap:*->+`,
+printed by `show`, `explain` and `next`; it survives edits elsewhere in the
+file) or id, each absolute or relative to the project root, a glob (`*`,
+`?`, `[...]`) over either, else a substring of either or of the printed row. A selector that matches
+nothing is an error listing the closest keys. `--mutant` and `--status`
+combine (union). `--status` matches by key, so an edit elsewhere in the file keeps its
+mutants selected; one whose own function changed no longer exists, and
+fermut counts those and carries on.
+
+What changes in a selected run:
+
+- Every other mutant is `skipped` (filter `unselected`). The other filters
+  still apply, so a selected mutant ty or coverage rejects shows why.
+- The selected mutants always run: no cache lookup. Their verdicts are still
+  written to the cache. For the cached path, run `fermut run <file>`.
+- No history is recorded, and `--trend`/`--fail-on-regression` are refused
+  (as are `--watch`, `--shard`, `--mutants-from`, `--sample`,
+  `--record-kill-sets` and `--only-dominators`).
+- `.fermut/last.json` keeps the rest of the last run: each re-run mutant's
+  verdict replaces the old one. When the last report scored a different
+  universe (other ops, profile or scope), or there is none, it holds only
+  the re-run mutants and fermut says so.
+- `--json`, `--junit`, `--html` and `--markdown` get this run's report: the
+  selection only.
+- The human output lists each selected mutant with its verdict, and the
+  previous one when it changed: `… [arith-op-swap] `*` → `+`  survived → killed`.
+- With coverage, the baseline runs only the tests that cover the selected
+  mutants, not the whole suite: a red test elsewhere doesn't stop the run.
+  A kill by a red selected test is still caught: every kill is re-run with
+  no mutant and scored `error` if the tests fail anyway. Without coverage,
+  or when a selected mutant has no covering test, the whole suite runs.
+
+`--repeat N` runs the selection N times and prints a tally per mutant
+(`killed 9/10, survived 1/10  ← flaky`). A mutant keeps its verdict only
+when all N runs agree; otherwise it is recorded as `error`
+(`verdict flipped across 10 runs: killed 9, survived 1`) and the run exits
+1, so a repro script can loop on it.
+
+To check a kill by hand, the run logs each selected mutant's test command:
+the arguments, working directory, and the environment fermut sets on top
+of yours (`PYTHONPATH`, `PYTHONHASHSEED`, the private `HOME`, …; a leading
+`-` marks a variable it removes). Under schemata it logs the template's
+command once, then the tests each fork ran and its `FM_ACTIVE` index.
+`--keep-mirror` leaves the copies of the project on disk and prints their
+paths (`kept mirror: …`): each holds the project in `project/`, the private
+home in `h/` and pytest's temp root in `t/`. The mutant's patch is already
+reverted, and files a test changed are restored; the copy is the tree the
+tests ran in. Every copy the run made is kept: the baseline's, one per
+worker, and the schemata template's (which holds the schematized sources).
+Delete them when done.
 
 ## CLI overrides vs config
 

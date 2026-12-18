@@ -1,0 +1,35 @@
+# `fermut ledger`
+
+Mark mutants as **equivalent** (no test can tell them apart) or
+**accepted** (a real gap you chose not to test) in `.fermut/ledger.toml`,
+without touching the source. They show as `equivalent` with source
+`ledger:<kind>` and leave the score: at once in every command that reads
+the report (`show`, `next`, `explain`, `suggest`, `autofix`, `dashboard`,
+`merge`, MCP), and in the history (`fermut score`, `trend`, gates) from the
+next `fermut run`.
+See [Equivalent mutants](../../guides/equivalent-mutants.md#without-touching-the-source-fermutledgertoml)
+for the ledger format and how stale entries are reported.
+
+```sh
+fermut ledger add <SELECTOR>... --kind equivalent|accepted --reason <TEXT> [--author <NAME>]
+```
+
+| Flag              | Effect                                                                         |
+|-------------------|--------------------------------------------------------------------------------|
+| `<SELECTOR>...`   | Mutants from the report: 1-based index, id or key, or a unique substring (as in `fermut show`). Stored by key. |
+| `--kind`          | `equivalent` or `accepted` (required).                                         |
+| `--reason <TEXT>` | Why (required). Shown by `fermut show`.                                        |
+| `--author <NAME>` | Who decided.                                                                   |
+| `--report <PATH>` | Report to resolve selectors in. Default `.fermut/last.json`.                   |
+
+Only survived or errored mutants can be added; a key already in the ledger
+is refused. Entries are appended, so comments you wrote are kept.
+
+Baseline every current survivor of a legacy codebase, then let the gate
+catch new ones:
+
+```sh
+fermut show --format ids | xargs fermut ledger add --kind accepted --reason "legacy baseline"
+```
+
+Commit `.fermut/ledger.toml` so the team shares it. `fermut clean` keeps it.

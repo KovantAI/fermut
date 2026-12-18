@@ -9,7 +9,7 @@ pub mod file;
 pub mod loader;
 
 use std::collections::HashSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use serde::Deserialize;
@@ -105,6 +105,9 @@ pub struct Config {
     /// Dominator store written by `fermut subsume` (`.fermut/dominators.json`).
     /// Read after a run to add `dominator_score` to the summary while fresh.
     pub dominators_path: PathBuf,
+    /// Mutant ledger (`.fermut/ledger.toml`), applied to the outcomes after
+    /// the run; see [`crate::ledger`].
+    pub ledger_path: PathBuf,
     /// When true, each `fermut run` appends a summary line to `history_path`.
     /// Disable with `--no-history` or `history = false` in the config file.
     pub history: bool,
@@ -115,6 +118,10 @@ pub struct Config {
     /// `--mutants-from`: a (merged) report whose unresolved mutants
     /// (`shard`/`time-budget` placeholders) are the only ones this run tests.
     pub mutants_from: Option<PathBuf>,
+    /// `fermut run --mutant`/`--status`: test only these mutants; every other
+    /// one is skipped as `unselected`. Selected mutants bypass the cache lookup
+    /// (an explicit re-run must run) and the run records no history.
+    pub select: Option<Selection>,
     pub runner: RunnerKind,
     /// Resolved Python interpreter to run pytest with (`<python> -m pytest`),
     /// or `None` to spawn a bare `pytest` from `PATH`. Set via `--python` /
@@ -224,6 +231,21 @@ pub struct Config {
 
 /// [`Config::max_memory`]: how big a mutant's process may grow before it
 /// fails with `MemoryError` (scored killed).
+/// The mutants a `--mutant`/`--status` run tests. Resolved against the
+/// mutants generated this run (see [`crate::filter::select::resolve`]).
+#[derive(Debug, Clone, Default)]
+pub struct Selection {
+    /// `--mutant` selectors: an exact id or def-relative key, a glob over
+    /// either, else a substring of either or of `describe()`. Each must match.
+    pub selectors: Vec<String>,
+    /// Keys ([`crate::mutator::Mutant::relative_key`]) `--status` picked from
+    /// the last report. One that no longer exists is counted and warned about,
+    /// not an error.
+    pub ids: HashSet<String>,
+    /// `--keep-mirror`: leave every mirror the run builds on disk.
+    pub keep_mirror: bool,
+}
+
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Default)]
 pub enum MemoryCap {
     /// Sized from the baseline's peak RSS; off when fermut ran no baseline.
@@ -354,11 +376,30 @@ impl std::fmt::Display for IsolationMode {
     }
 }
 
+/// Tests dir when none is configured: `tests/` next to the mutation target
+/// (beside a file target, inside a dir target), else the project root's
+/// `tests/`. Falls back to the first candidate so error messages name it.
+pub fn default_tests_dir(source_root: &Path) -> PathBuf {
+    let base = if source_root.is_file() {
+        source_root.parent().unwrap_or(source_root)
+    } else {
+        source_root
+    };
+    let near = base.join("tests");
+    if near.is_dir() {
+        return near;
+    }
+    crate::runner::find_project_root(base)
+        .map(|root| root.join("tests"))
+        .filter(|t| t.is_dir())
+        .unwrap_or(near)
+}
+
 impl Config {
     pub fn tests_path(&self) -> PathBuf {
         self.tests
             .clone()
-            .unwrap_or_else(|| self.source_root.join("tests"))
+            .unwrap_or_else(|| default_tests_dir(&self.source_root))
     }
 
     /// The most a mutant run may take, extension included: an explicit
@@ -376,6 +417,23 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn default_tests_dir_prefers_near_then_project_root() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        std::fs::write(root.join("pyproject.toml"), "").unwrap();
+        std::fs::write(root.join("m.py"), "").unwrap();
+        std::fs::create_dir_all(root.join("pkg/tests")).unwrap();
+        std::fs::create_dir_all(root.join("lib")).unwrap();
+        std::fs::create_dir(root.join("tests")).unwrap();
+        // File target: tests/ beside it, not `m.py/tests`.
+        assert_eq!(default_tests_dir(&root.join("m.py")), root.join("tests"));
+        // Dir target with its own tests/ keeps it.
+        assert_eq!(default_tests_dir(&root.join("pkg")), root.join("pkg/tests"));
+        // Dir target without one falls back to the project root's.
+        assert_eq!(default_tests_dir(&root.join("lib")), root.join("tests"));
+    }
 
     #[test]
     fn enum_display_matches_config_spelling() {

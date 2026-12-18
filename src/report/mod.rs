@@ -7,6 +7,7 @@
 
 pub mod annotations;
 pub mod diff;
+pub mod env;
 pub mod fold;
 pub mod writers;
 
@@ -20,11 +21,25 @@ use crate::mutator::Mutant;
 pub use diff::unified_diff_for;
 pub use writers::ReportSinks;
 
-/// Read and deserialize a JSON report (from `fermut run --json`) off disk.
-/// The one place `show`/`explain`/`next`/`suggest`/`autofix`/`dashboard`/
-/// `merge`/`mcp` load a report, so the read + parse error context stays
-/// identical everywhere instead of being copy-pasted per call site.
+/// Read a JSON report (from `fermut run --json`) and apply the project's
+/// mutant ledger to it, so a `fermut ledger add` or a hand edit shows in
+/// `show`/`explain`/`next`/`suggest`/`autofix`/`dashboard`/`merge`/`mcp`
+/// without a re-run. The project is the report's own (`<root>/.fermut/
+/// last.json` → `<root>`), as `fermut run` resolves it.
 pub fn load(path: &std::path::Path) -> Result<Report> {
+    let mut report = load_raw(path)?;
+    let root = crate::history::resolve_root(path);
+    crate::ledger::apply(
+        &crate::ledger::default_ledger_path(&root),
+        &root,
+        &mut report.outcomes,
+        false,
+    )?;
+    Ok(report)
+}
+
+/// [`load`] without the ledger: the verdicts as the run recorded them.
+fn load_raw(path: &std::path::Path) -> Result<Report> {
     let text = std::fs::read_to_string(path)
         .with_context(|| format!("reading report {}", path.display()))?;
     serde_json::from_str(&text).with_context(|| format!("parsing report {}", path.display()))
@@ -544,6 +559,10 @@ pub struct Report {
     /// reports from before this field.
     #[serde(default)]
     pub coverage_selection: Option<bool>,
+    /// Where and how the run happened (see [`env::RunEnv`]). `None` on
+    /// reports from before this field.
+    #[serde(default)]
+    pub env: Option<env::RunEnv>,
 }
 
 // Hand-written so JSON output carries a derived `summary` object alongside
@@ -554,6 +573,7 @@ impl Serialize for Report {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         #[derive(Serialize)]
         struct View<'a> {
+            schema_version: u32,
             summary: Summary,
             #[serde(skip_serializing_if = "Option::is_none")]
             shard: Option<Shard>,
@@ -565,15 +585,19 @@ impl Serialize for Report {
             projects: &'a [ProjectSummary],
             #[serde(skip_serializing_if = "Option::is_none")]
             coverage_selection: Option<bool>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            env: Option<&'a env::RunEnv>,
             outcomes: &'a [MutantOutcome],
         }
         View {
+            schema_version: env::SCHEMA_VERSION,
             summary: self.summary(),
             shard: self.shard,
             config_hash: self.config_hash.as_deref(),
             duration_ms: self.duration_ms,
             projects: &self.projects,
             coverage_selection: self.coverage_selection,
+            env: self.env.as_ref(),
             outcomes: &self.outcomes,
         }
         .serialize(serializer)
@@ -592,7 +616,52 @@ impl Report {
             duration_ms: None,
             projects: Vec::new(),
             coverage_selection: None,
+            env: None,
         }
+    }
+
+    /// `prev` (the last full report) updated with what a `--mutant`/`--status`
+    /// run tested: each mutant it ran replaces its previous outcome (matched by
+    /// key, so one an edit moved replaces its old offset), one that
+    /// didn't exist before is appended, everything else is kept. The summary
+    /// is recomputed; `prev`'s duration, shard and coverage flag stay. `None`
+    /// when the two runs scored different universes (other ops, profile or
+    /// scope): the caller then keeps only `run`. Not `merge`: two verdicts
+    /// for one mutant are its point, not a conflict.
+    pub fn splice(prev: Report, run: &Report) -> Option<Report> {
+        if prev.config_hash.is_none() || prev.config_hash != run.config_hash {
+            return None;
+        }
+        let mut fresh: std::collections::HashMap<&str, &MutantOutcome> = run
+            .outcomes
+            .iter()
+            .filter(|o| !matches!(o, MutantOutcome::Skipped { filter, .. } if filter == crate::filter::select::UNSELECTED_FILTER))
+            .map(|o| (o.mutant().key_or_id(), o))
+            .collect();
+        let mut outcomes: Vec<MutantOutcome> = prev
+            .outcomes
+            .into_iter()
+            .map(|o| match fresh.remove(o.mutant().key_or_id()) {
+                Some(new) => new.clone(),
+                None => o,
+            })
+            .collect();
+        outcomes.extend(
+            run.outcomes
+                .iter()
+                .filter(|o| fresh.contains_key(o.mutant().key_or_id()))
+                .cloned(),
+        );
+        Some(Report {
+            outcomes,
+            config_hash: prev.config_hash,
+            duration_ms: prev.duration_ms,
+            shard: prev.shard,
+            coverage_selection: prev.coverage_selection,
+            // The run that just happened, not the one being amended.
+            env: run.env.clone(),
+            ..Report::new(Vec::new())
+        })
     }
 
     /// Headline counts + score for this run. Mirrors the human summary line.
@@ -829,6 +898,109 @@ mod tests {
     use std::path::PathBuf;
 
     #[test]
+    fn report_json_carries_schema_version_and_env_round_trips() {
+        let mut r = Report::new(Vec::new());
+        r.env = Some(env::RunEnv {
+            fermut_version: "1.2.3".into(),
+            python_version: Some("3.12.1".into()),
+            ..env::RunEnv::default()
+        });
+        let json = serde_json::to_value(&r).unwrap();
+        assert_eq!(json["schema_version"], env::SCHEMA_VERSION);
+        assert_eq!(json["env"]["python_version"], "3.12.1");
+        let back: Report = serde_json::from_value(json).unwrap();
+        assert_eq!(back.env, r.env);
+        // Older reports have neither field.
+        let old: Report = serde_json::from_str(r#"{"outcomes": []}"#).unwrap();
+        assert!(old.env.is_none());
+    }
+
+    #[test]
+    fn splice_takes_env_from_the_new_run() {
+        let env_of = |v: &str| {
+            Some(env::RunEnv {
+                fermut_version: v.into(),
+                ..env::RunEnv::default()
+            })
+        };
+        let mut prev = Report::new(Vec::new());
+        prev.config_hash = Some("h".into());
+        prev.env = env_of("old");
+        let mut run = Report::new(Vec::new());
+        run.config_hash = Some("h".into());
+        run.env = env_of("new");
+        assert_eq!(Report::splice(prev, &run).unwrap().env, env_of("new"));
+    }
+
+    #[test]
+    fn splice_replaces_appends_and_keeps_the_rest() {
+        use crate::filter::select::UNSELECTED_FILTER;
+        let m = |id: &str| Mutant {
+            id: id.into(),
+            ..crate::report::testing::make_mutant()
+        };
+        let mut prev = Report::new(vec![
+            MutantOutcome::survived(m("a")),
+            MutantOutcome::survived(m("b")),
+            MutantOutcome::killed(m("c")),
+        ]);
+        prev.config_hash = Some("u".into());
+        prev.duration_ms = Some(9_000);
+        let mut run = Report::new(vec![
+            MutantOutcome::killed(m("a")),
+            MutantOutcome::skipped(m("b"), UNSELECTED_FILTER),
+            MutantOutcome::skipped(m("c"), UNSELECTED_FILTER),
+            MutantOutcome::survived(m("new")),
+        ]);
+        run.config_hash = Some("u".into());
+        run.duration_ms = Some(10);
+        let out = Report::splice(prev.clone(), &run).unwrap();
+        let got: Vec<_> = out
+            .outcomes
+            .iter()
+            .map(|o| (o.mutant().id.as_str(), o.status_label()))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("a", "killed"),
+                ("b", "survived"),
+                ("c", "killed"),
+                ("new", "survived")
+            ]
+        );
+        assert_eq!(out.summary().killed, 2);
+
+        // An edit above moved `a`: same key, new id. It replaces the old row.
+        let moved = Mutant {
+            key: "k".into(),
+            ..m("a@2")
+        };
+        let mut prev2 = prev.clone();
+        Arc::make_mut(prev2.outcomes[0].mutant_mut()).key = "k".into();
+        let mut run2 = Report::new(vec![MutantOutcome::killed(moved)]);
+        run2.config_hash = Some("u".into());
+        let ids: Vec<_> = Report::splice(prev2, &run2)
+            .unwrap()
+            .outcomes
+            .iter()
+            .map(|o| o.mutant().id.clone())
+            .collect();
+        assert_eq!(ids, ["a@2", "b", "c"]);
+        assert_eq!(
+            out.duration_ms,
+            Some(9_000),
+            "keeps the full run's duration"
+        );
+
+        // Another universe (or a report from before the hash): no splice.
+        run.config_hash = Some("other".into());
+        assert!(Report::splice(prev.clone(), &run).is_none());
+        prev.config_hash = None;
+        assert!(Report::splice(prev, &run).is_none());
+    }
+
+    #[test]
     fn mutant_mut_edits_every_outcome_kind() {
         use crate::report::testing::make_mutant;
         let mut all = vec![
@@ -887,6 +1059,7 @@ mod tests {
                 line: 1,
                 stmt_line: 1,
                 body_line: 0,
+                key: String::new(),
                 site: None,
             }
         }
@@ -934,6 +1107,7 @@ mod tests {
             line: 2,
             stmt_line: 2,
             body_line: 0,
+            key: String::new(),
             site: None,
         }
     }
@@ -1428,6 +1602,7 @@ pub(crate) mod testing {
             line: 2,
             stmt_line: 2,
             body_line: 0,
+            key: String::new(),
             site: None,
         }
     }

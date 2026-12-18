@@ -557,7 +557,7 @@ fn translate_cosmic_ray_key(key: &str, value: &toml::Value, out: &mut Translatio
         "badge" => {
             out.unmapped.push((
                 key.into(),
-                "no built-in badge generator. Use `fermut run --markdown` + `--trend` for a PR-friendly summary.".into(),
+                "set per run, not in config: `fermut badge --label <TEXT>` writes a Shields endpoint badge.".into(),
             ));
         }
         other => out.unmapped.push((

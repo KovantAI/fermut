@@ -256,7 +256,9 @@ pub(crate) fn build_config(
         // uses, so the content check and the refresh below agree.
         let cov_path = p.parent().unwrap_or(&project_root).to_path_buf();
         let cov_base = project_root.clone();
-        let tests_dir = tests.clone().unwrap_or_else(|| source_root.join("tests"));
+        let tests_dir = tests
+            .clone()
+            .unwrap_or_else(|| crate::config::default_tests_dir(&source_root));
         // Check and refresh the tree the DB measures, not this run's PATH: a
         // run on one file would otherwise see every other file as deleted and
         // refresh with `--cov=<file>`, purging the other files' coverage.
@@ -455,6 +457,7 @@ pub(crate) fn build_config(
         .map(|p| loaded.resolve_path(p))
         .unwrap_or_else(|| crate::kill_order::default_kill_order_path(&artifact_root));
     let dominators_path = crate::subsume::default_dominators_path(&artifact_root);
+    let ledger_path = crate::ledger::default_ledger_path(&artifact_root);
 
     let sample_ratio = cli_sample.or(file.sample);
     let sample_seed = cli_sample_seed.or(file.sample_seed);
@@ -598,12 +601,14 @@ pub(crate) fn build_config(
         schemata,
         kill_order_path,
         dominators_path,
+        ledger_path,
         history,
         history_path,
         sample_ratio,
         sample_seed,
         shard,
         mutants_from: cli_mutants_from,
+        select: None,
         runner,
         python,
         unittest_pattern: file.unittest_pattern.clone(),
@@ -782,7 +787,10 @@ pub(crate) fn stale_coverage_witness(
     project_root: &Path,
     base_dir: &Path,
 ) -> Option<PathBuf> {
-    let tests_dir = tests.map_or_else(|| source_root.join("tests"), Path::to_path_buf);
+    let tests_dir = tests.map_or_else(
+        || crate::config::default_tests_dir(source_root),
+        Path::to_path_buf,
+    );
     crate::cli::subcmd::coverage::content_staleness(coverage, source_root, &tests_dir, base_dir)
         .unwrap_or_else(|| newer_source_than_coverage(coverage, source_root, tests, project_root))
 }

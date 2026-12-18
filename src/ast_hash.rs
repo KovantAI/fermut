@@ -85,9 +85,6 @@ pub struct FileAnalysis {
     /// requested" *or* "parse/utf-8 failed"; the caller distinguishes via its
     /// own `want_scope` flag to decide whether to warn.
     pub scope_map: Option<ScopeMap>,
-    /// Top-level def/class positions, for position-stable cache keys. `Some`
-    /// whenever the file parsed; cheap (names and ranges, no hashing).
-    pub anchors: Option<Anchors>,
     /// Decoded source, `Some` only when `want_source` and the file is utf-8.
     pub source: Option<String>,
 }
@@ -110,7 +107,7 @@ struct Anchor {
 }
 
 impl Anchors {
-    fn from_module(module: &ast::ModModule) -> Self {
+    pub(crate) fn from_module(module: &ast::ModModule) -> Self {
         let mut seen: std::collections::HashMap<&str, u32> = std::collections::HashMap::new();
         let mut out = Vec::new();
         for stmt in &module.body {
@@ -167,7 +164,6 @@ pub fn analyze_file(path: &Path, want_scope: bool, want_source: bool) -> Result<
     } else {
         None
     };
-    let anchors = parsed.as_ref().map(|p| Anchors::from_module(p.syntax()));
     let source = if want_source {
         source.map(str::to_owned)
     } else {
@@ -176,7 +172,6 @@ pub fn analyze_file(path: &Path, want_scope: bool, want_source: bool) -> Result<
     Ok(FileAnalysis {
         ast_hash,
         scope_map,
-        anchors,
         source,
     })
 }

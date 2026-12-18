@@ -64,7 +64,8 @@ All of fermut's sidecar state lives in one `.fermut/` directory at the
 **project root** (nearest ancestor with `pyproject.toml`, `setup.cfg`,
 `pytest.ini`, `.pytest.ini`, `tox.ini`, `setup.py` or `.git`, so a
 `source_root = "src"` layout still anchors at the repo root, not under
-`src/`): `cache.json` (this cache), `history.jsonl` (trend log),
+`src/`): `cache.json` (this cache) and `cache.journal` (its crash log,
+see [Interrupted runs](#interrupted-runs)), `history.jsonl` (trend log),
 `kill-order.json` (smart test ordering's kill history),
 `ty-cache.json` (the ty pre-filter's baseline-diagnostic cache), plus
 `dominators.json` and `llm-cache.json` once you use `fermut subsume`
@@ -257,6 +258,25 @@ if you hit one of these.
 | skipped    | ✗               | Filter chain may differ between runs (different `--ops`, `--coverage`, etc.) — reusing a skip would be wrong. |
 | errored    | ✗               | Often transient (flaky import, missing env var).                                      |
 
+## Interrupted runs
+
+`cache.json` is written once, at the end of a run. So that a run killed
+part-way (Ctrl+C, out of memory, a CI job timeout) doesn't lose what it
+already tested, every verdict is also appended to `.fermut/cache.journal`
+as soon as it lands. The next run reads the journal on top of
+`cache.json` and skips those mutants; a finished run folds the journal
+into `cache.json` and empties it. Rerunning the same command resumes
+where the killed run stopped.
+
+Journal entries are signed and checked like the rest of the cache when
+`FERMUT_CACHE_KEY` is set. A half-written last line, from a kill in the
+middle of a write, is skipped.
+
+In CI, the journal only helps if `.fermut/` is saved after the job is
+cancelled or fails. For example, `actions/cache/save` with
+`if: always()` saves it then; the post step of a plain `actions/cache`
+runs only when the job succeeds.
+
 ## When to clear it
 
 `fermut clean` evicts the cache. It **preserves
@@ -306,7 +326,11 @@ project this is in single-digit milliseconds.
 `#[serde(default)]`, so older entries load and simply miss when a new
 key component doesn't match. A file that fails to parse is moved
 aside to `cache.corrupt-<pid>` with a warning, and the run starts from
-an empty cache.
+an empty cache (plus whatever `cache.journal` holds).
+
+`cache.journal` holds one JSON object per line, `{"id": ..., "entry": ...}`
+(`"entry": null` for a removed entry), in the same entry shape as
+`cache.json`. It is internal and may change between releases.
 
 ## Where next
 

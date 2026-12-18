@@ -35,6 +35,7 @@ use crate::config::{Config, IsolationMode, RunnerKind};
 use crate::emit::patch_source;
 use crate::mutator::Mutant;
 use crate::report::MutantOutcome;
+use crate::sync::lock_recover;
 
 pub trait Runner: Send + Sync {
     /// Takes `&Arc<Mutant>` so the outcome it returns embeds the mutant by a
@@ -75,6 +76,11 @@ pub trait Runner: Send + Sync {
     /// Replace the [`baseline`](Self::baseline) run's timeout, for the capped
     /// sizing probe under `--no-verify-baseline`. Default no-op.
     fn set_baseline_timeout(&mut self, _timeout: Duration) {}
+
+    /// Run the [`baseline`](Self::baseline) on only these coverage node ids:
+    /// the tests covering a `--mutant`/`--status` selection. Default no-op:
+    /// a runner that can't select tests keeps the whole-suite baseline.
+    fn set_baseline_ids(&mut self, _ids: Vec<String>) {}
 
     /// Drain the kills learned this run (which test killed which
     /// `(file, operator)`), for the engine to fold into the smart-ordering
@@ -146,6 +152,51 @@ impl std::fmt::Display for BaselineStatus {
             BaselineStatus::TimedOut { .. } => "timed out",
         })
     }
+}
+
+/// `--mutant`/`--status` diagnostics, set once per run by [`build`]: log each
+/// test command ([`log_command`]). ponytail: process-wide, not per runner;
+/// one run per process.
+static SHOW_COMMANDS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// `--keep-mirror`: the workdir of every mirror built since [`build`] turned
+/// it on, left on disk. `None`: mirrors are deleted as usual.
+static KEPT_MIRRORS: std::sync::Mutex<Option<Vec<PathBuf>>> = std::sync::Mutex::new(None);
+
+/// The mirror workdirs `--keep-mirror` left on disk, in build order.
+pub fn kept_mirrors() -> Vec<PathBuf> {
+    lock_recover(&KEPT_MIRRORS).clone().unwrap_or_default()
+}
+
+/// Whether this run logs its test commands (a `--mutant`/`--status` run).
+pub(crate) fn show_commands() -> bool {
+    SHOW_COMMANDS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Log, for a selected run, the command fermut is about to spawn and the
+/// environment it sets (`NAME=value`) or removes (`-NAME`) on top of its
+/// own: enough to rerun it by hand in the mirror. `what` names the run.
+pub(crate) fn log_command(what: &str, cmd: &std::process::Command) {
+    if !show_commands() {
+        return;
+    }
+    let argv: Vec<_> = std::iter::once(cmd.get_program())
+        .chain(cmd.get_args())
+        .map(std::ffi::OsStr::to_string_lossy)
+        .collect();
+    let env: Vec<String> = cmd
+        .get_envs()
+        .map(|(k, v)| match v {
+            Some(v) => format!("{}={}", k.to_string_lossy(), v.to_string_lossy()),
+            None => format!("-{}", k.to_string_lossy()),
+        })
+        .collect();
+    tracing::info!(
+        cwd = ?cmd.get_current_dir().unwrap_or(Path::new(".")),
+        ?argv,
+        env = env.join(" "),
+        "test command for {what}"
+    );
 }
 
 /// Build a one-shot, unprecompiled mirror (tests).
@@ -566,6 +617,10 @@ pub(crate) fn schema_runner(cfg: &Config) -> Option<schema::SchemaRunner<pytest:
 
 /// Pick the configured runner.
 pub fn build(cfg: &Config) -> Box<dyn Runner> {
+    SHOW_COMMANDS.store(cfg.select.is_some(), std::sync::atomic::Ordering::Relaxed);
+    if cfg.select.as_ref().is_some_and(|s| s.keep_mirror) {
+        lock_recover(&KEPT_MIRRORS).get_or_insert_with(Vec::new);
+    }
     let tests = cfg.tests_path();
     let timeout = Duration::from_secs(cfg.timeout_secs);
     let baseline_timeout = Duration::from_secs(cfg.baseline_timeout_secs);
@@ -683,7 +738,11 @@ impl Mirror {
     }
 
     fn build(tests: &Path, mode: IsolationMode) -> Result<Self> {
-        let workdir = tempfile::tempdir().context("creating workdir")?;
+        let mut workdir = tempfile::tempdir().context("creating workdir")?;
+        if let Some(kept) = lock_recover(&KEPT_MIRRORS).as_mut() {
+            workdir.disable_cleanup(true);
+            kept.push(workdir.path().to_path_buf());
+        }
         let project_root = find_project_root(tests).unwrap_or_else(|| {
             tests
                 .parent()
@@ -1327,6 +1386,7 @@ mod tests {
             line: 1,
             stmt_line: 1,
             body_line: 0,
+            key: String::new(),
             site: None,
         }
     }

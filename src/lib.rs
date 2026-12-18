@@ -17,6 +17,7 @@
 //! | `report` | Outcome types + writers (json/junit/html/markdown) + GHA annotations |
 //! | `history` | Per-run history log (`.fermut/history.jsonl`) powering `trend`/`score` |
 //! | `kill_order` | Smart test ordering — historical "which test killed this mutant kind" first |
+//! | `ledger` | Mutant ledger (`.fermut/ledger.toml`): mark mutants equivalent/accepted by key |
 //! | `subsume` | Dominator mutants from recorded kill-sets (`fermut subsume`) + dominator score |
 //! | `llm` | LLM integration: Anthropic Messages API client + prompt builders + cache |
 //! | `sync` | Internal sync helpers (e.g. `lock_recover` for poisoned `Mutex`es) |
@@ -33,6 +34,7 @@ pub(crate) mod equiv;
 pub(crate) mod filter;
 pub(crate) mod history;
 pub(crate) mod kill_order;
+pub(crate) mod ledger;
 pub(crate) mod llm;
 pub(crate) mod mutator;
 pub(crate) mod report;

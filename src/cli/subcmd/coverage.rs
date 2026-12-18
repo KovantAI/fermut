@@ -152,7 +152,7 @@ pub(crate) fn coverage(opts: CoverageArgs) -> Result<Refreshed> {
         .tests
         .map(absolute)
         .or_else(|| loaded.file.tests.clone().map(|p| loaded.resolve_path(p)))
-        .unwrap_or_else(|| source.join("tests"));
+        .unwrap_or_else(|| crate::config::default_tests_dir(&source));
 
     // Absolute: pytest runs from `base_dir`, not our cwd, and gets this path
     // via `COVERAGE_FILE`, so a relative `--output` would resolve differently

@@ -92,6 +92,15 @@ impl Check {
 }
 
 pub(crate) fn doctor(opts: DoctorArgs) -> Result<()> {
+    if matches!(opts.format, crate::cli::Format::Json) {
+        let report = diagnose(&opts.path);
+        println!("{}", serde_json::to_string_pretty(&report)?);
+        let n = |k: &str| report["summary"][k].as_u64().unwrap_or(0);
+        if fails(n("fail"), n("warn"), opts.strict) {
+            std::process::exit(1);
+        }
+        return Ok(());
+    }
     let checks = collect_checks(&opts.path);
     print_checks(&checks);
     let counts = tally(&checks);
@@ -105,11 +114,15 @@ pub(crate) fn doctor(opts: DoctorArgs) -> Result<()> {
         counts.ok, counts.warn, counts.fail, skip_suffix
     );
 
-    let bad = counts.fail > 0 || (opts.strict && counts.warn > 0);
-    if bad {
+    if fails(counts.fail as u64, counts.warn as u64, opts.strict) {
         std::process::exit(1);
     }
     Ok(())
+}
+
+/// Exit-code verdict shared by both output formats.
+fn fails(fail: u64, warn: u64, strict: bool) -> bool {
+    fail > 0 || (strict && warn > 0)
 }
 
 /// Run the same checks as the `doctor` subcommand but return them as a JSON
@@ -798,6 +811,16 @@ mod tests {
     }
 
     #[test]
+    fn fails_on_any_fail_and_on_warn_only_when_strict() {
+        assert!(!fails(0, 0, false));
+        assert!(!fails(0, 0, true));
+        assert!(fails(1, 0, false));
+        assert!(fails(1, 0, true));
+        assert!(!fails(0, 1, false));
+        assert!(fails(0, 1, true));
+    }
+
+    #[test]
     fn tally_counts_by_status() {
         let checks = vec![
             Check::ok("a", "x"),
@@ -1228,4 +1251,9 @@ pub(crate) struct DoctorArgs {
     /// Treat warnings as failures (exit non-zero on any warn).
     #[arg(long)]
     pub(crate) strict: bool,
+
+    /// `json`: the checks as one JSON object (as the MCP `fermut_doctor`
+    /// tool returns them). Exit code as for `human`.
+    #[arg(long, value_enum, default_value = "human")]
+    pub(crate) format: crate::cli::Format,
 }

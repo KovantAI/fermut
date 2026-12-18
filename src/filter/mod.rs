@@ -11,6 +11,7 @@ pub mod parity;
 pub mod profile;
 pub mod ruff;
 pub mod sample;
+pub mod select;
 pub mod shard;
 pub mod tce;
 pub mod ty;
@@ -395,6 +396,7 @@ mod chain_order_tests {
             schemata: false,
             kill_order_path: PathBuf::from(".fermut/kill-order.json"),
             dominators_path: PathBuf::from(".fermut/dominators.json"),
+            ledger_path: PathBuf::from(".fermut/ledger.toml"),
             operator_profile: crate::config::OperatorProfile::Classic,
             only_dominators: false,
             inferred_audit_rate: 0.0,
@@ -404,6 +406,7 @@ mod chain_order_tests {
             sample_seed: None,
             shard: None,
             mutants_from: None,
+            select: None,
             runner: RunnerKind::Pytest,
             python: None,
             unittest_pattern: None,
@@ -696,6 +699,7 @@ mod chain_order_tests {
             line: 1,
             stmt_line: 1,
             body_line: 0,
+            key: String::new(),
             site: None,
         };
         assert_eq!(chain[0].cached_verdict(&m), None);
@@ -827,6 +831,7 @@ mod patched_tempfile_tests {
             line: 1,
             stmt_line: 1,
             body_line: 0,
+            key: String::new(),
             site: None,
         };
         assert!(!f.costly());

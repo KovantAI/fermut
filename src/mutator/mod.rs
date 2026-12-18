@@ -61,6 +61,13 @@ pub struct Mutant {
     /// [`crate::filter::coverage::CoverageContexts::tests_for_mutant`].
     #[serde(default, skip_serializing_if = "is_zero")]
     pub body_line: u32,
+    /// The id that survives edits elsewhere in the file:
+    /// `file::def@rel:op:orig->repl`, where `def` is the enclosing top-level
+    /// def/class (`name#2` for a redefinition) and `rel` the offset from its
+    /// start. Equal to `id` at module level. File part absolute, like `id`;
+    /// see [`Mutant::relative_key`]. Empty in reports from before it existed.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub key: String,
     /// Region-model tag for mutants of a predicate site the static
     /// subsumption model covers (single-op ordering compare, 2-operand
     /// `and`/`or` in truth position). `None` everywhere else. See
@@ -93,10 +100,29 @@ impl Mutant {
     /// `id` itself stays absolute: reports and `merge` rely on it. Falls back
     /// to `id` when the file isn't under `root`.
     pub fn relative_id(&self, root: &Path) -> String {
+        self.relative(&self.id, root)
+    }
+
+    /// [`Mutant::key`] (or `id` when a report predates it) relative to `root`:
+    /// the id to print, hand around and cache verdicts under.
+    pub fn relative_key(&self, root: &Path) -> String {
+        self.relative(self.key_or_id(), root)
+    }
+
+    /// [`Mutant::key`], or `id` for a report that predates keys.
+    pub fn key_or_id(&self) -> &str {
+        if self.key.is_empty() {
+            &self.id
+        } else {
+            &self.key
+        }
+    }
+
+    fn relative(&self, id: &str, root: &Path) -> String {
         let abs = self.file.display().to_string();
-        match (self.id.strip_prefix(&abs), self.file.strip_prefix(root)) {
+        match (id.strip_prefix(&abs), self.file.strip_prefix(root)) {
             (Some(rest), Ok(rel)) => format!("{}{rest}", rel.display()),
-            _ => self.id.clone(),
+            _ => id.to_string(),
         }
     }
 
@@ -133,6 +159,7 @@ mod tests {
             line: 14,
             stmt_line: 14,
             body_line: 0,
+            key: String::new(),
             site: None,
         }
     }

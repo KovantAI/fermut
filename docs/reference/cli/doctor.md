@@ -3,13 +3,14 @@
 Diagnose environment + config.
 
 ```sh
-fermut doctor [PATH] [--strict]
+fermut doctor [PATH] [--strict] [--format human|json]
 ```
 
 | Flag       | Effect                                                                                             |
 |------------|----------------------------------------------------------------------------------------------------|
 | `PATH`     | Where to start the project-root walk.                                                              |
 | `--strict` | Treat warnings as failures.                                                                         |
+| `--format json` | Print the checks as one JSON object, `{checks: [{name, status, detail, hint}], summary, healthy}`, as the MCP `fermut_doctor` tool returns them. |
 
 Exit code is `1` when any check fails (or any check warns with
 `--strict`), `0` otherwise. Wire `fermut doctor --strict` into CI as

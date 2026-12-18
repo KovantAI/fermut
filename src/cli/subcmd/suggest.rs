@@ -333,6 +333,7 @@ fn finalize_entry(r: GenResult, apply: bool, out: Option<&Path>, log: bool) -> S
     let m = &r.mutant;
     let summary = MutantSummary {
         id: m.id.clone(),
+        key: String::new(),
         file: m.file.display().to_string(),
         line: m.line,
         operator: m.operator.name().to_string(),
@@ -535,7 +536,9 @@ pub(crate) fn select_targets<'a>(
             .collect());
     }
     let target = target.ok_or_else(|| {
-        anyhow!("provide a mutant selector (index or substring of id), or pass --all-survivors")
+        anyhow!(
+            "provide a mutant selector (index or substring of id or key), or pass --all-survivors"
+        )
     })?;
     if let Ok(idx) = target.parse::<usize>() {
         if idx >= 1 {
@@ -547,7 +550,7 @@ pub(crate) fn select_targets<'a>(
     let matches: Vec<&MutantOutcome> = report
         .outcomes
         .iter()
-        .filter(|o| o.mutant().id.contains(target))
+        .filter(|o| o.mutant().id.contains(target) || o.mutant().key.contains(target))
         .collect();
     if matches.is_empty() {
         Err(anyhow!("no mutant matches `{target}`"))
@@ -696,6 +699,7 @@ mod tests {
             line,
             stmt_line: line,
             body_line: 0,
+            key: String::new(),
             site: None,
         }
     }
@@ -848,6 +852,7 @@ mod tests {
             line: 2,
             stmt_line: 2,
             body_line: 0,
+            key: String::new(),
             site: None,
         };
         let report = Report::new(vec![
@@ -1623,7 +1628,7 @@ pub(crate) struct SuggestArgs {
     /// every `run` writes.
     pub(crate) report: Option<std::path::PathBuf>,
 
-    /// Mutant selector: 1-based index, or substring of mutant id.
+    /// Mutant selector: 1-based index, or substring of mutant id or key.
     /// Omit when `--all-survivors` is set.
     pub(crate) target: Option<String>,
 

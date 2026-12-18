@@ -226,7 +226,8 @@ fn tool_definitions() -> Value {
                     "max_time": {"type": "integer", "description": "Wall-clock ceiling (seconds) on the testing phase. Highest-value mutants (covered first) run before the deadline; the rest are recorded skipped/`time-budget` and excluded from the score. Bounds testing only, not baseline/generation/ty. Use for a predictable inner-loop latency cap on large suites."},
                     "python": {"type": "string", "description": "Python interpreter path or virtualenv dir to run pytest with (`<python> -m pytest`); avoids relying on PATH. Auto-discovers a venv when omitted."},
                     "report_path": {"type": "string", "description": "Where to write the JSON report. Defaults to <project>/.fermut/last.json."},
-                    "history_path": {"type": "string", "description": "History log to append this run to. Defaults to the scratch <project>/.fermut/agent-history.jsonl; pass <project>/.fermut/history.jsonl to record into the shared trend."}
+                    "history_path": {"type": "string", "description": "History log to append this run to. Defaults to the scratch <project>/.fermut/agent-history.jsonl; pass <project>/.fermut/history.jsonl to record into the shared trend."},
+                    "mutants": {"type": "array", "items": {"type": "string"}, "description": "Re-run only these mutants (ids, globs, or substrings, as `fermut run --mutant`): did my new test kill it? They always run (no cache), their verdicts are spliced into the existing report, and no history is recorded. The returned summary covers only these."}
                 }
             }
         },
@@ -386,6 +387,7 @@ fn tool_next(args: &Value) -> Result<Value> {
     let report_path =
         str_arg(args, "report").ok_or_else(|| anyhow::anyhow!("`report` is required"))?;
     let report = load_report(report_path)?;
+    let root = crate::history::resolve_root(std::path::Path::new(report_path));
     let limit = args
         .get("limit")
         .and_then(Value::as_u64)
@@ -394,7 +396,7 @@ fn tool_next(args: &Value) -> Result<Value> {
         .get("max_tokens")
         .and_then(Value::as_u64)
         .map(|n| n as usize);
-    let (shown, total) = super::next::rank_report(&report, limit, max_tokens);
+    let (shown, total) = super::next::rank_report(&report, &root, limit, max_tokens);
     Ok(json!({
         "survivors": shown,
         "shown": shown.len(),
@@ -535,6 +537,7 @@ fn tool_list_survivors(args: &Value) -> Result<Value> {
     let report_path =
         str_arg(args, "report").ok_or_else(|| anyhow::anyhow!("`report` is required"))?;
     let report = load_report(report_path)?;
+    let root = crate::history::resolve_root(std::path::Path::new(report_path));
     let survivors: Vec<Value> = report
         .outcomes
         .iter()
@@ -549,6 +552,7 @@ fn tool_list_survivors(args: &Value) -> Result<Value> {
             json!({
                 "status": o.status_label(),
                 "id": m.id,
+                "key": m.relative_key(&root),
                 "file": m.file.display().to_string(),
                 "line": m.line,
                 "operator": m.operator.name(),
@@ -598,7 +602,7 @@ fn tool_run(args: &Value) -> Result<Value> {
     };
     // Build the runtime config the same way `fermut run` does, so a project's
     // fermut.toml is honored and only the explicitly-passed args override it.
-    let cfg = crate::cli::build_config::build_config(
+    let mut cfg = crate::cli::build_config::build_config(
         str_arg(args, "path").map(PathBuf::from),
         crate::cli::RunConfigArgs {
             tests,
@@ -612,8 +616,6 @@ fn tool_run(args: &Value) -> Result<Value> {
         },
     )?;
 
-    let (report, _entry) = crate::engine::run(&cfg)?;
-
     // Persist the report so fermut_next / fermut_list_survivors can read it.
     let report_path = str_arg(args, "report_path")
         .map(PathBuf::from)
@@ -622,7 +624,25 @@ fn tool_run(args: &Value) -> Result<Value> {
                 .join(".fermut")
                 .join("last.json")
         });
-    report.write_json(&report_path)?;
+    let mutants: Vec<String> = args
+        .get("mutants")
+        .and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default();
+    let prev = super::run::apply_selection(&mut cfg, mutants, &[], &report_path)?;
+
+    let (report, _entry) = crate::engine::run(&cfg)?;
+
+    if cfg.select.is_some() {
+        super::run::write_spliced(&report_path, &report, prev)?;
+    } else {
+        report.write_json(&report_path)?;
+    }
 
     let summary = serde_json::to_value(report.summary())?;
     Ok(json!({
@@ -693,6 +713,10 @@ mod tests {
         assert_eq!(
             run["inputSchema"]["properties"]["max_time"]["type"], "integer",
             "fermut_run must expose an integer max_time"
+        );
+        assert_eq!(
+            run["inputSchema"]["properties"]["mutants"]["items"]["type"], "string",
+            "fermut_run must take a list of mutant selectors"
         );
     }
 
@@ -1059,6 +1083,57 @@ mod tests {
         // Default history is the scratch log, not the shared trend.
         let root = crate::history::resolve_root(tmp.path());
         assert!(root.join(".fermut").join(AGENT_HISTORY).is_file());
+    }
+
+    #[test]
+    fn run_with_mutants_splices_rerun_into_existing_report() {
+        let Some(py) = python_with_pytest() else {
+            eprintln!("skipping: python3 with pytest + pytest-cov not available");
+            return;
+        };
+        let tmp = tiny_project();
+        // No `report_path`: the report lands at the default `.fermut/last.json`.
+        let report = crate::history::resolve_root(tmp.path())
+            .join(".fermut")
+            .join("last.json");
+        let run = |extra: Value| {
+            let mut args = json!({
+                "path": tmp.path().display().to_string(),
+                "tests": tmp.path().join("tests").display().to_string(),
+                "python": py,
+                "jobs": 1,
+                "timeout": 30,
+            });
+            args.as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            let result = tools_call(&json!({"name": "fermut_run", "arguments": args})).unwrap();
+            assert_eq!(result["isError"], false, "{result}");
+            serde_json::from_str::<Value>(result["content"][0]["text"].as_str().unwrap()).unwrap()
+        };
+        run(json!({}));
+        let full = crate::report::load(&report).unwrap();
+        assert!(
+            full.outcomes.len() > 1,
+            "need several mutants to splice into"
+        );
+        let id = full.outcomes[0].mutant().id.clone();
+
+        // Non-string entries are ignored, not an error.
+        let payload = run(json!({"mutants": [id, 7]}));
+        // The summary covers only the re-run mutant...
+        assert_eq!(payload["summary"]["scored"], 1, "{payload}");
+        // ...while the report on disk keeps every mutant from the full run.
+        let labels = |r: &Report| -> Vec<String> {
+            r.outcomes
+                .iter()
+                .map(|o| o.status_label().to_string())
+                .collect()
+        };
+        assert_eq!(
+            labels(&crate::report::load(&report).unwrap()),
+            labels(&full)
+        );
     }
 
     #[test]

@@ -42,9 +42,12 @@ common ones:
 Before opening an issue, attach the output of:
 
 ```sh
-fermut doctor --strict
-fermut --version
+fermut bug-report -o fermut-bug-report.md
 ```
+
+It collects versions, your Python and test packages, the effective config,
+`doctor`'s checks and the last run's summary. Read it before posting: it
+holds paths.
 
 …and, if you can, a minimal reproduction (the source file + the
 mutation operator name + the surviving mutant id from

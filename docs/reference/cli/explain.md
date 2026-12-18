@@ -12,7 +12,7 @@ fermut explain <report.json | SELECTOR> [SELECTOR] [--format human|json] [--cont
 | Argument / flag           | Effect                                                                                                          |
 |---------------------------|-----------------------------------------------------------------------------------------------------------------|
 | `report.json`             | Path to a JSON report produced by `fermut run --json …`. At least one positional is required. A lone argument that isn't an existing file and doesn't end in `.json` is the selector, read against `.fermut/last.json`. |
-| `[SELECTOR]`              | 1-based outcome index, the full mutant id, or any substring of the printed `file:line@offset …` row. Same grammar as `fermut show`; an ambiguous partial selector errors and lists candidates. |
+| `[SELECTOR]`              | 1-based outcome index, the full mutant id or key, a key relative to the project root, or any substring of the id, key or printed `file:line@offset …` row. Same grammar as `fermut show`; an ambiguous partial selector errors and lists candidates. |
 | `--format human\|json`    | Output format. `human` (default) prints the terminal-laid-out view. `json` emits the structured `ExplainReport`. |
 | `--context N`             | Source lines to show on each side of the mutant line. Default `5`.                                              |
 | `--tests <dir>`           | Tests directory to grep for the enclosing symbol. `--tests` with no value, or no flag at all, uses `tests/` when it exists. |
@@ -26,7 +26,7 @@ fermut explain <report.json | SELECTOR> [SELECTOR] [--format human|json] [--cont
 
 ```json
 {
-  "mutant":         { "id": "...", "file": "...", "line": 14, "operator": "boundary-shift", "original": "<=", "replacement": "<" },
+  "mutant":         { "id": "...", "key": "...", "file": "...", "line": 14, "operator": "boundary-shift", "original": "<=", "replacement": "<" },
   "status":         "survived",
   "source_context": { "start_line": 9, "mutant_line": 14, "lines": ["...", "..."] },
   "enclosing":      { "kind": "def", "name": "in_range" },
@@ -71,6 +71,7 @@ src/calculator.py:14
 operator : boundary-shift
 status   : survived
 id       : /home/me/proj/src/calculator.py@216:boundary-shift:<=-><
+key      : src/calculator.py::in_range@62:boundary-shift:<=-><
 mutation : `<=` → `<`
 
 source:

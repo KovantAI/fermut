@@ -147,6 +147,7 @@ mod tests {
             line: 7,
             stmt_line: 7,
             body_line: 0,
+            key: String::new(),
             site: None,
         }
     }

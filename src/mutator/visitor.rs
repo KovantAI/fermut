@@ -51,6 +51,19 @@ pub fn collect(path: &Path, source: &str) -> Result<Vec<Mutant>> {
     for stmt in &module.body {
         collector.visit_stmt(stmt);
     }
+    let anchors = crate::ast_hash::Anchors::from_module(module);
+    for m in &mut collector.out {
+        m.key = match anchors.locate(m.range) {
+            Some((def, rel)) => format!(
+                "{}::{def}@{rel}:{}:{}->{}",
+                path.display(),
+                m.operator.name(),
+                m.original,
+                m.replacement
+            ),
+            None => m.id.clone(),
+        };
+    }
     debug_assert!(
         {
             let mut seen = std::collections::HashSet::new();
@@ -297,6 +310,7 @@ impl<'a> Collector<'a> {
                 self.stmt_line
             },
             body_line: self.body_line,
+            key: String::new(),
             site,
         });
     }
@@ -1245,6 +1259,38 @@ mod operator_emission_tests {
 
     fn contains(source: &str, op: Operator) -> bool {
         ops_for(source).contains(&op)
+    }
+
+    #[test]
+    fn key_is_def_relative_and_survives_edits_elsewhere() {
+        let keys = |src: &str| -> Vec<String> {
+            collect(Path::new("m.py"), src)
+                .unwrap()
+                .into_iter()
+                .map(|m| m.key)
+                .collect()
+        };
+        let src = "LIMIT = 1 + 2\n\ndef bar(x):\n    return x >= 18\n";
+        let before = keys(src);
+        assert!(
+            before.contains(&"m.py::bar@25:boundary-shift:>=->>".to_string()),
+            "{before:?}"
+        );
+        // Module level: the key is the id.
+        let ids: Vec<String> = collect(Path::new("m.py"), src)
+            .unwrap()
+            .into_iter()
+            .filter(|m| m.line == 1)
+            .map(|m| m.id)
+            .collect();
+        assert!(!ids.is_empty() && ids.iter().all(|id| before.contains(id)));
+        // A comment and a module-level line above `bar` move every id, not
+        // `bar`'s keys.
+        let edited = format!("# note\nOTHER = 3\n{src}");
+        let after = keys(&edited);
+        for k in before.iter().filter(|k| k.contains("::bar@")) {
+            assert!(after.contains(k), "{k} lost after an unrelated edit");
+        }
     }
 
     #[test]

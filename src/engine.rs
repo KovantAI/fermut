@@ -17,7 +17,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tracing::{debug, info, warn};
 
-use crate::ast_hash::{self, Anchors, ScopeMap};
+use crate::ast_hash::{self, ScopeMap};
 use crate::cache::{Cache, SurvivorBasis};
 use crate::config::{CacheScope, Config, MemoryCap, RunnerKind};
 use crate::cov_identity::CovIdentity;
@@ -139,7 +139,6 @@ pub fn run(cfg: &Config) -> Result<(Report, Option<HistoryEntry>)> {
         file_hashes: &state.files.hashes,
         scope_maps: &state.files.scope_maps,
         cov_identity: state.files.cov.as_ref(),
-        anchors: &state.files.anchors,
         root: &state.files.root,
         scope_prefix: &state.scope_prefix,
         test_tree: &state.test_tree,
@@ -156,6 +155,7 @@ pub fn run(cfg: &Config) -> Result<(Report, Option<HistoryEntry>)> {
     };
     audit_killer_hits(cfg, &ctx, &mutants, &mut outcomes)?;
     let audit_failures = audit_inferred(cfg, &ctx, &mutants, &mut outcomes, inferred)?;
+    crate::ledger::apply(&cfg.ledger_path, &state.files.root, &mut outcomes, true)?;
 
     let (mut report, entry) = persist(
         cfg,
@@ -382,7 +382,6 @@ struct KillerHit {
 /// derive the per-file artifacts, cache, equiv pipeline, and testing-phase
 /// deadline. Everything the per-mutant loop reads, in one place.
 fn prepare(cfg: &Config, mutants: &[Arc<Mutant>]) -> Result<RunState> {
-    let mut filters = filter::build_chain(cfg)?;
     let mut runner = runner::build(cfg);
 
     // One read + at most one parse per unique file, deriving the cache-key
@@ -402,6 +401,27 @@ fn prepare(cfg: &Config, mutants: &[Arc<Mutant>]) -> Result<RunState> {
             files.hashes.keys().map(PathBuf::as_path),
         ));
     }
+    // `--mutant`/`--status`: resolved here because keys need the project
+    // root; every chain this run builds starts with the selection.
+    let selected = match &cfg.select {
+        Some(sel) => {
+            let ids = Arc::new(filter::select::resolve(
+                sel,
+                &select_candidates(mutants, &files),
+            )?);
+            info!(selected = ids.len(), "testing only the selected mutants");
+            Some(ids)
+        }
+        None => None,
+    };
+    let chain = |c: &Config| -> Result<Vec<Box<dyn Filter>>> {
+        let mut chain = filter::build_chain(c)?;
+        if let Some(ids) = &selected {
+            chain.insert(0, Box::new(filter::select::SelectFilter::new(ids.clone())));
+        }
+        Ok(chain)
+    };
+    let mut filters = chain(cfg)?;
     let scope_prefix = compute_scope_prefix(cfg);
     // Walked and hashed once; each mutant's test fingerprint folds from it.
     let test_tree = TestTree::walk(&cfg.tests_path());
@@ -428,7 +448,7 @@ fn prepare(cfg: &Config, mutants: &[Arc<Mutant>]) -> Result<RunState> {
         .deselection(&dkey)
         .and_then(|d| narrow_to_baseline(cfg, d));
     let mut to_run = match &saved {
-        Some(n) => uncached(n, &filter::build_chain(n)?),
+        Some(n) => uncached(n, &chain(n)?),
         None => uncached(cfg, &filters),
     };
 
@@ -439,23 +459,35 @@ fn prepare(cfg: &Config, mutants: &[Arc<Mutant>]) -> Result<RunState> {
         }
         None
     } else {
+        if let Some(ids) = selection_baseline_ids(cfg, &to_run) {
+            info!(
+                tests = ids.len(),
+                "baseline runs only the tests covering the selected mutants"
+            );
+            runner.set_baseline_ids(ids);
+        }
         preflight_baseline(cfg, runner.as_mut(), mutants)?
     };
     let narrowed = if own_baseline.is_some() {
         let d = runner.baseline_deselection();
-        if let Some(d) = d.as_ref().filter(|d| cfg.cache && !d.deselected.is_empty()) {
+        // A selection's baseline saw only part of the suite: its deselection
+        // would replace the whole suite's.
+        if let Some(d) = d
+            .as_ref()
+            .filter(|d| cfg.cache && cfg.select.is_none() && !d.deselected.is_empty())
+        {
             lock_recover(&cache).remember_deselection(dkey, d.clone());
         }
         let narrowed = d.and_then(|d| narrow_to_baseline(cfg, &d));
         if let Some(n) = &narrowed {
-            to_run = uncached(n, &filter::build_chain(n)?);
+            to_run = uncached(n, &chain(n)?);
         }
         narrowed
     } else {
         saved
     };
     if let Some(n) = &narrowed {
-        filters = filter::build_chain(n)?;
+        filters = chain(n)?;
         runner = runner::build(n);
     }
     let cfg = narrowed.as_ref().unwrap_or(cfg);
@@ -565,6 +597,21 @@ fn narrow_to_baseline(cfg: &Config, d: &runner::Deselection) -> Option<Config> {
     })
 }
 
+/// The tests a `--mutant`/`--status` baseline runs: every test covering a
+/// mutant that will run. A red test elsewhere can't touch these mutants, and a
+/// kill by a red selected test is caught by the no-mutant kill confirmation.
+/// `None` (the whole suite) without a selection or coverage, or when a mutant
+/// has no covering tests (it runs the whole suite).
+fn selection_baseline_ids(cfg: &Config, to_run: &[Arc<Mutant>]) -> Option<Vec<String>> {
+    cfg.select.as_ref()?;
+    let cov = cfg.coverage.as_ref()?;
+    let mut ids = std::collections::BTreeSet::new();
+    for m in to_run {
+        ids.extend(cov.tests_for_mutant(m)?.iter().cloned());
+    }
+    Some(ids.into_iter().collect())
+}
+
 /// The mutants worth handing `Runner::prepare`: those the cheap filters
 /// admit (sample, coverage, …) and no costly filter already remembers
 /// rejecting. `--schemata` builds every prepared mutant into its schema, and
@@ -587,8 +634,27 @@ fn prepare_candidates(filters: &[Box<dyn Filter>], mutants: &[Arc<Mutant>]) -> V
         .collect()
 }
 
+/// Every mutant generated this run, in the forms a `--mutant` selector may
+/// name it.
+fn select_candidates(
+    mutants: &[Arc<Mutant>],
+    files: &FileArtifacts,
+) -> Vec<filter::select::Candidate> {
+    mutants
+        .iter()
+        .map(|m| filter::select::Candidate {
+            id: m.id.clone(),
+            rel: m.relative_id(&files.root),
+            key: m.relative_key(&files.root),
+            abs_key: m.key.clone(),
+            describe: m.describe(),
+        })
+        .collect()
+}
+
 /// Whether [`evaluate_admitted`] would serve `mutant` from the cache (a full
-/// or killer hit) without running it.
+/// or killer hit) without running it. Never for a `--mutant`/`--status` run:
+/// an explicit re-run must run.
 fn is_cached(
     cfg: &Config,
     cache: &Cache,
@@ -597,6 +663,9 @@ fn is_cached(
     test_tree: &TestTree,
     mutant: &Mutant,
 ) -> bool {
+    if cfg.select.is_some() {
+        return false;
+    }
     let Some(hash) = mutant_identity_hash(
         cfg,
         mutant,
@@ -607,7 +676,7 @@ fn is_cached(
         return false;
     };
     let scope = compute_mutant_scope(scope_prefix, cfg, test_tree, mutant);
-    let key = cache_key(mutant, &files.root, &files.anchors);
+    let key = mutant.relative_key(&files.root);
     cache.lookup_entry(&key, &hash, &scope).is_some()
         || cache
             .lookup_killer(&key, &hash, |t| {
@@ -686,6 +755,7 @@ fn persist(
     report.config_hash = Some(crate::history::universe_hash(cfg));
     report.duration_ms = u64::try_from(started.elapsed().as_millis()).ok();
     report.coverage_selection = Some(cfg.coverage.is_some());
+    report.env = Some(crate::report::env::RunEnv::capture(cfg));
 
     let entry = if cfg.history {
         let hash = crate::history::config_hash(cfg);
@@ -985,9 +1055,7 @@ struct EvalCtx<'a> {
     scope_maps: &'a HashMap<PathBuf, ScopeMap>,
     /// Per-test executed-code digests for the `coverage` cache mode.
     cov_identity: Option<&'a CovIdentity>,
-    /// Top-level def/class positions per file, for [`cache_key`].
-    anchors: &'a HashMap<PathBuf, Anchors>,
-    /// Project root, for [`cache_key`].
+    /// Project root, for [`Mutant::relative_key`].
     root: &'a Path,
     scope_prefix: &'a str,
     test_tree: &'a TestTree,
@@ -1048,12 +1116,13 @@ fn evaluate_admitted(ctx: &EvalCtx, mutant: &Arc<Mutant>) -> MutantOutcome {
         ctx.scope_maps,
         ctx.cov_identity,
     );
-    let key = cache_key(mutant, ctx.root, ctx.anchors);
+    let key = mutant.relative_key(ctx.root);
 
-    if let Some(hash) = &identity_hash {
+    // A `--mutant`/`--status` run skips the lookup but still records.
+    if let Some(hash) = identity_hash.as_ref().filter(|_| ctx.cfg.select.is_none()) {
         let cached = lock_recover(ctx.cache).lookup_entry(&key, hash, &scope);
         if let Some((cached, checked)) = cached {
-            // The key survives edits that move the mutant (see `cache_key`),
+            // The key survives edits that move the mutant (see `Mutant::key`),
             // so the stored outcome may carry an old line and range: report
             // the mutant as it is now, and classify against today's source.
             let cached = cached.rebind(mutant.clone());
@@ -1376,7 +1445,7 @@ fn audit_one(ctx: &EvalCtx, hit: &KillerHit) -> Option<MutantOutcome> {
         "cache audit: cached kill did not reproduce against its killer alone \
          (flaky or order-dependent test?); re-running the mutant"
     );
-    let key = cache_key(&hit.mutant, ctx.root, ctx.anchors);
+    let key = hit.mutant.relative_key(ctx.root);
     lock_recover(ctx.cache).remove(&key);
     let scope = compute_mutant_scope(ctx.scope_prefix, ctx.cfg, ctx.test_tree, &hit.mutant);
     let identity_hash = mutant_identity_hash(
@@ -1413,40 +1482,6 @@ fn sample_for_audit(mut hits: Vec<KillerHit>, rate: f64) -> Vec<KillerHit> {
 /// file-AST hash. Returns `None` when no hash is available for the file
 /// (e.g., I/O error during the eager hash pass) so the caller skips the
 /// cache for that mutant.
-/// The key a mutant's verdict is cached under.
-///
-/// `mutant.id` embeds the absolute byte offset, so any edit above a mutant —
-/// a line added to an earlier function, a comment above its `def` — gives it
-/// a new id and its cached verdict is never found again. Inside a top-level
-/// def/class the key uses the offset from that def's start instead:
-/// `file::bar@12:boundary-shift:>=->>`. Whether the verdict still holds is
-/// the identity hash's and scope's job, not the key's. Module-level mutants
-/// (and files that didn't parse) keep `mutant.id`, so their entries from
-/// before this key existed still hit.
-///
-/// The file part is relative to the project `root`, so a clone, worktree or
-/// CI cache restored at another path hits too ([`Cache::relativize_keys`]
-/// moves older absolute keys over on load).
-fn cache_key(mutant: &Mutant, root: &Path, anchors: &HashMap<PathBuf, Anchors>) -> String {
-    match anchors
-        .get(&mutant.file)
-        .and_then(|a| a.locate(mutant.range))
-    {
-        Some((def, offset)) => format!(
-            "{}::{def}@{offset}:{}:{}->{}",
-            mutant
-                .file
-                .strip_prefix(root)
-                .unwrap_or(&mutant.file)
-                .display(),
-            mutant.operator.name(),
-            mutant.original,
-            mutant.replacement
-        ),
-        None => mutant.relative_id(root),
-    }
-}
-
 fn mutant_identity_hash(
     cfg: &Config,
     mutant: &Mutant,
@@ -1592,12 +1627,7 @@ fn compute_scope_prefix(cfg: &Config) -> String {
     // a cache built either way serves the other.
     h.update(runner_cache_tag(cfg.runner).as_bytes());
     h.update(b"|python=");
-    let used = match cfg.runner {
-        RunnerKind::Pytest => crate::runner::python::pytest_interpreter(cfg.python.as_deref()),
-        RunnerKind::Rstest => crate::runner::python::rstest_interpreter(cfg.python.as_deref())
-            .unwrap_or_else(|| crate::runner::python::interpreter(None)),
-        RunnerKind::Unittest => crate::runner::python::interpreter(cfg.python.as_deref()),
-    };
+    let used = crate::runner::python::run_interpreter(cfg);
     h.update(
         crate::runner::python::interpreter_identity(
             &used,
@@ -1799,15 +1829,12 @@ struct FileArtifacts {
     /// Scope maps for the `scope` cache mode. Empty otherwise; files that fail
     /// to parse are absent (consumers fall back to the file hash).
     scope_maps: HashMap<PathBuf, ScopeMap>,
-    /// Top-level def/class positions, for [`cache_key`]. Files that failed to
-    /// parse are absent (their mutants keep `mutant.id` as the key).
-    anchors: HashMap<PathBuf, Anchors>,
     /// Source text for the equiv detector, so classification doesn't re-read
     /// the file per mutant. Empty when equiv detection is off.
     sources: HashMap<PathBuf, String>,
     /// `coverage` cache mode with a coverage DB; `None` otherwise.
     cov: Option<CovIdentity>,
-    /// Project root; [`cache_key`] makes paths relative to it.
+    /// Project root; cache keys are relative to it.
     root: PathBuf,
 }
 
@@ -1823,7 +1850,6 @@ fn analyze_unique_files(
 ) -> FileArtifacts {
     let mut hashes = HashMap::new();
     let mut scope_maps = HashMap::new();
-    let mut anchors = HashMap::new();
     let mut sources = HashMap::new();
     for m in mutants {
         if hashes.contains_key(&m.file) {
@@ -1837,9 +1863,6 @@ fn analyze_unique_files(
             }
         };
         hashes.insert(m.file.clone(), analysis.ast_hash);
-        if let Some(a) = analysis.anchors {
-            anchors.insert(m.file.clone(), a);
-        }
         if want_scope {
             match analysis.scope_map {
                 Some(map) => {
@@ -1864,7 +1887,6 @@ fn analyze_unique_files(
     FileArtifacts {
         hashes,
         scope_maps,
-        anchors,
         sources,
         cov: None,
         root: PathBuf::new(),
@@ -1944,6 +1966,7 @@ mod tests {
             line: 1,
             stmt_line: 1,
             body_line: 0,
+            key: String::new(),
             site: None,
         }
     }
@@ -2077,6 +2100,7 @@ mod tests {
             line: 2,
             stmt_line: 2,
             body_line: 0,
+            key: String::new(),
             site: None,
         };
         let cached = MutantOutcome::survived(m.clone());
@@ -2558,6 +2582,7 @@ mod tests {
             schemata: false,
             kill_order_path: PathBuf::from(".fermut/kill-order.json"),
             dominators_path: PathBuf::from(".fermut/dominators.json"),
+            ledger_path: PathBuf::from(".fermut/ledger.toml"),
             operator_profile: crate::config::OperatorProfile::Classic,
             only_dominators: false,
             inferred_audit_rate: 0.0,
@@ -2567,6 +2592,7 @@ mod tests {
             sample_seed: None,
             shard: None,
             mutants_from: None,
+            select: None,
             runner: RunnerKind::Pytest,
             python: None,
             unittest_pattern: None,
@@ -2643,7 +2669,6 @@ mod tests {
             file_hashes: &HashMap::new(),
             scope_maps: &HashMap::new(),
             cov_identity: None,
-            anchors: &HashMap::new(),
             root: Path::new(""),
             scope_prefix: "",
             test_tree: &TestTree::default(),
@@ -2730,23 +2755,12 @@ mod tests {
     /// emit it (absolute-offset id, 1-based line).
     fn ge_mutant_in(path: &std::path::Path, source: &str) -> Arc<Mutant> {
         std::fs::write(path, source).unwrap();
-        let start = source.find(">=").unwrap();
-        let line = source[..start].matches('\n').count() as u32 + 1;
-        Arc::new(Mutant {
-            id: format!("{}@{start}:boundary-shift:>=->>", path.display()),
-            file: path.to_path_buf(),
-            operator: Operator::BoundaryShift,
-            range: TextRange::new(
-                TextSize::from(start as u32),
-                TextSize::from((start + 2) as u32),
-            ),
-            original: ">=".into(),
-            replacement: ">".into(),
-            line,
-            stmt_line: line,
-            body_line: 0,
-            site: None,
-        })
+        let m = mutator::visitor::collect(path, source)
+            .unwrap()
+            .into_iter()
+            .find(|m| m.operator == Operator::BoundaryShift && m.original == ">=")
+            .unwrap();
+        Arc::new(m)
     }
 
     /// Evaluate `m` against `cache` with fresh per-file artifacts, as a run
@@ -2770,7 +2784,6 @@ mod tests {
             file_hashes: &a.hashes,
             scope_maps: &a.scope_maps,
             cov_identity: None,
-            anchors: &a.anchors,
             root: Path::new(""),
             scope_prefix: "",
             test_tree: &TestTree::default(),
@@ -2856,8 +2869,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let path = tmp.path().join("m.py");
         let m = ge_mutant_in(&path, BAR);
-        let a = analyze_unique_files(std::slice::from_ref(&m), false, false);
-        let key = cache_key(&m, Path::new(""), &a.anchors);
+        let key = m.relative_key(Path::new(""));
         let rel = BAR.find(">=").unwrap() - BAR.find("def bar").unwrap();
         assert!(
             key.ends_with(&format!("::bar@{rel}:boundary-shift:>=->>")),
@@ -2866,8 +2878,7 @@ mod tests {
 
         // Module level: no enclosing def, the id is the key.
         let top = ge_mutant_in(&path, "LIMIT = 1 >= 0\n");
-        let a = analyze_unique_files(std::slice::from_ref(&top), false, false);
-        assert_eq!(cache_key(&top, Path::new(""), &a.anchors), top.id);
+        assert_eq!(top.relative_key(Path::new("")), top.id);
     }
 
     #[test]
@@ -3076,6 +3087,7 @@ mod tests {
             line: 2,
             stmt_line: 2,
             body_line: 0,
+            key: String::new(),
             site: None,
         };
         let out = MutantOutcome::survived(m.clone());
@@ -3200,7 +3212,6 @@ mod tests {
             file_hashes: &hashes,
             scope_maps: &HashMap::new(),
             cov_identity: None,
-            anchors: &HashMap::new(),
             root: Path::new(""),
             scope_prefix: &prefix,
             test_tree: &tree,
@@ -3828,6 +3839,37 @@ mod tests {
     }
 
     #[test]
+    fn selection_baseline_runs_the_union_of_covering_tests() {
+        let fx = ScopeFixture::new();
+        fx.write_coverage(&[(1, &[TEST_A]), (2, &[TEST_A, TEST_B])]);
+        let cfg = fx.config(RunnerKind::Pytest, true);
+        let picked = Config {
+            select: Some(crate::config::Selection::default()),
+            ..cfg.clone()
+        };
+        let run = |lines: &[u32]| -> Vec<Arc<Mutant>> {
+            lines.iter().map(|&l| Arc::new(fx.mutant(l))).collect()
+        };
+        assert_eq!(
+            selection_baseline_ids(&picked, &run(&[1, 2])),
+            Some(vec![TEST_A.to_string(), TEST_B.to_string()])
+        );
+        assert_eq!(
+            selection_baseline_ids(&picked, &run(&[1])),
+            Some(vec![TEST_A.to_string()])
+        );
+        // No selection, no coverage, or a mutant no test covers (it runs the
+        // whole suite): the whole-suite baseline.
+        assert_eq!(selection_baseline_ids(&cfg, &run(&[1])), None);
+        let uncovered = Config {
+            coverage: None,
+            ..picked.clone()
+        };
+        assert_eq!(selection_baseline_ids(&uncovered, &run(&[1])), None);
+        assert_eq!(selection_baseline_ids(&picked, &run(&[1, 9])), None);
+    }
+
+    #[test]
     fn killer_outside_select_tests_is_no_killer_hit() {
         // A full run caches a kill by test_a. A `--select-tests` run that
         // selected only test_b must not report test_a's kill: the narrowed
@@ -4109,7 +4151,6 @@ mod tests {
             file_hashes: &empty_hashes,
             scope_maps: &empty_maps,
             cov_identity: None,
-            anchors: &HashMap::new(),
             root: Path::new(""),
             scope_prefix: "",
             test_tree: &tree,
@@ -4402,7 +4443,6 @@ mod tests {
             file_hashes: &empty_hashes,
             scope_maps: &empty_maps,
             cov_identity: None,
-            anchors: &HashMap::new(),
             root: Path::new(""),
             scope_prefix: "",
             test_tree: &tree,

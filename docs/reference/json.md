@@ -23,12 +23,18 @@ Trimmed from a real run of `examples/sample` (checkout path shortened to
 
 ```json
 {
+  "schema_version": 1,
   "summary": { "total": 207, "killed": 58, "survived": 17, "timed_out": 0,
                "skipped": 132, "equivalent": 0, "errored": 0,
                "mutation_score": 77.3, "scored": 75, "survivor_targets": 17 },
   "config_hash": "0386cc5f73a116a3…",
   "duration_ms": 10,
   "coverage_selection": true,
+  "env": { "fermut_version": "0.9.3", "build": "5688c09b6d", "ruff": "0.17.6",
+           "os": "macos", "arch": "aarch64", "command": ["fermut", "run"],
+           "runner": "pytest", "python": "/repo/.venv/bin/python",
+           "python_version": "3.13.13",
+           "packages": { "coverage": "7.18.0", "pytest": "9.2.0", "pytest-cov": "7.1.0" } },
   "outcomes": [
     { "status": "survived",
       "mutant": { "id": "/repo/src/calculator.py@216:boundary-shift:<=-><",
@@ -63,11 +69,13 @@ Trimmed from a real run of `examples/sample` (checkout path shortened to
 
 | Field | Meaning |
 |---|---|
+| `schema_version` | Version of this report shape, currently `1`. Raised only by a breaking change; new fields don't raise it. Absent from older reports. |
 | `shard` | `{"index": i, "total": n}` for one shard of a `--shard i/n` run; absent otherwise. |
 | `config_hash` | Hash of the settings that change verdicts, with `--shard` ignored, so every shard of one run agrees. History compares only runs with the same hash. |
 | `duration_ms` | Wall time of the run. After `merge`, the sum across shards. |
 | `coverage_selection` | Whether the run loaded per-test coverage, so uncovered mutants were skipped and every survivor is on a line some test runs. After `merge`, true if any input was. Absent from older reports. |
 | `projects` | After a [`merge DIR=REPORT`](cli/merge.md#projects-dirreport) only: one `{dir, config_hash, killed, survived, timed_out, skipped, errored, equivalent, inferred_killed}` per project, worst score first. |
+| `env` | Where the run happened. `fermut_version`, `build` (git commit, `-dirty` for a build with local changes, `unknown` outside git), `ruff` (the pinned ruff release), `os`, `arch`, `command` (fermut's argv), `runner`, `python` (the interpreter the tests ran on) and `python_version` (absent if that interpreter couldn't be run). `packages` maps test-stack distributions and every installed pytest plugin to its version. After `merge`, the first input's. Absent from older reports. |
 | `outcomes` | One entry per generated mutant. |
 
 ### Outcomes
@@ -113,6 +121,7 @@ Values of `filter` on a `skipped` outcome, in the order filters run:
 | Field | Meaning |
 |---|---|
 | `id` | `<file>@<byte offset>:<operator>:<original>-><replacement>`, with `exp:` before the operator for an experimental one and `parity:` for a parity one. Unique within a run. |
+| `key` | `<file>::<def>@<offset in def>:<operator>:<original>-><replacement>`: the id that survives edits elsewhere in the file. `<def>` is the enclosing top-level `def`/`class` (`name#2` for a second definition of that name), `<offset in def>` counts bytes from its start. At module level the key is the id. Use it to name a mutant across runs (`run --mutant`, `show`, `explain`). Absent in reports from fermut 0.9.3 and older. |
 | `file` | Absolute path of the source file. |
 | `operator` | Operator name in kebab case, without the `exp:` / `parity:` prefix the id carries (e.g. `numeric-type-swap`). See [Operators](operators/index.md). |
 | `range` | `[start, end]` byte offsets of the replaced text; `start` is the id's `@offset`. |
@@ -131,7 +140,7 @@ survivor and the other survivors in the same `(file, operator)`, each within
 | Field | Meaning |
 |---|---|
 | `rank` | 1 = write this test first. |
-| `id`, `file`, `line`, `operator`, `original`, `replacement` | The representative survivor, as in the run report, except `operator` keeps the `exp:` / `parity:` prefix (as `explain` does). |
+| `id`, `key`, `file`, `line`, `operator`, `original`, `replacement` | The representative survivor, as in the run report, except `key` is relative to the project root and `operator` keeps the `exp:` / `parity:` prefix (as `explain` does). |
 | `cluster_size` | Survivors in the cluster, the representative included. |
 | `ease` | `high`, `medium` or `low`: how directly a test can observe this operator's change. |
 | `min_gain_pts` | Score points gained by killing the representative alone, counting the survivors it subsumes (they die with it). |
@@ -148,7 +157,7 @@ many on stderr.
 
 | Field | Meaning |
 |---|---|
-| `mutant` | `id`, `file`, `line`, `operator`, `original`, `replacement`. |
+| `mutant` | `id`, `key` (relative to the project root), `file`, `line`, `operator`, `original`, `replacement`. |
 | `status` | The outcome's status, except that a timed-out mutant reads `timeout` (not `timed_out`). `filter` or `error` is added for a skipped or errored mutant. |
 | `source_context` | `start_line`, `mutant_line`, and `lines`: the source around the mutant (`--context N` widens it). |
 | `enclosing` | `kind` (`def`, `class`, …) and `name` of the enclosing definition, when there is one. |

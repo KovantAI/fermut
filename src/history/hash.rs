@@ -309,6 +309,7 @@ mod tests {
             schemata: false,
             kill_order_path: PathBuf::from(".fermut/kill-order.json"),
             dominators_path: PathBuf::from(".fermut/dominators.json"),
+            ledger_path: PathBuf::from(".fermut/ledger.toml"),
             operator_profile: crate::config::OperatorProfile::Classic,
             only_dominators: false,
             inferred_audit_rate: 0.0,
@@ -318,6 +319,7 @@ mod tests {
             sample_seed: None,
             shard: None,
             mutants_from: None,
+            select: None,
             runner: RunnerKind::Pytest,
             python: None,
             unittest_pattern: None,
@@ -585,5 +587,20 @@ mod tests {
             ..cfg()
         };
         assert_ne!(universe_hash(&sampled), full);
+    }
+
+    #[test]
+    fn universe_hash_ignores_select() {
+        // A `--mutant` run splices into the full run's report only while the
+        // two share a universe hash.
+        let picked = Config {
+            select: Some(crate::config::Selection {
+                selectors: vec!["src/m.py*".into()],
+                ids: ["src/m.py@1:arith-op-swap:+->-".to_string()].into(),
+                ..Default::default()
+            }),
+            ..cfg()
+        };
+        assert_eq!(universe_hash(&picked), universe_hash(&cfg()));
     }
 }

@@ -1283,6 +1283,55 @@ fn pytest_ini_marks_the_project_root_under_an_outer_pyproject() {
 }
 
 #[test]
+#[ignore = "requires pytest on PATH; enable once env is set up"]
+fn run_on_a_root_level_module_finds_the_root_tests_dir() {
+    // A module beside `tests/` at the project root (no package). `run m.py`
+    // looked for tests in `m.py/tests` and `run pkg` in `pkg/tests`: the
+    // default tests dir was always `<target>/tests`.
+    let tmp = tempfile::tempdir().unwrap();
+    let proj = tmp.path();
+    let write = |rel: &str, body: &str| {
+        let p = proj.join(rel);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, body).unwrap();
+    };
+    write(
+        "pyproject.toml",
+        "[project]\nname = \"m\"\nversion = \"0\"\n",
+    );
+    write("m.py", "def add(a, b):\n    return a + b\n");
+    write("pkg/__init__.py", "def sub(a, b):\n    return a - b\n");
+    write(
+        "tests/test_m.py",
+        "from m import add\nfrom pkg import sub\n\n\ndef test_add():\n    assert add(1, 2) == 3\n\n\ndef test_sub():\n    assert sub(3, 1) == 2\n",
+    );
+    for target in ["m.py", "pkg"] {
+        let report = proj.join("report.json");
+        Command::cargo_bin("fermut")
+            .unwrap()
+            .current_dir(proj)
+            .args(["run", target])
+            .args([
+                "--no-coverage",
+                "--no-ty-filter",
+                "--no-cache",
+                "--no-history",
+            ])
+            .args(["--fail-under", "0", "--json"])
+            .arg(&report)
+            .assert()
+            .success();
+        let json: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&report).unwrap()).unwrap();
+        let outcomes = json["outcomes"].as_array().unwrap();
+        assert!(
+            outcomes.iter().any(|o| o["status"] == "killed"),
+            "{target}: {outcomes:#?}"
+        );
+    }
+}
+
+#[test]
 #[ignore = "requires pytest + pytest-cov + coverage on PATH; enable once env is set up"]
 fn a_plugin_importing_the_broken_package_is_a_kill() {
     // #59: a `-p` plugin that imports the package under test (trio's
@@ -2201,6 +2250,264 @@ fn leftover_wave_completes_a_sweep_a_shard_ran_out_of_time_on() {
     assert_eq!(statuses(&p("final.json")), statuses(&p("full.json")));
 }
 
+/// `fermut run` on the sample with history and `.fermut/last.json` on (no
+/// `--json`), `extra` args appended; returns the assert for its exit code.
+fn sample_rerun(sample: &std::path::Path, extra: &[&str]) -> assert_cmd::assert::Assert {
+    Command::cargo_bin("fermut")
+        .unwrap()
+        .arg("run")
+        .arg(sample.join("src"))
+        .arg("--tests")
+        .arg(sample.join("tests"))
+        .args(["--no-ty-filter", "--fail-under", "0"])
+        .args(extra)
+        .assert()
+}
+
+fn history_lines(sample: &std::path::Path) -> usize {
+    std::fs::read_to_string(sample.join(".fermut/history.jsonl"))
+        .map(|s| s.lines().count())
+        .unwrap_or(0)
+}
+
+#[test]
+#[ignore = "requires pytest on PATH; enable once env is set up"]
+fn rerun_mutant_flips_its_verdict_and_keeps_the_rest_of_last_json() {
+    let tmp = tempfile::tempdir().unwrap();
+    let sample = tmp.path().join("sample");
+    copy_dir(&sample_path(), &sample);
+    let last = sample.join(".fermut/last.json");
+
+    sample_rerun(&sample, &[]).success();
+    let before = statuses(&last);
+    let history = history_lines(&sample);
+    assert!(history > 0, "the full run records history");
+    // `lo <= x` in `in_range`: the sample's weak test leaves it alive.
+    let id = before
+        .iter()
+        .find(|(id, st)| *st == "survived" && id.ends_with(":boundary-shift:<=-><"))
+        .map(|(id, _)| id.clone())
+        .expect("an in_range boundary survivor");
+
+    let mut tests = std::fs::read_to_string(sample.join("tests/test_calculator.py")).unwrap();
+    tests.push_str(
+        "\n\ndef test_in_range_bounds():\n    assert in_range(1, 1, 10) is True\n    \
+         assert in_range(10, 1, 10) is True\n",
+    );
+    std::fs::write(sample.join("tests/test_calculator.py"), tests).unwrap();
+
+    sample_rerun(&sample, &["--mutant", &id])
+        .success()
+        .stdout(contains("survived → killed"));
+    let after = statuses(&last);
+    assert_eq!(after.len(), before.len(), "last.json keeps every mutant");
+    for (k, v) in &before {
+        if *k == id {
+            assert_eq!(after[k], "killed");
+        } else {
+            assert_eq!(&after[k], v, "{k} untouched");
+        }
+    }
+    assert_eq!(
+        history_lines(&sample),
+        history,
+        "a selected run records no history"
+    );
+}
+
+#[test]
+#[ignore = "requires pytest on PATH; enable once env is set up"]
+fn rerun_status_survived_runs_exactly_the_survivors() {
+    let tmp = tempfile::tempdir().unwrap();
+    let sample = tmp.path().join("sample");
+    copy_dir(&sample_path(), &sample);
+    sample_rerun(&sample, &[]).success();
+    let survivors: std::collections::BTreeSet<String> = statuses(&sample.join(".fermut/last.json"))
+        .into_iter()
+        .filter(|(_, st)| st == "survived")
+        .map(|(id, _)| id)
+        .collect();
+    assert!(!survivors.is_empty());
+
+    let out = tmp.path().join("sel.json");
+    sample_rerun(
+        &sample,
+        &["--status", "survived", "--json", out.to_str().unwrap()],
+    )
+    .success();
+    let json: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&out).unwrap()).unwrap();
+    let ran: std::collections::BTreeSet<String> = json["outcomes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|o| o["filter"] != "unselected")
+        .map(|o| o["mutant"]["id"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(ran, survivors, "--json gets this run's selection");
+}
+
+#[test]
+#[ignore = "requires pytest on PATH; enable once env is set up"]
+fn rerun_repeat_flags_a_verdict_that_flips() {
+    // The test only consults the counter when the assertion fails, i.e. under
+    // the mutant: the first run kills it, the second lets it survive.
+    let tmp = tempfile::tempdir().unwrap();
+    let proj = tmp.path().join("proj");
+    let counter = tmp.path().join("counter");
+    let write = |rel: &str, body: &str| {
+        let p = proj.join(rel);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, body).unwrap();
+    };
+    write(
+        "pyproject.toml",
+        "[tool.fermut]\nsource_root = \"src\"\ntests = \"tests\"\n\n\
+         [tool.pytest.ini_options]\npythonpath = [\"src\"]\n",
+    );
+    write("src/m.py", "def f(x):\n    return x + 1\n");
+    write(
+        "tests/test_m.py",
+        &format!(
+            "import pathlib\nfrom m import f\n\nC = pathlib.Path(r\"{}\")\n\n\n\
+             def flip():\n    n = int(C.read_text()) if C.exists() else 0\n    \
+             C.write_text(str(n + 1))\n    return n % 2 == 1\n\n\n\
+             def test_f():\n    assert f(1) == 2 or flip()\n",
+            counter.display()
+        ),
+    );
+
+    Command::cargo_bin("fermut")
+        .unwrap()
+        .arg("run")
+        .arg(proj.join("src"))
+        .arg("--tests")
+        .arg(proj.join("tests"))
+        .args([
+            "--no-ty-filter",
+            "--no-cache",
+            "--mutant",
+            "*:arith-op-swap:+->-",
+            "--repeat",
+            "2",
+        ])
+        .assert()
+        .code(1)
+        .stdout(contains("killed 1/2, survived 1/2  ← flaky"))
+        .stderr(contains("changed verdict across 2 runs"));
+    let json: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(proj.join(".fermut/last.json")).unwrap())
+            .unwrap();
+    let flipped: Vec<&serde_json::Value> = json["outcomes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|o| o["status"] == "error")
+        .collect();
+    assert_eq!(flipped.len(), 1, "{json:#}");
+    assert_eq!(
+        flipped[0]["message"],
+        "verdict flipped across 2 runs: killed 1, survived 1"
+    );
+}
+
+/// A project whose `test_other` fails once `marker` exists: an unrelated red
+/// test (it covers no line of `f`) that only a whole-suite baseline runs.
+/// Coverage is written while it is still green.
+fn rerun_project_with_unrelated_red_test(tmp: &std::path::Path) -> std::path::PathBuf {
+    let proj = tmp.join("proj");
+    let marker = tmp.join("red");
+    let write = |rel: &str, body: &str| {
+        let p = proj.join(rel);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, body).unwrap();
+    };
+    write(
+        "pyproject.toml",
+        "[tool.fermut]\nsource_root = \"src\"\ntests = \"tests\"\n\n\
+         [tool.pytest.ini_options]\npythonpath = [\"src\"]\n",
+    );
+    write("src/m.py", "def f(x):\n    return x + 1\n");
+    write(
+        "tests/test_m.py",
+        "from m import f\n\n\ndef test_f():\n    assert f(1) == 2\n",
+    );
+    write(
+        "tests/test_other.py",
+        &format!(
+            "import pathlib\n\n\ndef test_other():\n    \
+             assert not pathlib.Path(r\"{}\").exists()\n",
+            marker.display()
+        ),
+    );
+    Command::cargo_bin("fermut")
+        .unwrap()
+        .arg("coverage")
+        .arg(&proj)
+        .assert()
+        .success();
+    std::fs::write(&marker, "").unwrap();
+    proj
+}
+
+fn rerun_cmd(proj: &std::path::Path, extra: &[&str]) -> assert_cmd::assert::Assert {
+    Command::cargo_bin("fermut")
+        .unwrap()
+        .arg("run")
+        .arg(proj.join("src"))
+        .arg("--tests")
+        .arg(proj.join("tests"))
+        .args(["--no-ty-filter", "--no-cache", "--fail-under", "0"])
+        .args(extra)
+        .assert()
+}
+
+#[test]
+#[ignore = "requires pytest on PATH; enable once env is set up"]
+fn rerun_mutant_baseline_runs_only_its_covering_tests() {
+    let tmp = tempfile::tempdir().unwrap();
+    let proj = rerun_project_with_unrelated_red_test(tmp.path());
+    // The whole suite is red: a full run refuses to start.
+    rerun_cmd(&proj, &[])
+        .code(3)
+        .stderr(contains("baseline test suite is not green"));
+    // The selected mutant's baseline runs only test_f, which is green.
+    rerun_cmd(&proj, &["--mutant", "*:arith-op-swap:+->-"])
+        .success()
+        .stderr(contains(
+            "baseline runs only the tests covering the selected mutants",
+        ))
+        .stdout(contains("killed: 1"));
+}
+
+#[test]
+#[ignore = "requires pytest on PATH; enable once env is set up"]
+fn rerun_keep_mirror_leaves_the_copy_and_logs_the_command() {
+    let tmp = tempfile::tempdir().unwrap();
+    let proj = rerun_project_with_unrelated_red_test(tmp.path());
+    rerun_cmd(&proj, &["--keep-mirror"])
+        .code(2)
+        .stderr(contains("--mutant"));
+    let out = rerun_cmd(
+        &proj,
+        &["--mutant", "*:arith-op-swap:+->-", "--keep-mirror"],
+    )
+    .success()
+    .stderr(contains("test command for"))
+    .stderr(contains("PYTHONHASHSEED="));
+    let stderr = String::from_utf8_lossy(&out.get_output().stderr).into_owned();
+    let kept: Vec<std::path::PathBuf> = stderr
+        .lines()
+        .filter_map(|l| l.strip_prefix("kept mirror: "))
+        .map(std::path::PathBuf::from)
+        .collect();
+    assert!(!kept.is_empty(), "{stderr}");
+    for dir in &kept {
+        assert!(dir.join("project/src/m.py").is_file(), "{}", dir.display());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
 #[test]
 fn merge_combines_reports() {
     let dir = tempfile::tempdir().unwrap();
@@ -2428,6 +2735,35 @@ fn doctor_reports_a_summary() {
         .arg(project)
         .assert()
         .stdout(contains("summary:"));
+}
+
+#[test]
+fn doctor_json_and_bug_report_print_to_stdout() {
+    let dir = tempfile::tempdir().unwrap();
+    let project = dir.path();
+    std::fs::write(
+        project.join("pyproject.toml"),
+        "[project]\nname = \"demo\"\n",
+    )
+    .unwrap();
+
+    // Exit code depends on the tools on PATH; the JSON shape does not.
+    let out = Command::cargo_bin("fermut")
+        .unwrap()
+        .args(["doctor", "--format", "json"])
+        .arg(project)
+        .output()
+        .unwrap();
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert!(v["summary"]["fail"].is_u64(), "{v}");
+
+    Command::cargo_bin("fermut")
+        .unwrap()
+        .arg("bug-report")
+        .arg(project)
+        .assert()
+        .success()
+        .stdout(contains("# fermut bug report"));
 }
 
 #[test]
@@ -3408,4 +3744,145 @@ fn stale_auto_discovered_coverage_is_noted_after_the_summary() {
         .assert()
         .success()
         .stderr(contains("note: this run ignored stale coverage"));
+}
+
+#[test]
+fn badge_and_ledger_read_the_default_report() {
+    let tmp = tempfile::tempdir().unwrap();
+    Command::cargo_bin("fermut")
+        .unwrap()
+        .current_dir(tmp.path())
+        .args(["badge", "--score", "91"])
+        .assert()
+        .success()
+        .stdout(contains("brightgreen"));
+    // No `.fermut/last.json` here: both fail naming the default report.
+    Command::cargo_bin("fermut")
+        .unwrap()
+        .current_dir(tmp.path())
+        .arg("badge")
+        .assert()
+        .failure()
+        .stderr(contains("last.json"));
+    Command::cargo_bin("fermut")
+        .unwrap()
+        .current_dir(tmp.path())
+        .args(["ledger", "add", "1", "--kind", "accepted", "--reason", "r"])
+        .assert()
+        .failure()
+        .stderr(contains("last.json"));
+}
+
+fn git(dir: &std::path::Path, args: &[&str]) {
+    let ok = std::process::Command::new("git")
+        .current_dir(dir)
+        .args([
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "-c",
+            "commit.gpgsign=false",
+        ])
+        .args(args)
+        .status()
+        .unwrap()
+        .success();
+    assert!(ok, "git {args:?}");
+}
+
+fn hook(sub: &str, stdin: String, env: &[(&str, &str)]) -> String {
+    let mut c = Command::cargo_bin("fermut").unwrap();
+    c.args(["hook", sub]).write_stdin(stdin);
+    for (k, v) in env {
+        c.env(k, v);
+    }
+    let out = c.assert().success().get_output().stdout.clone();
+    String::from_utf8(out).unwrap()
+}
+
+#[test]
+#[ignore = "requires pytest + pytest-cov + coverage on PATH; enable once env is set up"]
+fn stop_hook_blocks_on_survivors_in_changed_lines() {
+    let tmp = tempfile::tempdir().unwrap();
+    let sample = tmp.path().join("sample");
+    copy_dir(&sample_path(), &sample);
+    git(&sample, &["init", "-q"]);
+    let stdin = serde_json::json!({ "cwd": sample }).to_string();
+    let on = [("FERMUT_STOP_HOOK", "1")];
+
+    // No Python change since HEAD: silent, no run.
+    git(&sample, &["add", "-A"]);
+    git(&sample, &["commit", "-qm", "init"]);
+    assert_eq!(hook("claude-stop", stdin.clone(), &on), "");
+
+    // Rewrite the weakly-tested `in_range`: its boundary mutants survive.
+    let src = sample.join("src/calculator.py");
+    let text = std::fs::read_to_string(&src).unwrap();
+    std::fs::write(
+        &src,
+        text.replace("return lo <= x <= hi", "return lo <= x and x <= hi"),
+    )
+    .unwrap();
+    let out = hook("claude-stop", stdin, &on);
+    let v: serde_json::Value = serde_json::from_str(out.trim()).unwrap();
+    assert_eq!(v["decision"], "block", "{out}");
+    assert!(
+        v["reason"].as_str().unwrap().contains("src/calculator.py:"),
+        "{out}"
+    );
+}
+
+#[test]
+fn stop_hook_reports_a_failed_run() {
+    // A changed .py with no project to run: the run fails, the hook says so.
+    let tmp = tempfile::tempdir().unwrap();
+    git(tmp.path(), &["init", "-q"]);
+    std::fs::write(tmp.path().join("a.py"), "x = 1\n").unwrap();
+    let stdin = serde_json::json!({ "cwd": tmp.path() }).to_string();
+    let out = hook(
+        "claude-stop",
+        stdin,
+        &[
+            ("FERMUT_STOP_HOOK", "true"),
+            ("FERMUT_STOP_HOOK_MAX_TIME", "5"),
+        ],
+    );
+    let v: serde_json::Value = serde_json::from_str(out.trim()).unwrap();
+    assert!(
+        v["systemMessage"].as_str().unwrap().contains("failed"),
+        "{out}"
+    );
+    // Off by default.
+    let stdin = serde_json::json!({ "cwd": tmp.path() }).to_string();
+    assert_eq!(hook("claude-stop", stdin, &[]), "");
+}
+
+#[test]
+fn pre_tool_hook_asks_unless_turned_off() {
+    let stdin = serde_json::json!({
+        "tool_name": "Bash",
+        "tool_input": { "command": "fermut ledger add k" },
+    })
+    .to_string();
+    let out = hook("claude-pre-tool", stdin.clone(), &[]);
+    assert!(out.contains("\"permissionDecision\":\"ask\""), "{out}");
+    assert_eq!(hook("claude-pre-tool", stdin, &[("FERMUT_GUARD", "0")]), "");
+}
+
+#[test]
+fn session_start_hook_falls_back_to_the_working_dir() {
+    // No `cwd` in the input and no history in the working dir: silent.
+    let tmp = tempfile::tempdir().unwrap();
+    let out = Command::cargo_bin("fermut")
+        .unwrap()
+        .current_dir(tmp.path())
+        .args(["hook", "claude-session-start"])
+        .write_stdin("{}")
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    assert!(out.is_empty());
 }

@@ -46,6 +46,11 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
   as `mutmut results` does. Before, it listed only survived and timeout.
 
 ### Fixed
+- A run that was killed part-way (Ctrl+C, out of memory, a CI timeout)
+  lost every verdict it had, because the cache was written only at the
+  end. Each verdict is now also appended to `.fermut/cache.journal` as it
+  lands, and the next run picks them up, so rerunning the same command
+  resumes where the killed run stopped.
 - `fermut run m.py` on a module at the project root looked for tests in
   `m.py/tests` and failed the baseline; `fermut run pkg` on a package
   without its own `tests/` did the same with `pkg/tests`. With no `tests`

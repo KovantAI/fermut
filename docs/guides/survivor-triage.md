@@ -15,8 +15,9 @@ unkillable cases, see
 
 The detail view from `fermut show` is the unit of triage:
 
-`fermut show report.json` lists survived and timed-out outcomes with
-their index (`--all` lists every outcome); pass an index (or a mutant
+`fermut show report.json` lists every outcome a test could still kill
+(survived, timeout, error, uncovered) with its index (`--all` lists every
+outcome, `--status survived` only survivors); pass an index (or a mutant
 id) to see one. The index counts all outcomes, not just survivors:
 
 ```sh
@@ -188,8 +189,8 @@ suite genuinely doesn't exercise.
 
 ## Surviving outcomes that aren't `SURVIVED`
 
-`fermut show --all` reports three outcomes you might mistake for "needs a
-test" (plain `fermut show` lists only `SURVIVED` and `TIMEOUT`):
+`fermut show` reports outcomes you might mistake for "needs a
+test" (`fermut show --status survived` lists only `SURVIVED`):
 
 - **`ERROR`** — pytest crashed before producing a verdict. Not a
   test gap; usually a test-suite side effect on the source tree.
@@ -198,8 +199,9 @@ test" (plain `fermut show` lists only `SURVIVED` and `TIMEOUT`):
   `3 × baseline + 5 s` (capped at an explicit `--timeout`) by default. Counts as
   killed for scoring. Worth investigating if the mutant introduced
   an infinite loop in code that *could* be reached at runtime.
-- **`SKIPPED`** — a filter dropped the mutant. Not a survivor at
-  all; nothing to triage.
+- **`SKIPPED`** — a filter dropped the mutant. The default list shows
+  only the coverage filter's skips (`--status uncovered`): no test runs
+  that line, so the gap is a missing test, not a weak one.
 
 Only triage rows with status `SURVIVED`.
 

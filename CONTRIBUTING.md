@@ -311,9 +311,11 @@ Maintainers only.
 # 4. Tag the merge commit:
 git tag -a v0.2.0 -m "v0.2.0"
 git push origin v0.2.0
-# 5. .github/workflows/release.yml builds wheels for 5 targets and publishes
-#    them via PyPI trusted publishing: a workflow_dispatch run goes to
-#    TestPyPI, and a pushed v* tag publishes to public PyPI.
+# 5. .github/workflows/release.yml builds wheels for 5 targets, installs
+#    each on its platform and runs examples/sample, then publishes them via
+#    PyPI trusted publishing: a workflow_dispatch run goes to TestPyPI, and
+#    a pushed v* tag publishes to public PyPI. A tag that doesn't match
+#    Cargo.toml's version fails before publishing.
 ```
 
 ## Reporting issues

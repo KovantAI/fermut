@@ -37,10 +37,37 @@ use subcmd::{
     trend::{trend, TrendGroupBy, TrendScale},
 };
 
+/// `--version`: semver + git SHA, then the pinned ruff tag (build.rs).
+/// `-V` prints the first line only.
+const LONG_VERSION: &str = concat!(
+    env!("CARGO_PKG_VERSION"),
+    " (",
+    env!("FERMUT_GIT_SHA"),
+    ")\nruff parser: ",
+    env!("FERMUT_RUFF_TAG"),
+    "\nembedded ty: ",
+    embedded_ty!(),
+);
+
+#[cfg(feature = "embedded-ty")]
+macro_rules! embedded_ty {
+    () => {
+        env!("FERMUT_RUFF_TAG")
+    };
+}
+#[cfg(not(feature = "embedded-ty"))]
+macro_rules! embedded_ty {
+    () => {
+        "off (subprocess ty only)"
+    };
+}
+use embedded_ty;
+
 #[derive(Parser, Debug)]
 #[command(
     name = "fermut",
-    version,
+    version = concat!(env!("CARGO_PKG_VERSION"), " (", env!("FERMUT_GIT_SHA"), ")"),
+    long_version = LONG_VERSION,
     about = "Rust-powered, ty-aware mutation testing for Python"
 )]
 pub struct Cli {
@@ -815,6 +842,15 @@ impl Cli {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn long_version_names_ruff_pin() {
+        // build.rs parses the tag out of Cargo.toml; a reformatted
+        // dependency line would silently print "unknown".
+        assert!(LONG_VERSION.starts_with(env!("CARGO_PKG_VERSION")));
+        assert_ne!(env!("FERMUT_RUFF_TAG"), "unknown");
+        assert!(LONG_VERSION.contains(&format!("ruff parser: {}", env!("FERMUT_RUFF_TAG"))));
+    }
 
     #[test]
     fn report_positional_falls_back_to_last_json() {

@@ -9,6 +9,10 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
 ## [Unreleased]
 
 ### Added
+- `fermut --version` names the build: the git commit it was built from
+  (`-dirty` when tracked files had local changes, `unknown` outside a git
+  checkout) and the ruff release the parser and embedded ty are pinned to.
+  `-V` prints the first line only.
 - `fermut badge` writes a Shields endpoint badge (JSON) for the mutation
   score, from `.fermut/last.json`, `--report` or `--score`. A run that
   scored nothing shows a grey `N/A`.

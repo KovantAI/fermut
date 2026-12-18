@@ -92,6 +92,78 @@ add this to the project's `.claude/settings.json`:
 }
 ```
 
+#### Test the agent's edits when it stops (opt-in)
+
+The plugin also has a Stop hook, off until you turn it on. Each time
+Claude finishes a turn with uncommitted `.py` changes, the hook runs
+`fermut run --since HEAD` on the lines it changed. If mutants survive, the
+hook stops Claude from finishing and hands it the list (file, line,
+mutation, key), so it writes the missing tests before it reports back.
+
+Turn it on for a project in `.claude/settings.json`:
+
+```json
+{
+  "env": {
+    "FERMUT_STOP_HOOK": "1"
+  }
+}
+```
+
+How it behaves:
+
+- It does nothing when no `.py` file has uncommitted changes, or when
+  Claude is already continuing because of this hook. At most one extra
+  round per turn, so a mutant nobody can kill doesn't loop.
+- The run is capped at `FERMUT_STOP_HOOK_MAX_TIME` seconds (default 240;
+  the hook's own timeout is 300). Mutants not reached in time are skipped,
+  and the cache means the next stop picks up where this one left off.
+- It runs with `--no-history`, so it doesn't add entries to your trend log.
+- If the run fails (red baseline, broken config), Claude isn't blocked; you
+  see a one-line message instead.
+- New files count too, even before they're `git add`ed (gitignored ones
+  don't).
+- It needs `fermut` on `PATH`, like the MCP server.
+
+#### Ask before the score is raised without a test
+
+An agent told to raise the score can do it without writing tests: mark
+mutants ignored or equivalent, or change the config so fewer mutants
+count. The plugin's guard makes Claude Code ask you first when Claude:
+
+- adds a `# fermut: ignore` marker (any form) to a file,
+- edits `.fermut/ledger.toml` or runs `fermut ledger add`,
+- changes `ops`, `skip_ops`, `operators`, `exclude`, `ignore_patterns`,
+  `fail_under` or `sample` in `fermut.toml` or `[tool.fermut]`.
+
+Everything else goes through untouched. The guard is on by default; set
+`"FERMUT_GUARD": "0"` under `"env"` in `.claude/settings.json` to turn it
+off.
+
+#### Score at session start
+
+When a project has `.fermut/history.jsonl`, each new session starts with
+one line of context for Claude: the last run's score, survivor count, the
+file with the most survivors, and a pointer to `fermut next`. Nothing is
+added in projects without one.
+
+#### Survivor-killer agent
+
+The plugin adds a `survivor-killer` subagent. Give it one file, one
+function or a list of mutant keys. It works through those survivors in its
+own context (explain, write the test, re-run the mutant) and returns only
+what it killed, what it judged equivalent and why, and the tests it added.
+Run one per file to work several files at once. It changes only test
+files and never adds ignore markers or ledger entries itself.
+
+#### Commands
+
+| Command | Does |
+|---|---|
+| `/fermut:check` | Mutation-test your uncommitted changes (`fermut run --since HEAD`) and list the survivors. |
+| `/fermut:pr [base]` | Mutation-test the branch against `base` (default `main`) before opening a PR, and say whether the `fail_under` gate would pass. |
+| `/fermut:triage <key>` | Explain one mutant, then write a test that kills it, or propose a ledger entry for you to approve. |
+
 ### Cursor
 
 Cursor loads Agent Skills from `.agents/skills/` and `.cursor/skills/`, and

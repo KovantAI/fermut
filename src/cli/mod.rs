@@ -574,6 +574,11 @@ enum Cmd {
     /// lines: read it before posting.
     BugReport(subcmd::bug_report::BugReportArgs),
 
+    /// Entry points for editor/agent hooks (the Claude Code plugin's Stop
+    /// hook). Not for direct use.
+    #[command(hide = true, subcommand)]
+    Hook(subcmd::hook::HookCmd),
+
     /// Generate a self-contained HTML dashboard combining the trend log
     /// with the latest run's survivor drill-down. The page is a single
     /// file with inline CSS and SVG — no JavaScript, no external assets.
@@ -831,6 +836,7 @@ impl Cli {
             Cmd::Score(args) => score(args),
             Cmd::Badge(args) => subcmd::badge::run(args),
             Cmd::BugReport(args) => subcmd::bug_report::run(args),
+            Cmd::Hook(cmd) => subcmd::hook::run(cmd),
             Cmd::Dashboard(args) => dashboard(args),
             Cmd::Doctor(args) => doctor(args),
             Cmd::Baseline(args) => baseline(args),

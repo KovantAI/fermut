@@ -875,6 +875,32 @@ mod tests {
     }
 
     #[test]
+    fn journal_failures_only_cost_crash_safety() {
+        let tmp = tempfile::tempdir().unwrap();
+        // Parent is a file: the journal can't be opened, inserts still work.
+        let blocker = tmp.path().join("blocker");
+        std::fs::write(&blocker, "").unwrap();
+        let mut c = journaled(&blocker.join("cache.json"), None);
+        assert!(c.journal.is_none());
+        insert_killed(&mut c, "a");
+        assert_eq!(c.len(), 1);
+
+        // A write that fails turns journaling off.
+        let ro = tmp.path().join("ro.journal");
+        std::fs::write(&ro, "").unwrap();
+        c.journal = Some(File::open(&ro).unwrap());
+        insert_killed(&mut c, "b");
+        assert!(c.journal.is_none());
+        assert_eq!(c.len(), 2);
+
+        // A journal path that can't be removed fails the save.
+        let path = tmp.path().join("cache.json");
+        std::fs::create_dir(journal_path(&path)).unwrap();
+        let err = c.save(&path).unwrap_err();
+        assert!(format!("{err:#}").contains("removing cache journal"));
+    }
+
+    #[test]
     fn tmp_sibling_handles_bare_and_rootless_paths() {
         let pid = std::process::id();
         assert_eq!(

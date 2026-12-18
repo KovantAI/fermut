@@ -35,7 +35,7 @@ fermut [-v|-vv|-q] <subcommand> [flags...]
 | **[`score`](score.md)**             | Emit the agent reward signal (score + delta + survivor diff) for the latest run. |
 | **[`badge`](badge.md)**             | Write a Shields endpoint badge for the mutation score.                         |
 | **[`subsume`](subsume.md)**         | Find dominator mutants in recorded kill-sets; print the dominator score.        |
-| **[`ledger`](ledger.md)**           | Mark mutants equivalent or accepted in `.fermut/ledger.toml`, out of the score. |
+| **[`ledger`](ledger.md)**           | Mark mutants equivalent or accepted in `.fermut/ledger.toml`, out of the score; remove or prune stale entries. |
 | **[`hom`](hom.md)**                 | *Experimental.* Search recorded kill-sets for strongly-subsuming 2nd-order mutants. |
 | **[`dashboard`](dashboard.md)**     | Generate a self-contained HTML dashboard (trend + survivor drill-down).        |
 | **[`doctor`](doctor.md)**           | Diagnose environment + config.                                                 |

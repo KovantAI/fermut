@@ -9,6 +9,11 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
 ## [Unreleased]
 
 ### Added
+- `fermut ledger remove <KEY>...` and `fermut ledger prune --stale` remove
+  ledger entries, so cleaning up no longer means hand-editing
+  `.fermut/ledger.toml`. `prune --stale` drops the entries `fermut run`
+  warns about: the mutant is now detected or no longer exists. See
+  [`fermut ledger`](docs/reference/cli/ledger.md).
 - A `--diff-only` or `--since` run lists the suppressions its diff adds:
   new `# fermut: ignore` markers, ledger entries, and changed `ops`,
   `skip_ops`, `exclude`, `fail_under` or `sample` settings. They show in

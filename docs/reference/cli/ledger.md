@@ -32,4 +32,30 @@ catch new ones:
 fermut show --format ids | xargs fermut ledger add --kind accepted --reason "legacy baseline"
 ```
 
+## `fermut ledger remove`
+
+```sh
+fermut ledger remove <KEY>...
+```
+
+Removes the entries with these keys (as `add` printed them, or as they
+appear in the file). A key the ledger doesn't have is an error and nothing
+changes. Other entries, and comments not directly above a removed entry,
+are kept.
+
+## `fermut ledger prune`
+
+```sh
+fermut ledger prune --stale [--report <PATH>]
+```
+
+Removes the entries the report proves stale, the ones `fermut run` warns
+about: the mutant is now killed or timed out, or the key matches no mutant
+of a file the report covered (the source was edited). An entry for a file
+the report didn't cover is kept. `--report` defaults to
+`.fermut/last.json`. Prints each removed key and why.
+
+Neither command asks under the Claude Code guard hook: removing an entry
+can only lower the score.
+
 Commit `.fermut/ledger.toml` so the team shares it. `fermut clean` keeps it.

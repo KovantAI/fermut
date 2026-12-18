@@ -40,7 +40,7 @@ pub fn load(path: &std::path::Path) -> Result<Report> {
 }
 
 /// [`load`] without the ledger: the verdicts as the run recorded them.
-fn load_raw(path: &std::path::Path) -> Result<Report> {
+pub(crate) fn load_raw(path: &std::path::Path) -> Result<Report> {
     let text = std::fs::read_to_string(path)
         .with_context(|| format!("reading report {}", path.display()))?;
     serde_json::from_str(&text).with_context(|| format!("parsing report {}", path.display()))

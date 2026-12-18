@@ -116,7 +116,9 @@ ledger edit at once; the history entry (`fermut score`, `trend`, gates)
 updates on the next run. The cache keeps the real verdict, so deleting an
 entry counts the mutant again without re-running it. `fermut run` warns
 about stale entries: a key no mutant in a tested file has any more
-(edited source), or a mutant that is now killed. A malformed ledger
+(edited source), or a mutant that is now killed. `fermut ledger prune
+--stale` removes those; `fermut ledger remove <KEY>...` removes any entry.
+A malformed ledger
 fails the run rather than silently changing the score.
 
 ## Worked example

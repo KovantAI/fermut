@@ -13,6 +13,14 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
   when Claude finishes a turn with uncommitted Python changes, fermut
   mutation-tests the changed lines and, if mutants survive, hands Claude
   the list to write tests for before it stops.
+- The Claude Code plugin asks you before Claude adds a `# fermut: ignore`
+  marker, edits the mutant ledger, or changes a setting that drops mutants
+  or lowers `fail_under` (`FERMUT_GUARD=0` turns this off). New sessions
+  get a one-line summary of the last score. It also adds a
+  `survivor-killer` subagent and `/fermut:check`, `/fermut:pr` and
+  `/fermut:triage` commands.
+- `--diff-only` and `--since` count untracked files (not gitignored) as
+  changed, so a new module is mutated before it's committed.
 - `fermut bug-report` writes one Markdown document for a bug report:
   version, environment, effective config, `doctor`'s checks, the files in
   `.fermut/` and the last run's summary.

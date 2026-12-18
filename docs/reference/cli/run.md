@@ -48,8 +48,8 @@ fermut run [PATH] [flags...]
 | `--operators <profile>`     | `minimal`                        | Compare / `and`-`or` operator set: `minimal`, `classic`, `full`. See [Operator profiles](../operators/profiles.md). |
 | `--ops <list>`              | all                              | Allowlist operators.                                                  |
 | `--skip-ops <list>`         | none                             | Denylist operators (wins over `--ops`).                                |
-| `--diff-only [base]`        | off                              | Restrict to lines changed vs base ref (default `main`).               |
-| `--since <SPEC>`            | off                              | Restrict to lines touched since commit or date. See [Incremental runs](#incremental-runs-since). |
+| `--diff-only [base]`        | off                              | Restrict to lines changed vs base ref (default `main`), uncommitted edits included. Untracked files (not gitignored) count as changed throughout. |
+| `--since <SPEC>`            | off                              | Restrict to lines touched since commit or date; untracked files (not gitignored) count as changed throughout. See [Incremental runs](#incremental-runs-since). |
 | `--no-diff-only`            | off                              | Override `diff_only`/`since` from config — force full sweep. Mutually exclusive with `--diff-only` and `--since`. |
 | `--coverage [path]`         | flag absent: auto-discover `.coverage`; bare `--coverage`: `coverage.json` | Per-mutant test selection from coverage contexts. Accepts a `.coverage` SQLite DB or a `coverage.json` export (format sniffed). Auto-discovery of `.coverage` at the project root happens only when the flag is absent; a bare `--coverage` with no path means `coverage.json`. See [Coverage](#coverage-integration). |
 | `--no-coverage`             | off                              | Override `coverage` from config — disable coverage filtering for this run. Mutually exclusive with `--coverage`. |

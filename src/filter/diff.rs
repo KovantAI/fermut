@@ -30,6 +30,9 @@ use crate::mutator::Mutant;
 
 pub struct DiffFilter {
     changed: HashMap<PathBuf, HashSet<u32>>,
+    /// Untracked files (not gitignored): new, so every line counts as
+    /// changed. `git diff` never lists them.
+    untracked: HashSet<PathBuf>,
     label: &'static str,
 }
 
@@ -43,6 +46,7 @@ impl DiffFilter {
         let stdout = git_diff(&["--unified=0", "--relative", &merge_base], cwd)?;
         Ok(Self {
             changed: parse_unified_diff(&stdout, cwd),
+            untracked: git_untracked(cwd)?,
             label: "diff-only",
         })
     }
@@ -54,6 +58,7 @@ impl DiffFilter {
         let stdout = git_diff(&["--unified=0", "--relative", &commit], cwd)?;
         Ok(Self {
             changed: parse_unified_diff(&stdout, cwd),
+            untracked: git_untracked(cwd)?,
             label: "since",
         })
     }
@@ -66,11 +71,11 @@ impl Filter for DiffFilter {
 
     fn admits(&self, m: &Mutant) -> Result<bool> {
         let canonical = m.file.canonicalize().unwrap_or_else(|_| m.file.clone());
-        Ok(self
-            .changed
-            .get(&canonical)
-            .map(|set| set.contains(&m.line))
-            .unwrap_or(false))
+        Ok(self.untracked.contains(&canonical)
+            || self
+                .changed
+                .get(&canonical)
+                .is_some_and(|set| set.contains(&m.line)))
     }
 }
 
@@ -129,6 +134,29 @@ fn git_merge_base(base: &str, cwd: &Path) -> Result<String> {
         return Err(unrelated());
     }
     Ok(s)
+}
+
+/// Untracked, non-ignored files under `cwd`, canonicalized.
+fn git_untracked(cwd: &Path) -> Result<HashSet<PathBuf>> {
+    let out = Command::new("git")
+        .args(["ls-files", "--others", "--exclude-standard", "-z"])
+        .current_dir(cwd)
+        .output()
+        .context("could not run `git` — is it installed and on PATH?")?;
+    if !out.status.success() {
+        return Err(git_diff_error(
+            &String::from_utf8_lossy(&out.stderr),
+            out.status,
+        ));
+    }
+    Ok(String::from_utf8_lossy(&out.stdout)
+        .split('\0')
+        .filter(|p| !p.is_empty())
+        .map(|p| {
+            let p = cwd.join(p);
+            p.canonicalize().unwrap_or(p)
+        })
+        .collect())
 }
 
 fn git_diff(args: &[&str], cwd: &Path) -> Result<String> {
@@ -463,6 +491,23 @@ mod tests {
         assert!(filter.admits(&mutant_at(f.clone(), 2)).unwrap());
         assert!(!filter.admits(&mutant_at(f, 1)).unwrap());
         assert!(!filter.admits(&mutant_at(cwd.join("other.py"), 2)).unwrap());
+    }
+
+    #[test]
+    fn untracked_files_count_as_wholly_changed_unless_ignored() {
+        let tmp = repo_with_one_commit();
+        let cwd = tmp.path();
+        std::fs::write(cwd.join(".gitignore"), "gen.py\n").unwrap();
+        std::fs::write(cwd.join("new.py"), "x\ny\n").unwrap();
+        std::fs::write(cwd.join("gen.py"), "x\n").unwrap();
+        for filter in [
+            DiffFilter::from_git_since("HEAD", cwd).unwrap(),
+            DiffFilter::from_git("main", cwd).unwrap(),
+        ] {
+            assert!(filter.admits(&mutant_at(cwd.join("new.py"), 2)).unwrap());
+            assert!(!filter.admits(&mutant_at(cwd.join("gen.py"), 1)).unwrap());
+            assert!(!filter.admits(&mutant_at(cwd.join("f.py"), 1)).unwrap());
+        }
     }
 
     #[test]

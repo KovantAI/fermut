@@ -1,6 +1,29 @@
 {
-  "description": "Opt-in (FERMUT_STOP_HOOK=1): when Claude stops, mutation-test the Python lines changed since HEAD and hand surviving mutants back to it.",
+  "description": "fermut: a one-line score summary at session start; a prompt before edits that would raise the mutation score without a test (FERMUT_GUARD=0 turns it off); and, opt-in with FERMUT_STOP_HOOK=1, mutation-testing Claude's uncommitted Python changes when it stops.",
   "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "fermut hook claude-session-start",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Edit|Write|MultiEdit|Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "fermut hook claude-pre-tool",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
     "Stop": [
       {
         "hooks": [

@@ -1,10 +1,16 @@
-//! `fermut hook claude-stop` — the Claude Code plugin's Stop hook.
+//! `fermut hook ...` — the Claude Code plugin's hooks. Each reads the hook's
+//! JSON on stdin and prints nothing when it doesn't apply: a hook that gets in
+//! the way gets uninstalled.
 //!
-//! When the agent finishes a turn, mutation-test the lines it changed since
-//! the last commit and, if mutants survive, block the stop with a list of
-//! them so the agent writes the missing tests. Opt-in (`FERMUT_STOP_HOOK=1`),
-//! time-capped, and silent when nothing applies: a hook that gets in the way
-//! gets uninstalled.
+//! - `claude-stop` (Stop): when the agent finishes a turn, mutation-test the
+//!   lines it changed since the last commit and, if mutants survive, block the
+//!   stop with a list of them so the agent writes the missing tests. Opt-in
+//!   (`FERMUT_STOP_HOOK=1`) and time-capped.
+//! - `claude-pre-tool` (PreToolUse): ask the user before the agent raises the
+//!   score without tests — an ignore pragma, a ledger entry, or a config edit
+//!   that drops mutants or lowers the gate. On unless `FERMUT_GUARD=0`.
+//! - `claude-session-start` (SessionStart): one line on the project's last
+//!   score, from `.fermut/history.jsonl`.
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -25,10 +31,17 @@ const DEFAULT_MAX_TIME: u64 = 240;
 /// Survivors listed in the message; the rest are counted.
 const LISTED: usize = 10;
 
+// The `claude-` prefix is the CLI name `hooks.json` calls; other agents' hooks
+// would sit beside them.
+#[allow(clippy::enum_variant_names)]
 #[derive(clap::Subcommand, Debug)]
 pub(crate) enum HookCmd {
-    /// Claude Code Stop hook: reads the hook's JSON on stdin.
+    /// Claude Code Stop hook.
     ClaudeStop,
+    /// Claude Code PreToolUse hook (Edit, Write, MultiEdit, Bash).
+    ClaudePreTool,
+    /// Claude Code SessionStart hook.
+    ClaudeSessionStart,
 }
 
 #[derive(Deserialize, Default)]
@@ -40,19 +53,191 @@ struct StopInput {
 }
 
 pub(crate) fn run(cmd: HookCmd) -> Result<()> {
-    match cmd {
+    let mut raw = String::new();
+    std::io::stdin().read_to_string(&mut raw)?;
+    let out = match cmd {
         HookCmd::ClaudeStop => {
-            let mut raw = String::new();
-            std::io::stdin().read_to_string(&mut raw)?;
             let input: StopInput = serde_json::from_str(&raw).unwrap_or_default();
             let enabled =
                 std::env::var(ENABLE_ENV).is_ok_and(|v| matches!(v.as_str(), "1" | "true"));
-            if let Some(out) = claude_stop(&input, enabled) {
-                println!("{out}");
-            }
-            Ok(())
+            claude_stop(&input, enabled)
         }
+        HookCmd::ClaudePreTool => {
+            let off = std::env::var(GUARD_ENV).is_ok_and(|v| matches!(v.as_str(), "0" | "false"));
+            let input: PreToolInput = serde_json::from_str(&raw).unwrap_or_default();
+            if off {
+                None
+            } else {
+                claude_pre_tool(&input)
+            }
+        }
+        HookCmd::ClaudeSessionStart => {
+            let input: StopInput = serde_json::from_str(&raw).unwrap_or_default();
+            let cwd = input.cwd.or_else(|| std::env::current_dir().ok());
+            cwd.and_then(|c| session_start(&c))
+        }
+    };
+    if let Some(out) = out {
+        println!("{out}");
     }
+    Ok(())
+}
+
+/// `FERMUT_GUARD=0` turns the PreToolUse guard off.
+const GUARD_ENV: &str = "FERMUT_GUARD";
+
+/// Config keys whose change can raise the score without a test: they drop
+/// mutants or lower the gate.
+const GUARDED_KEYS: &[&str] = &[
+    "ops",
+    "skip_ops",
+    "operators",
+    "exclude",
+    "ignore_patterns",
+    "fail_under",
+    "fail-under",
+    "sample",
+];
+
+#[derive(Deserialize, Default)]
+struct PreToolInput {
+    #[serde(default)]
+    tool_name: String,
+    #[serde(default)]
+    tool_input: serde_json::Value,
+}
+
+/// Why this tool call can raise the score without a test, if it can.
+fn gaming_reason(input: &PreToolInput) -> Option<String> {
+    let ti = &input.tool_input;
+    let s = |k: &str| ti.get(k).and_then(|v| v.as_str()).unwrap_or("");
+    if input.tool_name == "Bash" {
+        return s("command").contains("fermut ledger add").then(|| {
+            "command adds mutants to the fermut ledger, which drops them from the score".into()
+        });
+    }
+    let path = Path::new(s("file_path"));
+    let (old, new) = match input.tool_name.as_str() {
+        // A Write replaces whatever is on disk.
+        "Write" => (
+            std::fs::read_to_string(path).unwrap_or_default(),
+            s("content").to_string(),
+        ),
+        "Edit" => (s("old_string").to_string(), s("new_string").to_string()),
+        "MultiEdit" => {
+            let edits = ti.get("edits").and_then(|e| e.as_array());
+            let join = |k: &str| {
+                edits
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|e| e.get(k)?.as_str())
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            };
+            (join("old_string"), join("new_string"))
+        }
+        _ => return None,
+    };
+    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+    if name == "ledger.toml" && path.parent().is_some_and(|p| p.ends_with(".fermut")) {
+        return Some("edit changes the fermut ledger, which drops mutants from the score".into());
+    }
+    if new.matches("fermut: ignore").count() > old.matches("fermut: ignore").count() {
+        return Some(
+            "edit adds a `# fermut: ignore` marker, which drops mutants from the score".into(),
+        );
+    }
+    // pyproject.toml: only edits that touch `[tool.fermut]` (an Edit's
+    // old_string around it, or a Write of a file that has it), so a ruff
+    // `exclude` alone doesn't ask.
+    let is_config = name == "fermut.toml"
+        || (name == "pyproject.toml"
+            && (old.contains("tool.fermut") || new.contains("tool.fermut")));
+    if is_config && guarded_lines(&old) != guarded_lines(&new) {
+        return Some(format!(
+            "edit changes a fermut setting that can drop mutants or lower the gate ({})",
+            GUARDED_KEYS.join(", ")
+        ));
+    }
+    None
+}
+
+/// Lines setting a guarded key, trimmed, in order.
+fn guarded_lines(text: &str) -> Vec<&str> {
+    text.lines()
+        .map(str::trim)
+        .filter(|l| {
+            GUARDED_KEYS.iter().any(|k| {
+                l.strip_prefix(k)
+                    .is_some_and(|rest| rest.trim_start().starts_with('='))
+            })
+        })
+        .collect()
+}
+
+fn claude_pre_tool(input: &PreToolInput) -> Option<String> {
+    let why = gaming_reason(input)?;
+    Some(
+        serde_json::json!({
+            "hookSpecificOutput": {
+                "hookEventName": "PreToolUse",
+                "permissionDecision": "ask",
+                "permissionDecisionReason": format!(
+                    "fermut: this {why}. Approve only if no test can catch the mutant."
+                ),
+            }
+        })
+        .to_string(),
+    )
+}
+
+/// One line of context for a new session, from the last history entry.
+fn session_start(cwd: &Path) -> Option<String> {
+    let root = crate::history::resolve_root(cwd);
+    let entries = crate::history::load(&root.join(".fermut").join("history.jsonl")).ok()?;
+    let last = entries.last()?;
+    let mut line = format!(
+        "fermut (mutation testing) is set up here. Last run {}: score {:.1}%, {} survived, {} killed.",
+        last.timestamp, last.mutation_score, last.survived, last.killed
+    );
+    if let Some(top) = last
+        .survivor_ids
+        .as_deref()
+        .and_then(|ids| top_file(ids, &root))
+    {
+        line.push_str(&format!(" Most survivors: {top}."));
+    }
+    line.push_str(
+        " `fermut next` (or the fermut MCP tools) gives the next survivor to kill; \
+         the fermut-mutation-testing skill has the workflow.",
+    );
+    Some(
+        serde_json::json!({
+            "hookSpecificOutput": {
+                "hookEventName": "SessionStart",
+                "additionalContext": line,
+            }
+        })
+        .to_string(),
+    )
+}
+
+/// The file with the most survivor ids (`file@...` or `file::...`),
+/// relative to `root` when under it.
+fn top_file(ids: &[String], root: &Path) -> Option<String> {
+    let prefix = format!("{}{}", root.display(), std::path::MAIN_SEPARATOR);
+    let mut counts: std::collections::HashMap<&str, usize> = Default::default();
+    for id in ids {
+        let id = id.strip_prefix(&prefix).unwrap_or(id);
+        // Not `:`: a Windows drive letter has one.
+        let file = id.split(['@']).next().unwrap_or(id);
+        let file = file.split("::").next().unwrap_or(file);
+        *counts.entry(file).or_default() += 1;
+    }
+    counts
+        .into_iter()
+        .max_by(|a, b| a.1.cmp(&b.1).then(b.0.cmp(a.0)))
+        .map(|(f, n)| format!("{f} ({n})"))
 }
 
 /// The hook's stdout JSON, or `None` to let the stop go ahead silently.
@@ -173,6 +358,79 @@ mod tests {
             key: String::new(),
             site: None,
         })
+    }
+
+    fn pre(tool: &str, input: serde_json::Value) -> Option<String> {
+        gaming_reason(&PreToolInput {
+            tool_name: tool.into(),
+            tool_input: input,
+        })
+    }
+
+    #[test]
+    fn guard_asks_on_score_gaming_edits_only() {
+        use serde_json::json;
+        // Ignore markers, added but not kept or removed.
+        assert!(pre("Edit", json!({"file_path": "a.py", "old_string": "x = 1", "new_string": "x = 1  # fermut: ignore"})).is_some());
+        assert!(pre("Edit", json!({"file_path": "a.py", "old_string": "x = 1  # fermut: ignore", "new_string": "x = 2  # fermut: ignore"})).is_none());
+        assert!(pre("MultiEdit", json!({"file_path": "a.py", "edits": [{"old_string": "a", "new_string": "b"}, {"old_string": "c", "new_string": "c  # fermut: ignore-start"}]})).is_some());
+        // Ledger, by file and by command.
+        assert!(pre(
+            "Write",
+            json!({"file_path": "/r/.fermut/ledger.toml", "content": "[[mutant]]"})
+        )
+        .is_some());
+        assert!(pre(
+            "Bash",
+            json!({"command": "fermut ledger add k --kind equivalent --reason x"})
+        )
+        .is_some());
+        assert!(pre("Bash", json!({"command": "fermut run"})).is_none());
+        // Config: guarded keys only, and pyproject only around [tool.fermut].
+        assert!(pre("Edit", json!({"file_path": "fermut.toml", "old_string": "fail_under = 80", "new_string": "fail_under = 60"})).is_some());
+        assert!(pre(
+            "Edit",
+            json!({"file_path": "fermut.toml", "old_string": "jobs = 4", "new_string": "jobs = 8"})
+        )
+        .is_none());
+        assert!(pre("Edit", json!({"file_path": "fermut.toml", "old_string": "x", "new_string": "x\nskip_ops = [\"number-shift\"]"})).is_some());
+        assert!(pre("Edit", json!({"file_path": "pyproject.toml", "old_string": "[tool.ruff]\nexclude = []", "new_string": "[tool.ruff]\nexclude = [\"a\"]"})).is_none());
+        assert!(pre("Edit", json!({"file_path": "pyproject.toml", "old_string": "[tool.fermut]\nexclude = []", "new_string": "[tool.fermut]\nexclude = [\"a/**\"]"})).is_some());
+        // Ordinary edits.
+        assert!(pre("Edit", json!({"file_path": "tests/test_a.py", "old_string": "a", "new_string": "assert f() == 2"})).is_none());
+        assert!(pre("Read", json!({"file_path": ".fermut/ledger.toml"})).is_none());
+    }
+
+    #[test]
+    fn guard_output_asks() {
+        let input = PreToolInput {
+            tool_name: "Bash".into(),
+            tool_input: serde_json::json!({"command": "fermut ledger add k"}),
+        };
+        let v: serde_json::Value = serde_json::from_str(&claude_pre_tool(&input).unwrap()).unwrap();
+        assert_eq!(v["hookSpecificOutput"]["permissionDecision"], "ask");
+        assert_eq!(v["hookSpecificOutput"]["hookEventName"], "PreToolUse");
+    }
+
+    #[test]
+    fn session_start_is_silent_without_history_and_summarizes_with_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::write(tmp.path().join("pyproject.toml"), "").unwrap();
+        assert!(session_start(tmp.path()).is_none());
+        let dir = tmp.path().join(".fermut");
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::write(
+            dir.join("history.jsonl"),
+            r#"{"schema_version":1,"timestamp":"2026-12-18T10:00:00Z","mutation_score":84.2,"killed":80,"survived":15,"timed_out":0,"skipped":0,"errored":0,"survivor_ids":["pkg/a.py@1:x","pkg/a.py@2:x","pkg/b.py@3:x"]}"#,
+        )
+        .unwrap();
+        let out = session_start(tmp.path()).expect("summary");
+        let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+        let ctx = v["hookSpecificOutput"]["additionalContext"]
+            .as_str()
+            .unwrap();
+        assert!(ctx.contains("score 84.2%, 15 survived"), "{ctx}");
+        assert!(ctx.contains("Most survivors: pkg/a.py (2)"), "{ctx}");
     }
 
     #[test]

@@ -190,7 +190,8 @@ pub(crate) struct FilterArgs {
 /// the variant because the `run` arm consumes them directly.
 #[derive(Args, Debug, Default)]
 pub(crate) struct RunConfigArgs {
-    /// Test directory passed to pytest. Defaults to `<path>/tests`.
+    /// Test directory passed to pytest. Defaults to `<path>/tests` (beside a
+    /// file `<path>`), else the project root's `tests/`.
     #[arg(long)]
     pub tests: Option<PathBuf>,
 

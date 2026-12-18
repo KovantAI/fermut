@@ -45,6 +45,13 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
   mutant a test could still kill: survived, timeout, error and uncovered,
   as `mutmut results` does. Before, it listed only survived and timeout.
 
+### Fixed
+- `fermut run m.py` on a module at the project root looked for tests in
+  `m.py/tests` and failed the baseline; `fermut run pkg` on a package
+  without its own `tests/` did the same with `pkg/tests`. With no `tests`
+  configured, fermut now looks beside a file target, then falls back to the
+  project root's `tests/`. `fermut coverage` uses the same default.
+
 ## [0.9.3] - 2026-12-16
 
 ### Added

@@ -1,0 +1,16 @@
+{
+  "description": "Opt-in (FERMUT_STOP_HOOK=1): when Claude stops, mutation-test the Python lines changed since HEAD and hand surviving mutants back to it.",
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "fermut hook claude-stop",
+            "timeout": 300
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -9,6 +9,10 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
 ## [Unreleased]
 
 ### Added
+- The Claude Code plugin has an opt-in Stop hook (`FERMUT_STOP_HOOK=1`):
+  when Claude finishes a turn with uncommitted Python changes, fermut
+  mutation-tests the changed lines and, if mutants survive, hands Claude
+  the list to write tests for before it stops.
 - `fermut bug-report` writes one Markdown document for a bug report:
   version, environment, effective config, `doctor`'s checks, the files in
   `.fermut/` and the last run's summary.

@@ -12,6 +12,7 @@ pub mod dashboard;
 pub mod doctor;
 pub mod explain;
 pub mod hom;
+pub mod hook;
 pub mod init;
 pub mod install_skills;
 pub mod ledger;

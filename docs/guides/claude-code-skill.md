@@ -92,6 +92,39 @@ add this to the project's `.claude/settings.json`:
 }
 ```
 
+#### Test the agent's edits when it stops (opt-in)
+
+The plugin also has a Stop hook, off until you turn it on. Each time
+Claude finishes a turn with uncommitted `.py` changes, the hook runs
+`fermut run --since HEAD` on the lines it changed. If mutants survive, the
+hook stops Claude from finishing and hands it the list (file, line,
+mutation, key), so it writes the missing tests before it reports back.
+
+Turn it on for a project in `.claude/settings.json`:
+
+```json
+{
+  "env": {
+    "FERMUT_STOP_HOOK": "1"
+  }
+}
+```
+
+How it behaves:
+
+- It does nothing when no `.py` file has uncommitted changes, or when
+  Claude is already continuing because of this hook. At most one extra
+  round per turn, so a mutant nobody can kill doesn't loop.
+- The run is capped at `FERMUT_STOP_HOOK_MAX_TIME` seconds (default 240;
+  the hook's own timeout is 300). Mutants not reached in time are skipped,
+  and the cache means the next stop picks up where this one left off.
+- It runs with `--no-history`, so it doesn't add entries to your trend log.
+- If the run fails (red baseline, broken config), Claude isn't blocked; you
+  see a one-line message instead.
+- `--since HEAD` reads `git diff`, so a brand-new file Claude hasn't
+  `git add`ed yet isn't mutated.
+- It needs `fermut` on `PATH`, like the MCP server.
+
 ### Cursor
 
 Cursor loads Agent Skills from `.agents/skills/` and `.cursor/skills/`, and

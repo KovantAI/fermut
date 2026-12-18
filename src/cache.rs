@@ -561,9 +561,12 @@ impl Cache {
         let raw = serde_json::to_string_pretty(self).context("serializing cache")?;
         atomic_write(path, raw)?;
         match &self.journal {
-            // Truncate through our handle: O_APPEND writes keep landing at
-            // the (new) end.
-            Some(f) => f.set_len(0).context("emptying cache journal")?,
+            // Truncate through a fresh write handle: Windows' append-only
+            // handle lacks FILE_WRITE_DATA, so `set_len` on it is denied.
+            // Appends through ours keep landing at the (new) end.
+            Some(_) => {
+                File::create(journal_path(path)).context("emptying cache journal")?;
+            }
             None => match std::fs::remove_file(journal_path(path)) {
                 Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
                     return Err(e).context("removing cache journal");

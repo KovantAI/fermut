@@ -3772,3 +3772,117 @@ fn badge_and_ledger_read_the_default_report() {
         .failure()
         .stderr(contains("last.json"));
 }
+
+fn git(dir: &std::path::Path, args: &[&str]) {
+    let ok = std::process::Command::new("git")
+        .current_dir(dir)
+        .args([
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "-c",
+            "commit.gpgsign=false",
+        ])
+        .args(args)
+        .status()
+        .unwrap()
+        .success();
+    assert!(ok, "git {args:?}");
+}
+
+fn hook(sub: &str, stdin: String, env: &[(&str, &str)]) -> String {
+    let mut c = Command::cargo_bin("fermut").unwrap();
+    c.args(["hook", sub]).write_stdin(stdin);
+    for (k, v) in env {
+        c.env(k, v);
+    }
+    let out = c.assert().success().get_output().stdout.clone();
+    String::from_utf8(out).unwrap()
+}
+
+#[test]
+#[ignore = "requires pytest + pytest-cov + coverage on PATH; enable once env is set up"]
+fn stop_hook_blocks_on_survivors_in_changed_lines() {
+    let tmp = tempfile::tempdir().unwrap();
+    let sample = tmp.path().join("sample");
+    copy_dir(&sample_path(), &sample);
+    git(&sample, &["init", "-q"]);
+    let stdin = serde_json::json!({ "cwd": sample }).to_string();
+    let on = [("FERMUT_STOP_HOOK", "1")];
+
+    // No Python change since HEAD: silent, no run.
+    git(&sample, &["add", "-A"]);
+    git(&sample, &["commit", "-qm", "init"]);
+    assert_eq!(hook("claude-stop", stdin.clone(), &on), "");
+
+    // Rewrite the weakly-tested `in_range`: its boundary mutants survive.
+    let src = sample.join("src/calculator.py");
+    let text = std::fs::read_to_string(&src).unwrap();
+    std::fs::write(
+        &src,
+        text.replace("return lo <= x <= hi", "return lo <= x and x <= hi"),
+    )
+    .unwrap();
+    let out = hook("claude-stop", stdin, &on);
+    let v: serde_json::Value = serde_json::from_str(out.trim()).unwrap();
+    assert_eq!(v["decision"], "block", "{out}");
+    assert!(
+        v["reason"].as_str().unwrap().contains("src/calculator.py:"),
+        "{out}"
+    );
+}
+
+#[test]
+fn stop_hook_reports_a_failed_run() {
+    // A changed .py with no project to run: the run fails, the hook says so.
+    let tmp = tempfile::tempdir().unwrap();
+    git(tmp.path(), &["init", "-q"]);
+    std::fs::write(tmp.path().join("a.py"), "x = 1\n").unwrap();
+    let stdin = serde_json::json!({ "cwd": tmp.path() }).to_string();
+    let out = hook(
+        "claude-stop",
+        stdin,
+        &[
+            ("FERMUT_STOP_HOOK", "true"),
+            ("FERMUT_STOP_HOOK_MAX_TIME", "5"),
+        ],
+    );
+    let v: serde_json::Value = serde_json::from_str(out.trim()).unwrap();
+    assert!(
+        v["systemMessage"].as_str().unwrap().contains("failed"),
+        "{out}"
+    );
+    // Off by default.
+    let stdin = serde_json::json!({ "cwd": tmp.path() }).to_string();
+    assert_eq!(hook("claude-stop", stdin, &[]), "");
+}
+
+#[test]
+fn pre_tool_hook_asks_unless_turned_off() {
+    let stdin = serde_json::json!({
+        "tool_name": "Bash",
+        "tool_input": { "command": "fermut ledger add k" },
+    })
+    .to_string();
+    let out = hook("claude-pre-tool", stdin.clone(), &[]);
+    assert!(out.contains("\"permissionDecision\":\"ask\""), "{out}");
+    assert_eq!(hook("claude-pre-tool", stdin, &[("FERMUT_GUARD", "0")]), "");
+}
+
+#[test]
+fn session_start_hook_falls_back_to_the_working_dir() {
+    // No `cwd` in the input and no history in the working dir: silent.
+    let tmp = tempfile::tempdir().unwrap();
+    let out = Command::cargo_bin("fermut")
+        .unwrap()
+        .current_dir(tmp.path())
+        .args(["hook", "claude-session-start"])
+        .write_stdin("{}")
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    assert!(out.is_empty());
+}

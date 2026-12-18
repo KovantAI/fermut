@@ -402,6 +402,22 @@ mod tests {
     }
 
     #[test]
+    fn guard_compares_a_write_with_the_file_on_disk() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("a.py");
+        std::fs::write(&path, "x = 1  # fermut: ignore\n").unwrap();
+        let write = |content: &str| {
+            pre(
+                "Write",
+                serde_json::json!({"file_path": path, "content": content}),
+            )
+        };
+        // Same marker count as on disk: fine; one more: asks.
+        assert!(write("x = 2  # fermut: ignore\n").is_none());
+        assert!(write("x = 2  # fermut: ignore\ny = 3  # fermut: ignore\n").is_some());
+    }
+
+    #[test]
     fn guard_output_asks() {
         let input = PreToolInput {
             tool_name: "Bash".into(),

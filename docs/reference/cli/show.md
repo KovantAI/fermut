@@ -5,6 +5,7 @@ Inspect mutants from a prior JSON report. `fermut results` is an alias
 
 ```sh
 fermut show [REPORT] [SELECTOR] [--all | --status S]... [--file GLOB] [--op NAME]... [--format F]
+fermut show [REPORT] SELECTOR --apply
 ```
 
 | Argument / flag       | Effect                                                                  |
@@ -16,6 +17,7 @@ fermut show [REPORT] [SELECTOR] [--all | --status S]... [--file GLOB] [--op NAME
 | `--file GLOB`         | List only mutants in files matching the glob, relative to the project root (`src/pkg/**`) or absolute. |
 | `--op NAME`           | List only this operator, as the detail view's `operator :` line names it. Repeatable. |
 | `--format F`          | List format: `text` (default), `json` (the selected outcomes, in the report's schema), `ids` (one key per line), or `tsv` (header row, then `index status key file line operator original replacement`; tabs, newlines and backslashes escaped). Only `text` takes a `SELECTOR`. |
+| `--apply`             | Write the selected mutant into the working tree (`mutmut apply`) and print its diff. Refuses, changing nothing, if the file no longer holds the mutant's original text at its byte range (edited since the run: re-run first). Undo with `git checkout -- <file>`. |
 
 Scripting: re-run every erroring mutant in one package —
 

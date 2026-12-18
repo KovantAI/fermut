@@ -222,7 +222,7 @@ A side-by-side example:
 | `mutmut results`                    | `fermut results` (reads `.fermut/last.json`, written by every `run`) |
 | `mutmut show <name>`                | `fermut show <id>`                              |
 | `mutmut browse` (3.x)               | `fermut show` (list, then `fermut show N`), or `fermut dashboard` |
-| `mutmut apply <name>` (3.x)         | no equivalent: `fermut show <id>` prints the diff to apply by hand |
+| `mutmut apply <name>` (3.x)         | `fermut show <id> --apply`                      |
 | `mutmut tests-for-mutant <name>` (3.x) | `fermut explain <id>` (lists the covering tests) |
 | `mutmut print-time-estimates` (3.x) | `fermut list` (what a run would test, without running it) |
 | `mutmut export-cicd-stats` (3.x)    | `fermut run --json out.json`, or `fermut score` |

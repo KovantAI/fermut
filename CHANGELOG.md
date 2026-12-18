@@ -9,6 +9,9 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
 ## [Unreleased]
 
 ### Added
+- `fermut show <id> --apply` writes a mutant into the working tree, like
+  `mutmut apply`. It refuses if the file changed at the mutant's site since
+  the run.
 - `fermut cache stats|why|prune`: see how the next run would serve each
   mutant from the cache (hit, killer hit, survivor delta, or miss and its
   cause), ask why one mutant misses, and drop entries for mutants that no

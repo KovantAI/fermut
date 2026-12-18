@@ -95,9 +95,8 @@ pub(crate) fn doctor(opts: DoctorArgs) -> Result<()> {
     if matches!(opts.format, crate::cli::Format::Json) {
         let report = diagnose(&opts.path);
         println!("{}", serde_json::to_string_pretty(&report)?);
-        let s = &report["summary"];
-        let bad = s["fail"].as_u64() > Some(0) || (opts.strict && s["warn"].as_u64() > Some(0));
-        if bad {
+        let n = |k: &str| report["summary"][k].as_u64().unwrap_or(0);
+        if fails(n("fail"), n("warn"), opts.strict) {
             std::process::exit(1);
         }
         return Ok(());
@@ -115,11 +114,15 @@ pub(crate) fn doctor(opts: DoctorArgs) -> Result<()> {
         counts.ok, counts.warn, counts.fail, skip_suffix
     );
 
-    let bad = counts.fail > 0 || (opts.strict && counts.warn > 0);
-    if bad {
+    if fails(counts.fail as u64, counts.warn as u64, opts.strict) {
         std::process::exit(1);
     }
     Ok(())
+}
+
+/// Exit-code verdict shared by both output formats.
+fn fails(fail: u64, warn: u64, strict: bool) -> bool {
+    fail > 0 || (strict && warn > 0)
 }
 
 /// Run the same checks as the `doctor` subcommand but return them as a JSON
@@ -805,6 +808,16 @@ mod tests {
         assert_eq!(parse_python_version("Python 3.10.14+"), Some((3, 10)));
         assert_eq!(parse_python_version("3.11.0"), Some((3, 11)));
         assert_eq!(parse_python_version("garbage"), None);
+    }
+
+    #[test]
+    fn fails_on_any_fail_and_on_warn_only_when_strict() {
+        assert!(!fails(0, 0, false));
+        assert!(!fails(0, 0, true));
+        assert!(fails(1, 0, false));
+        assert!(fails(1, 0, true));
+        assert!(!fails(0, 1, false));
+        assert!(fails(0, 1, true));
     }
 
     #[test]

@@ -146,6 +146,24 @@ mod tests {
     }
 
     #[test]
+    fn run_writes_the_report_to_output() {
+        let tmp = tempfile::tempdir().unwrap();
+        let out = tmp.path().join("report.md");
+        run(BugReportArgs {
+            path: tmp.path().to_path_buf(),
+            output: Some(out.clone()),
+        })
+        .unwrap();
+        let text = std::fs::read_to_string(&out).unwrap();
+        assert!(text.starts_with("# fermut bug report"), "{text}");
+    }
+
+    #[test]
+    fn json_pretty_prints() {
+        assert_eq!(json(&serde_json::json!({"a": 1})), "{\n  \"a\": 1\n}");
+    }
+
+    #[test]
     fn listing_shows_sizes_and_dirs() {
         let tmp = tempfile::tempdir().unwrap();
         std::fs::write(tmp.path().join("cache.json"), "{}").unwrap();

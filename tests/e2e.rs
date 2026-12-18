@@ -2738,6 +2738,35 @@ fn doctor_reports_a_summary() {
 }
 
 #[test]
+fn doctor_json_and_bug_report_print_to_stdout() {
+    let dir = tempfile::tempdir().unwrap();
+    let project = dir.path();
+    std::fs::write(
+        project.join("pyproject.toml"),
+        "[project]\nname = \"demo\"\n",
+    )
+    .unwrap();
+
+    // Exit code depends on the tools on PATH; the JSON shape does not.
+    let out = Command::cargo_bin("fermut")
+        .unwrap()
+        .args(["doctor", "--format", "json"])
+        .arg(project)
+        .output()
+        .unwrap();
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert!(v["summary"]["fail"].is_u64(), "{v}");
+
+    Command::cargo_bin("fermut")
+        .unwrap()
+        .arg("bug-report")
+        .arg(project)
+        .assert()
+        .success()
+        .stdout(contains("# fermut bug report"));
+}
+
+#[test]
 fn dashboard_writes_self_contained_html() {
     let (_tmp, project) = history_regression_project();
     let out = project.join("dash.html");

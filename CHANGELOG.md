@@ -11,6 +11,19 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
 ## [0.9.3] - 2026-12-16
 
 ### Added
+- `fermut run --mutant <SEL>` re-runs only the chosen mutants: an id, a
+  def-relative id, a glob, a substring, or `N` for the N-th outcome in
+  `last.json`. `--status survived` (or any status) re-runs every mutant the
+  last run left in that state. Selected mutants skip the cache lookup, their
+  verdicts are spliced into `.fermut/last.json` (the rest is kept), no
+  history is recorded, and the output shows each changed verdict
+  (`survived → killed`). `--repeat N` runs the selection N times and records
+  a mutant whose verdict changes as `error`, exiting 1. MCP `fermut_run`
+  takes the same selectors as `mutants`; `explain` and `next` suggest the
+  command after a kill hint. With coverage, the baseline runs only the tests
+  covering the selection (typer, one mutant: 146 → 4 s). The run logs each
+  mutant's test command and environment; `--keep-mirror` keeps fermut's copy
+  of the project to rerun it by hand.
 - The JSON report records `coverage_selection`: whether the run loaded
   per-test coverage. `merge` sets it when any input did.
 - `fermut score` (and MCP `fermut_score`) report `scored`, the mutants the

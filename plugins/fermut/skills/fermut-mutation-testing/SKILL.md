@@ -170,7 +170,9 @@ Then:
    and uncovered lines count as survivors (on pyjwt, 311 s instead of 36 s,
    with twice the survivors).
 3. Re-run the same `fermut run` command. The cache re-runs only the mutants
-   your change affects.
+   your change affects. To check one target first, `fermut run --mutant '<id>'`
+   runs just that mutant and prints `survived → killed`; it records no
+   history, so `fermut score` needs the full re-run.
 4. Check the iteration helped:
 
    ```bash
@@ -201,7 +203,9 @@ usually under a minute.
 Mutants run in forks of one pytest that already imported the suite
 (schemata, on by default with pytest on Unix). If a verdict looks wrong,
 re-run that file with `--no-schemata`. A verdict that differs only under
-schemata, run after run, is a fermut bug worth reporting.
+schemata, run after run, is a fermut bug worth reporting. For a suspected
+flaky verdict, `fermut run --mutant '<id>' --repeat 10` tallies the runs and
+records a split as `error`.
 
 ## Hand-off
 

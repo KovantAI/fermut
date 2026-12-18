@@ -436,6 +436,7 @@ fn print_human(entries: &[NextEntry], coverage_selected: bool) {
             if e.cluster_size == 1 { "" } else { "s" },
         );
         println!("   {}", e.hint);
+        println!("   check a new test: fermut run --mutant '{}'", e.id);
         if !e.subsumed_ids.is_empty() {
             println!(
                 "   killing it also kills {} subsumed survivor{} at the same site",

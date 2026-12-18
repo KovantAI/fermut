@@ -218,6 +218,7 @@ A side-by-side example:
 |-------------------------------------|-------------------------------------------------|
 | `mutmut run`                        | `fermut run src/ --tests tests/`                |
 | `mutmut run <names>`                | `fermut run src/billing.py` (a path), or `--diff-only main` |
+| `mutmut run <name\|glob>` (re-run chosen mutants) | `fermut run --mutant <id\|glob>`, or `--status survived` |
 | `mutmut results`                    | `fermut results` (reads `.fermut/last.json`, written by every `run`) |
 | `mutmut show <name>`                | `fermut show <id>`                              |
 | `mutmut browse` (3.x)               | `fermut show` (list, then `fermut show N`), or `fermut dashboard` |

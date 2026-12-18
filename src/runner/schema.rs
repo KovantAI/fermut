@@ -616,7 +616,16 @@ impl<R: SchemaInner> SchemaRunner<R> {
         let schema = self.schema().ok_or(Normal::NoSchema)?;
         let idx = *schema.index.get(&mutant.id).ok_or(Normal::Outside)?;
         let ids = self.inner.selection(mutant, only);
+        let shown = super::show_commands().then(|| ids.clone());
         let served = self.serve_idx(schema, idx, ids, all)?;
+        if let Some(tests) = shown {
+            info!(
+                ?tests,
+                "test run for {}: a fork of the schemata template (its command is logged \
+                 once) with FM_ACTIVE={idx}",
+                mutant.id
+            );
+        }
         // A kill the same order reproduces with no mutant active: smart
         // ordering put an order-dependent test after one that breaks it
         // (fastapi: a module-level `dependency_overrides` test after
@@ -1264,6 +1273,10 @@ impl<R: SchemaInner> Runner for SchemaRunner<R> {
         self.inner.set_baseline_timeout(timeout);
     }
 
+    fn set_baseline_ids(&mut self, ids: Vec<String>) {
+        self.inner.set_baseline_ids(ids);
+    }
+
     fn run(&self, mutant: &Arc<Mutant>) -> Result<MutantOutcome> {
         let all = self.inner.record_all();
         match self
@@ -1504,6 +1517,7 @@ impl Template {
             Some(bytes) => cmd.env(super::memory::CAP_ENV, bytes.to_string()),
             None => cmd.env_remove(super::memory::CAP_ENV),
         };
+        super::log_command("the schemata template", &cmd);
         let log = tempfile::NamedTempFile::new_in(&schema.mirror.plugin_dir)
             .context("creating template log")?;
         let mut child = cmd

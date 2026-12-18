@@ -233,6 +233,7 @@ impl Runner for UnittestRunner {
                 // the terminal. The baseline run still captures output for
                 // diagnosis.
                 cmd.stdout(Stdio::null()).stderr(Stdio::null());
+                super::log_command(&mutant.id, &cmd);
                 let started = std::time::Instant::now();
                 let mut child = cmd.spawn().context("spawning python -m unittest")?;
                 let _watch = super::memory::watch(child.id(), self.mem_cap);

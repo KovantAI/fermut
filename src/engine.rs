@@ -382,7 +382,6 @@ struct KillerHit {
 /// derive the per-file artifacts, cache, equiv pipeline, and testing-phase
 /// deadline. Everything the per-mutant loop reads, in one place.
 fn prepare(cfg: &Config, mutants: &[Arc<Mutant>]) -> Result<RunState> {
-    let mut filters = filter::build_chain(cfg)?;
     let mut runner = runner::build(cfg);
 
     // One read + at most one parse per unique file, deriving the cache-key
@@ -402,6 +401,27 @@ fn prepare(cfg: &Config, mutants: &[Arc<Mutant>]) -> Result<RunState> {
             files.hashes.keys().map(PathBuf::as_path),
         ));
     }
+    // `--mutant`/`--status`: resolved here because def-relative keys need the
+    // anchors; every chain this run builds starts with the selection.
+    let selected = match &cfg.select {
+        Some(sel) => {
+            let ids = Arc::new(filter::select::resolve(
+                sel,
+                &select_candidates(mutants, &files),
+            )?);
+            info!(selected = ids.len(), "testing only the selected mutants");
+            Some(ids)
+        }
+        None => None,
+    };
+    let chain = |c: &Config| -> Result<Vec<Box<dyn Filter>>> {
+        let mut chain = filter::build_chain(c)?;
+        if let Some(ids) = &selected {
+            chain.insert(0, Box::new(filter::select::SelectFilter::new(ids.clone())));
+        }
+        Ok(chain)
+    };
+    let mut filters = chain(cfg)?;
     let scope_prefix = compute_scope_prefix(cfg);
     // Walked and hashed once; each mutant's test fingerprint folds from it.
     let test_tree = TestTree::walk(&cfg.tests_path());
@@ -428,7 +448,7 @@ fn prepare(cfg: &Config, mutants: &[Arc<Mutant>]) -> Result<RunState> {
         .deselection(&dkey)
         .and_then(|d| narrow_to_baseline(cfg, d));
     let mut to_run = match &saved {
-        Some(n) => uncached(n, &filter::build_chain(n)?),
+        Some(n) => uncached(n, &chain(n)?),
         None => uncached(cfg, &filters),
     };
 
@@ -439,23 +459,35 @@ fn prepare(cfg: &Config, mutants: &[Arc<Mutant>]) -> Result<RunState> {
         }
         None
     } else {
+        if let Some(ids) = selection_baseline_ids(cfg, &to_run) {
+            info!(
+                tests = ids.len(),
+                "baseline runs only the tests covering the selected mutants"
+            );
+            runner.set_baseline_ids(ids);
+        }
         preflight_baseline(cfg, runner.as_mut(), mutants)?
     };
     let narrowed = if own_baseline.is_some() {
         let d = runner.baseline_deselection();
-        if let Some(d) = d.as_ref().filter(|d| cfg.cache && !d.deselected.is_empty()) {
+        // A selection's baseline saw only part of the suite: its deselection
+        // would replace the whole suite's.
+        if let Some(d) = d
+            .as_ref()
+            .filter(|d| cfg.cache && cfg.select.is_none() && !d.deselected.is_empty())
+        {
             lock_recover(&cache).remember_deselection(dkey, d.clone());
         }
         let narrowed = d.and_then(|d| narrow_to_baseline(cfg, &d));
         if let Some(n) = &narrowed {
-            to_run = uncached(n, &filter::build_chain(n)?);
+            to_run = uncached(n, &chain(n)?);
         }
         narrowed
     } else {
         saved
     };
     if let Some(n) = &narrowed {
-        filters = filter::build_chain(n)?;
+        filters = chain(n)?;
         runner = runner::build(n);
     }
     let cfg = narrowed.as_ref().unwrap_or(cfg);
@@ -565,6 +597,21 @@ fn narrow_to_baseline(cfg: &Config, d: &runner::Deselection) -> Option<Config> {
     })
 }
 
+/// The tests a `--mutant`/`--status` baseline runs: every test covering a
+/// mutant that will run. A red test elsewhere can't touch these mutants, and a
+/// kill by a red selected test is caught by the no-mutant kill confirmation.
+/// `None` (the whole suite) without a selection or coverage, or when a mutant
+/// has no covering tests (it runs the whole suite).
+fn selection_baseline_ids(cfg: &Config, to_run: &[Arc<Mutant>]) -> Option<Vec<String>> {
+    cfg.select.as_ref()?;
+    let cov = cfg.coverage.as_ref()?;
+    let mut ids = std::collections::BTreeSet::new();
+    for m in to_run {
+        ids.extend(cov.tests_for_mutant(m)?.iter().cloned());
+    }
+    Some(ids.into_iter().collect())
+}
+
 /// The mutants worth handing `Runner::prepare`: those the cheap filters
 /// admit (sample, coverage, …) and no costly filter already remembers
 /// rejecting. `--schemata` builds every prepared mutant into its schema, and
@@ -587,8 +634,26 @@ fn prepare_candidates(filters: &[Box<dyn Filter>], mutants: &[Arc<Mutant>]) -> V
         .collect()
 }
 
+/// Every mutant generated this run, in the forms a `--mutant` selector may
+/// name it.
+fn select_candidates(
+    mutants: &[Arc<Mutant>],
+    files: &FileArtifacts,
+) -> Vec<filter::select::Candidate> {
+    mutants
+        .iter()
+        .map(|m| filter::select::Candidate {
+            id: m.id.clone(),
+            rel: m.relative_id(&files.root),
+            key: cache_key(m, &files.root, &files.anchors),
+            describe: m.describe(),
+        })
+        .collect()
+}
+
 /// Whether [`evaluate_admitted`] would serve `mutant` from the cache (a full
-/// or killer hit) without running it.
+/// or killer hit) without running it. Never for a `--mutant`/`--status` run:
+/// an explicit re-run must run.
 fn is_cached(
     cfg: &Config,
     cache: &Cache,
@@ -597,6 +662,9 @@ fn is_cached(
     test_tree: &TestTree,
     mutant: &Mutant,
 ) -> bool {
+    if cfg.select.is_some() {
+        return false;
+    }
     let Some(hash) = mutant_identity_hash(
         cfg,
         mutant,
@@ -1050,7 +1118,8 @@ fn evaluate_admitted(ctx: &EvalCtx, mutant: &Arc<Mutant>) -> MutantOutcome {
     );
     let key = cache_key(mutant, ctx.root, ctx.anchors);
 
-    if let Some(hash) = &identity_hash {
+    // A `--mutant`/`--status` run skips the lookup but still records.
+    if let Some(hash) = identity_hash.as_ref().filter(|_| ctx.cfg.select.is_none()) {
         let cached = lock_recover(ctx.cache).lookup_entry(&key, hash, &scope);
         if let Some((cached, checked)) = cached {
             // The key survives edits that move the mutant (see `cache_key`),
@@ -2567,6 +2636,7 @@ mod tests {
             sample_seed: None,
             shard: None,
             mutants_from: None,
+            select: None,
             runner: RunnerKind::Pytest,
             python: None,
             unittest_pattern: None,
@@ -3825,6 +3895,37 @@ mod tests {
             narrow_to_baseline(&n, &d).is_none(),
             "--select-tests already narrowed"
         );
+    }
+
+    #[test]
+    fn selection_baseline_runs_the_union_of_covering_tests() {
+        let fx = ScopeFixture::new();
+        fx.write_coverage(&[(1, &[TEST_A]), (2, &[TEST_A, TEST_B])]);
+        let cfg = fx.config(RunnerKind::Pytest, true);
+        let picked = Config {
+            select: Some(crate::config::Selection::default()),
+            ..cfg.clone()
+        };
+        let run = |lines: &[u32]| -> Vec<Arc<Mutant>> {
+            lines.iter().map(|&l| Arc::new(fx.mutant(l))).collect()
+        };
+        assert_eq!(
+            selection_baseline_ids(&picked, &run(&[1, 2])),
+            Some(vec![TEST_A.to_string(), TEST_B.to_string()])
+        );
+        assert_eq!(
+            selection_baseline_ids(&picked, &run(&[1])),
+            Some(vec![TEST_A.to_string()])
+        );
+        // No selection, no coverage, or a mutant no test covers (it runs the
+        // whole suite): the whole-suite baseline.
+        assert_eq!(selection_baseline_ids(&cfg, &run(&[1])), None);
+        let uncovered = Config {
+            coverage: None,
+            ..picked.clone()
+        };
+        assert_eq!(selection_baseline_ids(&uncovered, &run(&[1])), None);
+        assert_eq!(selection_baseline_ids(&picked, &run(&[1, 9])), None);
     }
 
     #[test]

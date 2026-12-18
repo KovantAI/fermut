@@ -1,7 +1,7 @@
 //! `fermut ledger` — edit the mutant ledger (`.fermut/ledger.toml`, see
 //! [`crate::ledger`]).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::Result;
 
@@ -44,6 +44,10 @@ enum LedgerCmd {
 }
 
 pub(crate) fn run(args: LedgerArgs) -> Result<()> {
+    run_in(args, &crate::cli::current_project_root())
+}
+
+fn run_in(args: LedgerArgs, cwd: &Path) -> Result<()> {
     let LedgerCmd::Add {
         selectors,
         kind,
@@ -51,9 +55,8 @@ pub(crate) fn run(args: LedgerArgs) -> Result<()> {
         author,
         report,
     } = args.cmd;
-    let cwd = crate::cli::current_project_root();
-    let root = crate::history::resolve_root(&cwd);
-    let report_path = report.unwrap_or_else(|| crate::cli::last_report_path(&cwd));
+    let root = crate::history::resolve_root(cwd);
+    let report_path = report.unwrap_or_else(|| crate::cli::last_report_path(cwd));
     let report = crate::report::load(&report_path)?;
     let entries = selectors
         .iter()
@@ -62,11 +65,11 @@ pub(crate) fn run(args: LedgerArgs) -> Result<()> {
             anyhow::ensure!(
                 crate::ledger::ledgerable(o),
                 "{} is {}: only survived or errored mutants can be added",
-                o.mutant().relative_key(&root),
+                crate::ledger::key_of(o.mutant(), &root),
                 o.status_label()
             );
             Ok(Entry {
-                key: o.mutant().relative_key(&root),
+                key: crate::ledger::key_of(o.mutant(), &root),
                 kind,
                 reason: reason.clone(),
                 author: author.clone(),
@@ -87,4 +90,71 @@ pub(crate) fn run(args: LedgerArgs) -> Result<()> {
         if n == 1 { "it" } else { "them" }
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use super::*;
+    use crate::mutator::{Mutant, Operator};
+    use crate::report::{MutantOutcome, Report};
+
+    fn mutant(root: &Path, line: u32) -> Arc<Mutant> {
+        let file = root.join("src").join("m.py");
+        let key = format!("{}::f@{line}:ror:<-><=", file.display());
+        Arc::new(Mutant {
+            id: key.clone(),
+            file,
+            operator: Operator::CompareOpSwap,
+            range: ruff_text_size::TextRange::new(0.into(), 1.into()),
+            original: "<".into(),
+            replacement: "<=".into(),
+            line,
+            stmt_line: line,
+            body_line: 0,
+            key,
+            site: None,
+        })
+    }
+
+    fn add(selectors: &[&str], report: Option<PathBuf>) -> LedgerArgs {
+        LedgerArgs {
+            cmd: LedgerCmd::Add {
+                selectors: selectors.iter().map(|s| s.to_string()).collect(),
+                kind: Kind::Accepted,
+                reason: "legacy".into(),
+                author: Some("ann".into()),
+                report,
+            },
+        }
+    }
+
+    #[test]
+    fn add_stores_slash_keys_and_refuses_killed_mutants() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        std::fs::write(root.join("pyproject.toml"), "").unwrap();
+        let report = Report::new(vec![
+            MutantOutcome::survived(mutant(&root, 1)),
+            MutantOutcome::killed(mutant(&root, 2)),
+        ]);
+        let last = root.join(".fermut").join("last.json");
+        std::fs::create_dir_all(last.parent().unwrap()).unwrap();
+        std::fs::write(&last, serde_json::to_string(&report).unwrap()).unwrap();
+
+        let err = run_in(add(&["2"], None), &root).unwrap_err().to_string();
+        assert!(err.contains("is killed"), "{err}");
+        assert!(!root.join(".fermut/ledger.toml").exists());
+
+        run_in(add(&["1"], Some(last.clone())), &root).unwrap();
+        let text = std::fs::read_to_string(root.join(".fermut/ledger.toml")).unwrap();
+        assert!(
+            text.contains(r#"key = "src/m.py::f@1:ror:<-><=""#),
+            "{text}"
+        );
+        assert!(text.contains(r#"author = "ann""#), "{text}");
+        let o = &crate::report::load(&last).unwrap().outcomes[0];
+        assert_eq!(o.status_label(), "equivalent");
+    }
 }

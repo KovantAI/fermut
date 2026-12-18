@@ -86,20 +86,25 @@ pub(crate) fn show(report_path: &Path, target: Option<&str>, filter: &ListFilter
     let report = crate::report::load(report_path)?;
 
     match target {
-        // `fermut show --format ids | head` closes the pipe early: not an error.
-        None => match print_list(&report, filter, &mut std::io::stdout().lock()) {
-            Err(e)
-                if e.downcast_ref::<std::io::Error>()
-                    .is_some_and(|e| e.kind() == std::io::ErrorKind::BrokenPipe) =>
-            {
-                Ok(())
-            }
-            r => r,
-        },
+        None => list_to(&report, filter, &mut std::io::stdout().lock()),
         Some(_) if filter.format != Format::Text => {
             bail!("--format applies to the list view; drop the selector to list")
         }
         Some(t) => print_detail(&report, t),
+    }
+}
+
+/// [`print_list`], but `fermut show --format ids | head` closing the pipe
+/// early is not an error.
+fn list_to(report: &Report, filter: &ListFilter, out: &mut impl Write) -> Result<()> {
+    match print_list(report, filter, out) {
+        Err(e)
+            if e.downcast_ref::<std::io::Error>()
+                .is_some_and(|e| e.kind() == std::io::ErrorKind::BrokenPipe) =>
+        {
+            Ok(())
+        }
+        r => r,
     }
 }
 
@@ -435,5 +440,56 @@ mod tests {
     #[test]
     fn tsv_escapes_separators() {
         assert_eq!(tsv("a\tb\nc\\d"), "a\\tb\\nc\\\\d");
+    }
+
+    /// Fails every write after the first `ok` calls.
+    struct FailAfter {
+        ok: usize,
+        kind: std::io::ErrorKind,
+    }
+
+    impl Write for FailAfter {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            if self.ok == 0 {
+                return Err(self.kind.into());
+            }
+            self.ok -= 1;
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn write_errors_propagate_except_broken_pipe() {
+        let report = Report::new(vec![MutantOutcome::survived(make_mutant())]);
+        let empty = Report::new(Vec::new());
+        for format in [Format::Text, Format::Json, Format::Ids, Format::Tsv] {
+            let f = ListFilter {
+                format,
+                ..Default::default()
+            };
+            for r in [&report, &empty] {
+                // Fail at every write in turn until the whole list fits.
+                let mut ok = 0;
+                loop {
+                    let mut pipe = FailAfter {
+                        ok,
+                        kind: std::io::ErrorKind::BrokenPipe,
+                    };
+                    list_to(r, &f, &mut pipe).unwrap();
+                    let mut full = FailAfter {
+                        ok,
+                        kind: std::io::ErrorKind::Other,
+                    };
+                    if list_to(r, &f, &mut full).is_ok() {
+                        full.flush().unwrap();
+                        break;
+                    }
+                    ok += 1;
+                }
+            }
+        }
     }
 }

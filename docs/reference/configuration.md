@@ -34,7 +34,7 @@ TOML primitives: `string`, `bool`, `int`, `float`, `array<string>`.
 | Key                | Type            | Default                                        | Effect                                                                                          |
 |--------------------|-----------------|------------------------------------------------|-------------------------------------------------------------------------------------------------|
 | `source_root`      | `string` (path) | cwd or `path` argument                          | Python source root.                                                                              |
-| `tests`            | `string` (path) | `<source_root>/tests`                           | Test directory.                                                                                  |
+| `tests`            | `string` (path) | `<source_root>/tests`                           | Test directory. A file `source_root` looks beside the file; if that `tests/` is missing, the project root's `tests/` is used. |
 | `jobs`             | `int`           | logical CPU count                               | Parallel workers (one mutant per worker at a time).                                              |
 | `timeout`          | `int` (s)       | `30`                                            | Per-mutant test timeout.                                                                          |
 | `runner`           | `string`        | `"pytest"`                                      | `"pytest"`, `"rstest"` (pytest-compatible drop-in), or `"unittest"`.                              |

@@ -9,7 +9,7 @@ pub mod file;
 pub mod loader;
 
 use std::collections::HashSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use serde::Deserialize;
@@ -376,11 +376,30 @@ impl std::fmt::Display for IsolationMode {
     }
 }
 
+/// Tests dir when none is configured: `tests/` next to the mutation target
+/// (beside a file target, inside a dir target), else the project root's
+/// `tests/`. Falls back to the first candidate so error messages name it.
+pub fn default_tests_dir(source_root: &Path) -> PathBuf {
+    let base = if source_root.is_file() {
+        source_root.parent().unwrap_or(source_root)
+    } else {
+        source_root
+    };
+    let near = base.join("tests");
+    if near.is_dir() {
+        return near;
+    }
+    crate::runner::find_project_root(base)
+        .map(|root| root.join("tests"))
+        .filter(|t| t.is_dir())
+        .unwrap_or(near)
+}
+
 impl Config {
     pub fn tests_path(&self) -> PathBuf {
         self.tests
             .clone()
-            .unwrap_or_else(|| self.source_root.join("tests"))
+            .unwrap_or_else(|| default_tests_dir(&self.source_root))
     }
 
     /// The most a mutant run may take, extension included: an explicit
@@ -398,6 +417,23 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn default_tests_dir_prefers_near_then_project_root() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        std::fs::write(root.join("pyproject.toml"), "").unwrap();
+        std::fs::write(root.join("m.py"), "").unwrap();
+        std::fs::create_dir_all(root.join("pkg/tests")).unwrap();
+        std::fs::create_dir_all(root.join("lib")).unwrap();
+        std::fs::create_dir(root.join("tests")).unwrap();
+        // File target: tests/ beside it, not `m.py/tests`.
+        assert_eq!(default_tests_dir(&root.join("m.py")), root.join("tests"));
+        // Dir target with its own tests/ keeps it.
+        assert_eq!(default_tests_dir(&root.join("pkg")), root.join("pkg/tests"));
+        // Dir target without one falls back to the project root's.
+        assert_eq!(default_tests_dir(&root.join("lib")), root.join("tests"));
+    }
 
     #[test]
     fn enum_display_matches_config_spelling() {

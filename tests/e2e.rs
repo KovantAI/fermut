@@ -1283,6 +1283,55 @@ fn pytest_ini_marks_the_project_root_under_an_outer_pyproject() {
 }
 
 #[test]
+#[ignore = "requires pytest on PATH; enable once env is set up"]
+fn run_on_a_root_level_module_finds_the_root_tests_dir() {
+    // A module beside `tests/` at the project root (no package). `run m.py`
+    // looked for tests in `m.py/tests` and `run pkg` in `pkg/tests`: the
+    // default tests dir was always `<target>/tests`.
+    let tmp = tempfile::tempdir().unwrap();
+    let proj = tmp.path();
+    let write = |rel: &str, body: &str| {
+        let p = proj.join(rel);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, body).unwrap();
+    };
+    write(
+        "pyproject.toml",
+        "[project]\nname = \"m\"\nversion = \"0\"\n",
+    );
+    write("m.py", "def add(a, b):\n    return a + b\n");
+    write("pkg/__init__.py", "def sub(a, b):\n    return a - b\n");
+    write(
+        "tests/test_m.py",
+        "from m import add\nfrom pkg import sub\n\n\ndef test_add():\n    assert add(1, 2) == 3\n\n\ndef test_sub():\n    assert sub(3, 1) == 2\n",
+    );
+    for target in ["m.py", "pkg"] {
+        let report = proj.join("report.json");
+        Command::cargo_bin("fermut")
+            .unwrap()
+            .current_dir(proj)
+            .args(["run", target])
+            .args([
+                "--no-coverage",
+                "--no-ty-filter",
+                "--no-cache",
+                "--no-history",
+            ])
+            .args(["--fail-under", "0", "--json"])
+            .arg(&report)
+            .assert()
+            .success();
+        let json: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&report).unwrap()).unwrap();
+        let outcomes = json["outcomes"].as_array().unwrap();
+        assert!(
+            outcomes.iter().any(|o| o["status"] == "killed"),
+            "{target}: {outcomes:#?}"
+        );
+    }
+}
+
+#[test]
 #[ignore = "requires pytest + pytest-cov + coverage on PATH; enable once env is set up"]
 fn a_plugin_importing_the_broken_package_is_a_kill() {
     // #59: a `-p` plugin that imports the package under test (trio's

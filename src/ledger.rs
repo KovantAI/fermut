@@ -69,13 +69,12 @@ impl Kind {
 /// Read the ledger; a missing file is an empty ledger. A malformed one is an
 /// error: silently ignoring it would change the score.
 fn load(path: &Path) -> Result<Vec<Entry>> {
-    let text = match std::fs::read_to_string(path) {
-        Ok(t) => t,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(e) => return Err(e).with_context(|| format!("reading {}", path.display())),
-    };
-    let ledger: Ledger =
+    let text = read(path)?;
+    let mut ledger: Ledger =
         toml::from_str(&text).with_context(|| format!("parsing {}", path.display()))?;
+    for e in &mut ledger.mutant {
+        e.key = slashed(&e.key);
+    }
     let mut seen = HashSet::new();
     for e in &ledger.mutant {
         anyhow::ensure!(
@@ -94,6 +93,15 @@ fn load(path: &Path) -> Result<Vec<Entry>> {
     Ok(ledger.mutant)
 }
 
+/// The ledger's text; a missing file reads as empty.
+fn read(path: &Path) -> Result<String> {
+    match std::fs::read_to_string(path) {
+        Ok(t) => Ok(t),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
+        Err(e) => Err(e).with_context(|| format!("reading {}", path.display())),
+    }
+}
+
 /// Append `new` to the ledger at `path`, creating it if needed. Text is
 /// appended, so existing comments and layout survive. Refuses a key the
 /// ledger already has, and validates the result like [`apply`] would.
@@ -107,11 +115,7 @@ pub(crate) fn add(path: &Path, new: Vec<Entry>) -> Result<()> {
             e.key
         );
     }
-    let mut text = match std::fs::read_to_string(path) {
-        Ok(t) => t,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
-        Err(e) => return Err(e).with_context(|| format!("reading {}", path.display())),
-    };
+    let mut text = read(path)?;
     if !text.is_empty() && !text.ends_with("\n\n") {
         text.push_str(if text.ends_with('\n') { "\n" } else { "\n\n" });
     }
@@ -146,11 +150,11 @@ pub fn apply(
     let mut applied = 0;
     for o in outcomes.iter_mut() {
         let m = o.mutant();
-        let rel = m.relative_key(root);
+        let rel = key_of(m, root);
         files.insert(file_part(&rel).to_string());
         let Some(entry) = by_key
             .get(rel.as_str())
-            .or_else(|| by_key.get(m.key.as_str()))
+            .or_else(|| by_key.get(slashed(&m.key).as_str()))
         else {
             continue;
         };
@@ -189,6 +193,16 @@ pub fn apply(
         }
     }
     Ok(applied)
+}
+
+/// `m`'s ledger key: relative to `root` and `/`-separated, so a ledger
+/// committed on one OS matches on another.
+pub(crate) fn key_of(m: &crate::mutator::Mutant, root: &Path) -> String {
+    slashed(&m.relative_key(root))
+}
+
+fn slashed(key: &str) -> String {
+    key.replace('\\', "/")
 }
 
 /// The outcomes a ledger entry rewrites: a test could still kill them.
@@ -264,15 +278,19 @@ reason = "stale"
             MutantOutcome::killed(mutant("/p/src/m.py::f@3:ror:<-><=")),
             MutantOutcome::survived(mutant("/p/src/m.py::f@4:ror:<-><=")),
         ];
-        let n = apply(&path, Path::new("/p"), &mut outcomes, true).unwrap();
+        let mut n = 0;
+        let log = crate::util::logged(|| {
+            n = apply(&path, Path::new("/p"), &mut outcomes, true).unwrap();
+        });
         assert_eq!(n, 2);
-        match &outcomes[0] {
-            MutantOutcome::Equivalent { reason, source, .. } => {
-                assert_eq!(reason, "legacy (ann)");
-                assert_eq!(source, "ledger:accepted");
-            }
-            o => panic!("{o:?}"),
-        }
+        assert!(log.contains("the mutant is now detected"), "{log}");
+        assert!(log.contains("no such mutant"), "{log}");
+        let o = &outcomes[0];
+        assert!(
+            matches!(o, MutantOutcome::Equivalent { reason, source, .. }
+                if reason == "legacy (ann)" && source == "ledger:accepted"),
+            "{o:?}"
+        );
         assert!(
             matches!(&outcomes[1], MutantOutcome::Equivalent { source, .. } if source == "ledger:equivalent")
         );
@@ -294,6 +312,8 @@ reason = "stale"
             .unwrap(),
             0
         );
+        // Unreadable (a directory): an error, not an empty ledger.
+        assert!(apply(dir.path(), Path::new("/p"), &mut outcomes, true).is_err());
         for body in [
             "[[mutant]]\nkey = \"k\"\nkind = \"maybe\"\nreason = \"r\"\n",
             "[[mutant]]\nkey = \"k\"\nkind = \"accepted\"\nreason = \" \"\n",
@@ -306,6 +326,21 @@ reason = "stale"
                 "{body}"
             );
         }
+    }
+
+    #[test]
+    fn backslash_keys_match_slash_keys() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = ledger(
+            dir.path(),
+            "[[mutant]]\nkey = 'src\\m.py::k'\nkind = \"accepted\"\nreason = \"r\"\n",
+        );
+        assert_eq!(load(&path).unwrap()[0].key, "src/m.py::k");
+        let mut outcomes = vec![MutantOutcome::survived(mutant("/p/src/m.py::k"))];
+        assert_eq!(
+            apply(&path, Path::new("/p"), &mut outcomes, false).unwrap(),
+            1
+        );
     }
 
     #[test]

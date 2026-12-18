@@ -76,6 +76,13 @@
           "$ref": "#/definitions/Summary"
         }
       ]
+    },
+    "suppressions": {
+      "description": "On a `--diff-only`/`--since` run: what the diff adds that can raise\nthe score without a test (ignore markers, ledger entries, changed\n`ops`/`skip_ops`/`exclude`/`fail_under`/... settings), one line each.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
     }
   },
   "required": [
@@ -565,7 +572,7 @@
           "type": "string"
         },
         "command": {
-          "description": "fermut's own command line.",
+          "description": "fermut's own command line, redacted: home directory as `~`,\n`--pytest-arg` values and `KEY=VALUE` arguments masked as `***`.",
           "type": "array",
           "items": {
             "type": "string"
@@ -587,7 +594,7 @@
           }
         },
         "python": {
-          "description": "Interpreter the tests ran on, as fermut spelled it.",
+          "description": "Interpreter the tests ran on, as fermut spelled it (home as `~`).",
           "type": "string"
         },
         "python_version": {

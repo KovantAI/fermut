@@ -27,11 +27,12 @@ pub struct RunEnv {
     pub os: String,
     /// CPU architecture, as Rust names it (`x86_64`, `aarch64`).
     pub arch: String,
-    /// fermut's own command line.
+    /// fermut's own command line, redacted: home directory as `~`,
+    /// `--pytest-arg` values and `KEY=VALUE` arguments masked as `***`.
     pub command: Vec<String>,
     /// Test runner: `pytest`, `unittest` or `rstest`.
     pub runner: String,
-    /// Interpreter the tests ran on, as fermut spelled it.
+    /// Interpreter the tests ran on, as fermut spelled it (home as `~`).
     pub python: String,
     /// Version of that interpreter; absent when it couldn't be run.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -81,6 +82,64 @@ fn probe(python: &Path) -> Option<Probed> {
     serde_json::from_slice(&out.stdout).ok()
 }
 
+/// `s` with the user's home directory written as `~`: reports get uploaded
+/// from CI and pasted into public issues, and the home path names the user.
+pub fn redact_home(s: &str) -> String {
+    let home = std::env::var("HOME")
+        .or_else(|_| std::env::var("USERPROFILE"))
+        .unwrap_or_default();
+    let home = home.trim_end_matches(['/', '\\']);
+    if home.is_empty() {
+        s.to_string()
+    } else {
+        s.replace(home, "~")
+    }
+}
+
+const MASK: &str = "***";
+
+/// `KEY=VALUE` with an identifier key (an env-style assignment): the value
+/// part masked. `None` for anything else.
+fn mask_assignment(arg: &str) -> Option<String> {
+    let (key, _) = arg.split_once('=')?;
+    let ident = key
+        .chars()
+        .next()
+        .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+        && key.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+    ident.then(|| format!("{key}={MASK}"))
+}
+
+/// A `--pytest-arg` value: bare flags (`-x`, `--lf`) kept, an `=` value
+/// masked after the `=`, anything else (a token, a URL, a path) masked.
+fn mask_pytest_value(v: &str) -> String {
+    match v.split_once('=') {
+        Some((k, _)) => format!("{k}={MASK}"),
+        None if v.starts_with('-') => v.to_string(),
+        None => MASK.to_string(),
+    }
+}
+
+/// fermut's command line with secrets masked and home written as `~`.
+fn redact_command(args: impl IntoIterator<Item = String>) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut pytest_value_next = false;
+    for arg in args {
+        let a = if std::mem::take(&mut pytest_value_next) {
+            mask_pytest_value(&arg)
+        } else if arg == "--pytest-arg" {
+            pytest_value_next = true;
+            arg
+        } else if let Some(v) = arg.strip_prefix("--pytest-arg=") {
+            format!("--pytest-arg={}", mask_pytest_value(v))
+        } else {
+            mask_assignment(&arg).unwrap_or(arg)
+        };
+        out.push(redact_home(&a));
+    }
+    out
+}
+
 impl RunEnv {
     /// This process's environment for a run under `cfg`. Spawns the
     /// interpreter once (~tens of ms).
@@ -93,9 +152,9 @@ impl RunEnv {
             ruff: env!("FERMUT_RUFF_TAG").into(),
             os: std::env::consts::OS.into(),
             arch: std::env::consts::ARCH.into(),
-            command: std::env::args().collect(),
+            command: redact_command(std::env::args()),
             runner: cfg.runner.to_string(),
-            python: python.display().to_string(),
+            python: redact_home(&python.display().to_string()),
             python_version: probed.as_ref().map(|p| p.python.clone()),
             packages: probed.map(|p| p.packages).unwrap_or_default(),
         }
@@ -125,6 +184,56 @@ mod tests {
         }
         let p = probe(&py).expect("probe of a working interpreter");
         assert!(p.python.starts_with('3'), "{}", p.python);
+    }
+
+    fn strs(v: &[&str]) -> Vec<String> {
+        v.iter().map(|s| (*s).to_string()).collect()
+    }
+
+    #[test]
+    fn command_masks_pytest_arg_values_and_assignments() {
+        let got = redact_command(strs(&[
+            "fermut",
+            "run",
+            "--pytest-arg",
+            "-x",
+            "--pytest-arg",
+            "s3cr3t",
+            "--pytest-arg=--db-url=postgres://u:pw@h/db",
+            "--pytest-arg=-q",
+            "API_TOKEN=abc",
+            "--since=main",
+            "src/a=b.py",
+        ]));
+        assert_eq!(
+            got,
+            strs(&[
+                "fermut",
+                "run",
+                "--pytest-arg",
+                "-x",
+                "--pytest-arg",
+                "***",
+                "--pytest-arg=--db-url=***",
+                "--pytest-arg=-q",
+                "API_TOKEN=***",
+                "--since=main",
+                "src/a=b.py",
+            ])
+        );
+    }
+
+    #[test]
+    fn home_becomes_tilde() {
+        let Ok(home) = std::env::var("HOME").or_else(|_| std::env::var("USERPROFILE")) else {
+            return;
+        };
+        if home.trim_end_matches(['/', '\\']).is_empty() {
+            return;
+        }
+        let p = format!("{}/proj/.venv/bin/python", home.trim_end_matches('/'));
+        assert_eq!(redact_home(&p), "~/proj/.venv/bin/python");
+        assert_eq!(redact_command([p]), strs(&["~/proj/.venv/bin/python"]));
     }
 
     #[test]

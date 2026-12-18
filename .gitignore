@@ -28,3 +28,8 @@ benchmarks/parity/*.json
 .coverage.fermut-fingerprints.json
 
 /dev-notes
+
+# benchmark/parity leftovers once written at the repo root
+/jwt/
+/typer/
+/more_itertools/

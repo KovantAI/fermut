@@ -9,6 +9,12 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
 ## [Unreleased]
 
 ### Added
+- A `--diff-only` or `--since` run lists the suppressions its diff adds:
+  new `# fermut: ignore` markers, ledger entries, and changed `ops`,
+  `skip_ops`, `exclude`, `fail_under` or `sample` settings. They show in
+  the run summary, as `suppressions` in the JSON report, and in the
+  Markdown report and PR comment, with the count of mutants the ledger
+  excludes. See [Suppressions the diff adds](docs/guides/filters.md#suppressions-the-diff-adds).
 - `fermut show <id> --apply` writes a mutant into the working tree, like
   `mutmut apply`. It refuses if the file changed at the mutant's site since
   the run.
@@ -77,6 +83,11 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
 - `fermut show` (and `fermut results`) with no selector now lists every
   mutant a test could still kill: survived, timeout, error and uncovered,
   as `mutmut results` does. Before, it listed only survived and timeout.
+- The report's `env.command` and `env.python`, and all of `fermut
+  bug-report`, write your home directory as `~`. `--pytest-arg` values
+  (bare flags like `-x` kept) and `KEY=VALUE` arguments are masked as
+  `***`, so a report uploaded from CI or pasted into an issue doesn't leak
+  tokens or your username.
 
 ### Fixed
 - `--schemata`: a kill from a fork now has to fail the same tests again

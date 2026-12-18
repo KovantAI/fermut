@@ -27,8 +27,9 @@ Sections:
 A section that fails (say, a broken config) says why, and the rest still
 render.
 
-The report holds absolute paths and the command line. Read it and remove
-anything private before posting.
+Your home directory is written as `~`, and `--pytest-arg` values and
+`KEY=VALUE` arguments in the command line are masked as `***`. The report
+still holds project paths and your config: read it before posting.
 
 To include a log, rerun the failing command with `-v` and send its stderr
 to a file: `fermut -v run ... 2> run.log`.

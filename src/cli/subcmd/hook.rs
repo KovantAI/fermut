@@ -86,18 +86,7 @@ pub(crate) fn run(cmd: HookCmd) -> Result<()> {
 /// `FERMUT_GUARD=0` turns the PreToolUse guard off.
 const GUARD_ENV: &str = "FERMUT_GUARD";
 
-/// Config keys whose change can raise the score without a test: they drop
-/// mutants or lower the gate.
-const GUARDED_KEYS: &[&str] = &[
-    "ops",
-    "skip_ops",
-    "operators",
-    "exclude",
-    "ignore_patterns",
-    "fail_under",
-    "fail-under",
-    "sample",
-];
+use crate::report::suppressions::GUARDED_KEYS;
 
 #[derive(Deserialize, Default)]
 struct PreToolInput {

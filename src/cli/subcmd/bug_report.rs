@@ -17,12 +17,15 @@ pub(crate) struct BugReportArgs {
 }
 
 pub(crate) fn run(args: BugReportArgs) -> Result<()> {
-    let text = render(&args.path);
+    // Home → `~` over the whole document: config, doctor and an older
+    // `last.json` all hold absolute paths.
+    let text = crate::report::env::redact_home(&render(&args.path));
     match args.output {
         Some(p) => {
             std::fs::write(&p, text)?;
             eprintln!(
-                "wrote {} — it holds paths and command lines: read it before posting",
+                "wrote {} — home is `~` and secrets in the command line are masked, but it holds \
+                 project paths and config: review it before posting",
                 p.display()
             );
         }
@@ -44,7 +47,8 @@ fn json(v: &impl serde::Serialize) -> String {
 fn render(path: &Path) -> String {
     let mut out = String::from(
         "# fermut bug report\n\n\
-         Holds absolute paths and command lines. Remove anything private before posting.\n\n",
+         Home directory shown as `~`; `--pytest-arg` values and `KEY=VALUE` arguments masked. \
+         Still holds project paths and config: review before posting.\n\n",
     );
 
     out.push_str("## Version\n\n");

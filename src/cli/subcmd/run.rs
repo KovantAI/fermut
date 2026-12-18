@@ -394,6 +394,12 @@ pub fn run(opts: RunOpts) -> Result<()> {
         // a legitimate N/A). Under `--no-fail` the exit is suppressed
         // regardless, so the errored case reports N/A too — claiming
         // "the gate fails" would contradict the exit-0 that follows.
+        if !report.suppressions.is_empty() {
+            eprintln!("suppressions this diff adds (each can raise the score without a test):");
+            for s in &report.suppressions {
+                eprintln!("  {}", s.replace('`', ""));
+            }
+        }
         if report.is_scoreless() {
             eprintln!("{}", scoreless_note(&report, no_fail));
         }

@@ -138,7 +138,9 @@ count. The plugin's guard makes Claude Code ask you first when Claude:
 
 Everything else goes through untouched. The guard is on by default; set
 `"FERMUT_GUARD": "0"` under `"env"` in `.claude/settings.json` to turn it
-off.
+off. The guard only sees Claude; for changes from people or other agents,
+a `--diff-only` run in CI lists the same suppressions in its PR comment
+(see [Suppressions the diff adds](filters.md#suppressions-the-diff-adds)).
 
 #### Score at session start
 

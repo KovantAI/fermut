@@ -3716,3 +3716,30 @@ fn stale_auto_discovered_coverage_is_noted_after_the_summary() {
         .success()
         .stderr(contains("note: this run ignored stale coverage"));
 }
+
+#[test]
+fn badge_and_ledger_read_the_default_report() {
+    let tmp = tempfile::tempdir().unwrap();
+    Command::cargo_bin("fermut")
+        .unwrap()
+        .current_dir(tmp.path())
+        .args(["badge", "--score", "91"])
+        .assert()
+        .success()
+        .stdout(contains("brightgreen"));
+    // No `.fermut/last.json` here: both fail naming the default report.
+    Command::cargo_bin("fermut")
+        .unwrap()
+        .current_dir(tmp.path())
+        .arg("badge")
+        .assert()
+        .failure()
+        .stderr(contains("last.json"));
+    Command::cargo_bin("fermut")
+        .unwrap()
+        .current_dir(tmp.path())
+        .args(["ledger", "add", "1", "--kind", "accepted", "--reason", "r"])
+        .assert()
+        .failure()
+        .stderr(contains("last.json"));
+}

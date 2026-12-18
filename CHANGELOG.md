@@ -9,6 +9,15 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
 ## [Unreleased]
 
 ### Added
+- `fermut migrate mutmut` explains mutmut 3's `timeout_multiplier`,
+  `timeout_constant`, `max_stack_depth`, `debug` and `use_setproctitle`
+  instead of reporting them as unknown keys, suggests `--parity` for a
+  like-for-like comparison, and lists the lines in CI files (workflows,
+  `tox.ini`, `noxfile.py`, `Makefile`, pre-commit, `.gitignore`) that still
+  call mutmut, each with its fermut translation.
+- The JSON report's `summary` has `skipped_by_filter`: the `skipped` count
+  split by the filter that dropped each mutant. The migrate guide maps
+  `mutmut-cicd-stats.json` onto it, with a jq recipe.
 - The Claude Code plugin has an opt-in Stop hook (`FERMUT_STOP_HOOK=1`):
   when Claude finishes a turn with uncommitted Python changes, fermut
   mutation-tests the changed lines and, if mutants survive, hands Claude

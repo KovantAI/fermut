@@ -30,6 +30,8 @@ use crate::runner::{self, Runner};
 use crate::sync::lock_recover;
 use crate::test_tree::TestTree;
 
+pub mod probe;
+
 /// Filter name recorded on mutants left untested when `--max-time` runs out.
 /// Callers (the PR gate, `skipped_by_filter`) match on this to tell a
 /// budget-truncated run apart from a coverage/shard skip.

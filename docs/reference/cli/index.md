@@ -41,6 +41,7 @@ fermut [-v|-vv|-q] <subcommand> [flags...]
 | **[`doctor`](doctor.md)**           | Diagnose environment + config.                                                 |
 | **[`bug-report`](bug-report.md)**   | Write a diagnostic report to attach to a bug report.                           |
 | **[`pr-comment`](pr-comment.md)**   | Post (and stickily update) a Markdown report to a PR.                          |
+| **[`cache`](cache.md)**             | Cache stats, why a mutant hits or misses, prune orphan entries. |
 | **[`clean`](clean.md)**             | Wipe `.fermut/` artifacts (cache, kill order, dominators) — keeps history + mutant ledger. |
 | **[`install-skills`](install-skills.md)** | Install the bundled agent skill into `.claude/skills/` (or `.agents/skills/`). |
 | **[`migrate`](migrate.md)**         | Translate a mutmut / cosmic-ray config into `[tool.fermut]`.                   |

@@ -1,0 +1,335 @@
+//! `fermut cache`: what a run would do with each mutant's cache entry, decided
+//! the way [`super::evaluate_admitted`] decides it, without running anything.
+
+use std::collections::HashSet;
+use std::path::Path;
+use std::sync::Arc;
+
+use anyhow::{Context, Result};
+use serde::Serialize;
+
+use super::{
+    analyze_unique_files, compute_killer_scope, compute_mutant_scope, compute_scope_prefix,
+    deselection_key, mutant_identity_hash, narrow_to_baseline, prepare_candidates,
+    retain_requested_ops, select_candidates, survivor_basis, FileArtifacts,
+};
+use crate::cache::Cache;
+use crate::config::{CacheScope, Config, Selection};
+use crate::cov_identity::CovIdentity;
+use crate::filter;
+use crate::mutator::{self, Mutant};
+use crate::test_tree::TestTree;
+
+/// How the next run would serve a mutant.
+#[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[serde(rename_all = "snake_case")]
+pub enum Lookup {
+    /// Full `(source, scope)` key matches: served as is.
+    Hit,
+    /// Cached kill whose killing test is unchanged.
+    KillerHit,
+    /// Cached survivor re-checked against only its new or changed tests.
+    SurvivorDelta,
+    /// Runs in full.
+    Miss,
+    /// A filter skips it: never looked up.
+    Filtered,
+}
+
+impl Lookup {
+    /// The JSON name, for human output.
+    #[must_use]
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Hit => "hit",
+            Self::KillerHit => "killer_hit",
+            Self::SurvivorDelta => "survivor_delta",
+            Self::Miss => "miss",
+            Self::Filtered => "filtered",
+        }
+    }
+}
+
+/// One mutant's lookup and why.
+#[derive(Serialize, Debug)]
+pub struct Probe {
+    /// [`Mutant::relative_key`], the cache key.
+    pub key: String,
+    pub lookup: Lookup,
+    /// Short code for the cause (`unchanged`, `no_entry`, `source_changed`,
+    /// `run_shape_changed`, `tests_changed`, `killer_changed`, ...).
+    pub cause: &'static str,
+    /// The cause in a sentence.
+    pub detail: String,
+    /// Status of the stored entry, when there is one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cached: Option<&'static str>,
+}
+
+pub struct CacheProbe {
+    /// The loaded cache (journal replayed).
+    pub cache: Cache,
+    /// One per mutant probed: every generated one, or the selection.
+    pub probes: Vec<Probe>,
+    /// Keys no current mutant has: their file was deleted, or it is still
+    /// mutated but no longer yields that mutant. Entries for files outside
+    /// this run (other packages, `exclude`d) are never orphans.
+    pub orphans: Vec<String>,
+}
+
+/// Probe the cache at `cfg.cache_path` against the mutants `cfg` generates.
+/// With `select`, only those mutants are probed (each selector must match).
+pub fn probe(cfg: &Config, select: Option<&Selection>) -> Result<CacheProbe> {
+    let all: Vec<Arc<Mutant>> =
+        mutator::collect_from_tree(&cfg.source_root, &cfg.exclude, &cfg.ignore_patterns)
+            .with_context(|| format!("collecting mutations under {}", cfg.source_root.display()))?
+            .into_iter()
+            .map(Arc::new)
+            .collect();
+    let root = crate::history::resolve_root(&cfg.source_root);
+    let cache = Cache::load_inspect(&cfg.cache_path);
+    let orphans = orphans(&cache, &all, &root);
+
+    let mut mutants = all;
+    retain_requested_ops(&mut mutants, cfg);
+    // As `prepare` builds them, so hashes and scopes match a real run's.
+    let mut files = analyze_unique_files(
+        &mutants,
+        matches!(cfg.cache_scope, CacheScope::Scope),
+        false,
+    );
+    files.root = root;
+    if let (CacheScope::Coverage, Some(ctx)) = (cfg.cache_scope, &cfg.coverage) {
+        files.cov = Some(CovIdentity::build(
+            ctx,
+            &cfg.tests_path(),
+            files.hashes.keys().map(std::path::PathBuf::as_path),
+        ));
+    }
+    if let Some(sel) = select {
+        let ids = filter::select::resolve(sel, &select_candidates(&mutants, &files))?;
+        mutants.retain(|m| ids.contains(&m.id));
+    }
+    let prefix = compute_scope_prefix(cfg);
+    let tree = TestTree::walk(&cfg.tests_path());
+    // The narrowing the last baseline's deselection gives a run, as `prepare`.
+    let narrowed = cache
+        .deselection(&deselection_key(cfg, &prefix, &tree))
+        .and_then(|d| narrow_to_baseline(cfg, d));
+    let cfg = narrowed.as_ref().unwrap_or(cfg);
+    let admitted: HashSet<String> = prepare_candidates(&filter::build_chain(cfg)?, &mutants)
+        .into_iter()
+        .map(|m| m.id.clone())
+        .collect();
+
+    let probes = mutants
+        .iter()
+        .map(|m| {
+            if admitted.contains(&m.id) {
+                classify(cfg, &cache, &files, &prefix, &tree, m)
+            } else {
+                Probe {
+                    key: m.relative_key(&files.root),
+                    lookup: Lookup::Filtered,
+                    cause: "filtered",
+                    detail: "a filter skips it (ops, coverage, diff, sample, ...); never looked up"
+                        .into(),
+                    cached: None,
+                }
+            }
+        })
+        .collect();
+    Ok(CacheProbe {
+        cache,
+        probes,
+        orphans,
+    })
+}
+
+/// The file part of a cache key (`src/m.py::f@3:...` → `src/m.py`).
+fn key_file(key: &str) -> &str {
+    key.split_once("::").map_or(key, |(f, _)| f)
+}
+
+fn orphans(cache: &Cache, all: &[Arc<Mutant>], root: &Path) -> Vec<String> {
+    let live: HashSet<String> = all.iter().map(|m| m.relative_key(root)).collect();
+    let mutated: HashSet<&str> = live.iter().map(|k| key_file(k)).collect();
+    let mut out: Vec<String> = cache
+        .iter()
+        .map(|(k, _)| k)
+        .filter(|k| {
+            !live.contains(*k) && {
+                let f = key_file(k);
+                mutated.contains(f) || !root.join(f).exists()
+            }
+        })
+        .cloned()
+        .collect();
+    out.sort();
+    out
+}
+
+/// Mirrors [`super::evaluate_admitted`]'s lookup order: full key, killer,
+/// survivor delta, else a miss with its cause.
+fn classify(
+    cfg: &Config,
+    cache: &Cache,
+    files: &FileArtifacts,
+    prefix: &str,
+    tree: &TestTree,
+    m: &Arc<Mutant>,
+) -> Probe {
+    let key = m.relative_key(&files.root);
+    let entry = cache.get(&key);
+    let cached = entry.map(|e| e.outcome.status_label());
+    let probe = |lookup, cause, detail: String| Probe {
+        key: key.clone(),
+        lookup,
+        cause,
+        detail,
+        cached,
+    };
+    let Some(hash) =
+        mutant_identity_hash(cfg, m, &files.hashes, &files.scope_maps, files.cov.as_ref())
+    else {
+        return probe(
+            Lookup::Miss,
+            "no_hash",
+            "its file couldn't be hashed; the cache is skipped".into(),
+        );
+    };
+    let scope = compute_mutant_scope(prefix, cfg, tree, m);
+    if cache.lookup_entry(&key, &hash, &scope).is_some() {
+        return probe(
+            Lookup::Hit,
+            "unchanged",
+            "source and covering tests unchanged".into(),
+        );
+    }
+    if let Some((_, killer)) = cache.lookup_killer(&key, &hash, |t| {
+        compute_killer_scope(prefix, cfg, tree, m, t)
+    }) {
+        return probe(
+            Lookup::KillerHit,
+            "killer_unchanged",
+            format!("other covering tests changed, but its killer {killer} didn't"),
+        );
+    }
+    let current = survivor_basis(prefix, cfg, tree, m);
+    if cfg.record_kill_sets.is_none() {
+        if let (Some((_, _, old)), Some(cur)) = (cache.lookup_survivor(&key, &hash), &current) {
+            if cur.prefix == old.prefix {
+                let delta = cur.delta_from(&old);
+                let detail = if delta.is_empty() {
+                    "covering tests were only removed; nothing to re-run".into()
+                } else {
+                    format!(
+                        "re-runs {} of {} covering tests: {}",
+                        delta.len(),
+                        cur.tests.len(),
+                        list(&delta)
+                    )
+                };
+                return probe(Lookup::SurvivorDelta, "tests_changed", detail);
+            }
+        }
+    }
+
+    let Some(e) = entry else {
+        return probe(
+            Lookup::Miss,
+            "no_entry",
+            "no entry: never run, or its code moved or changed shape since".into(),
+        );
+    };
+    if e.file_hash != hash {
+        let what = match cfg.cache_scope {
+            CacheScope::File => "its file",
+            CacheScope::Scope => "its enclosing scope",
+            CacheScope::Coverage => "the code its covering tests run",
+        };
+        return probe(
+            Lookup::Miss,
+            "source_changed",
+            format!("source changed: {what} was edited"),
+        );
+    }
+    let shape =
+        "run shape changed (runner, interpreter, timeout, pytest args, coverage on/off, ...)";
+    if let Some(old) = &e.basis {
+        if old.prefix != prefix {
+            return probe(Lookup::Miss, "run_shape_changed", shape.into());
+        }
+        let detail = match &current {
+            Some(cur) => format!("covering tests changed: {}", list(&cur.delta_from(old))),
+            None => "covering tests changed and can't be fingerprinted one by one".into(),
+        };
+        return probe(Lookup::Miss, "tests_changed", detail);
+    }
+    if let (Some(_), Some(killer)) = (&e.killer_scope, e.outcome.killer()) {
+        let detail = match compute_killer_scope(prefix, cfg, tree, m, killer) {
+            None => format!("its killer {killer} no longer covers it"),
+            Some(_) => format!("its killer {killer} changed, or the {shape}"),
+        };
+        return probe(Lookup::Miss, "killer_changed", detail);
+    }
+    probe(
+        Lookup::Miss,
+        "scope_changed",
+        format!("covering tests changed, or the {shape}"),
+    )
+}
+
+/// Up to five test ids, then a count.
+fn list(tests: &[String]) -> String {
+    const SHOW: usize = 5;
+    let mut s = tests
+        .iter()
+        .take(SHOW)
+        .cloned()
+        .collect::<Vec<_>>()
+        .join(", ");
+    if tests.len() > SHOW {
+        s.push_str(&format!(" (+{} more)", tests.len() - SHOW));
+    }
+    s
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::report::MutantOutcome;
+
+    #[test]
+    fn orphans_are_dead_keys_in_mutated_or_deleted_files_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        std::fs::create_dir_all(root.join("pkg")).unwrap();
+        std::fs::write(root.join("pkg/m.py"), "def f(a, b):\n    return a + b\n").unwrap();
+        std::fs::write(root.join("other.py"), "x = 1\n").unwrap();
+        let all: Vec<Arc<Mutant>> = mutator::collect_from_tree(&root.join("pkg"), &[], &[])
+            .unwrap()
+            .into_iter()
+            .map(Arc::new)
+            .collect();
+        let live = all[0].relative_key(&root);
+        let mut cache = Cache::default();
+        for key in [
+            live.as_str(),
+            "pkg/m.py::f@0:gone:+->*",     // mutated file, mutant gone
+            "other.py::<module>@0:x:1->2", // file not mutated this run: kept
+            "pkg/deleted.py::f@0:x:1->2",  // file deleted
+        ] {
+            cache.insert(
+                key.into(),
+                "h".into(),
+                "s".into(),
+                MutantOutcome::killed(all[0].clone()),
+            );
+        }
+        assert_eq!(
+            orphans(&cache, &all, &root),
+            ["pkg/deleted.py::f@0:x:1->2", "pkg/m.py::f@0:gone:+->*"]
+        );
+    }
+}

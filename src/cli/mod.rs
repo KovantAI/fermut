@@ -514,6 +514,11 @@ enum Cmd {
     /// touching the source.
     Ledger(subcmd::ledger::LedgerArgs),
 
+    /// Inspect and trim the result cache (`.fermut/cache.json`) without
+    /// running tests: `stats`, `prune` orphan entries, `why` a mutant hits
+    /// or misses. Pass the same flags as the `run` whose cache it is.
+    Cache(subcmd::cache::CacheArgs),
+
     /// Enumerate mutations without running tests.
     ///
     /// By default the same pre-test filters as `run` apply (ty type-check,
@@ -853,6 +858,7 @@ impl Cli {
             Cmd::Hom(args) => subcmd::hom::run(args),
             Cmd::Subsume(args) => subcmd::subsume::run(args),
             Cmd::Ledger(args) => subcmd::ledger::run(args),
+            Cmd::Cache(args) => subcmd::cache::run(args),
         }
     }
 }

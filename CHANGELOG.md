@@ -9,6 +9,10 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
 ## [Unreleased]
 
 ### Added
+- `fermut cache stats|why|prune`: see how the next run would serve each
+  mutant from the cache (hit, killer hit, survivor delta, or miss and its
+  cause), ask why one mutant misses, and drop entries for mutants that no
+  longer exist. See [`fermut cache`](docs/reference/cli/cache.md).
 - `[[overrides]]` in the config gives a subtree its own `operators`, `ops`
   and `skip_ops` in one run, e.g. fewer operators on legacy or generated
   code. See [Per-path overrides](docs/reference/configuration.md#per-path-overrides).

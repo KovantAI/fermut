@@ -84,8 +84,10 @@ On the next `run`:
 3. If either component mismatches, the entry is ignored and the
    mutant re-runs; the new outcome overwrites the entry for that key.
    Entries whose key no longer exists (the mutant moved within its
-   function, or vanished) are never pruned — they accumulate until
-   `fermut clean`.
+   function, or vanished) stay until `fermut cache prune` drops them
+   (or `fermut clean` wipes the cache). `fermut cache why <key>` says
+   which component missed for one mutant; `fermut cache stats`, how the
+   next run would serve every mutant.
 
 Result: editing one function only pays for the mutants whose tests
 run it (default `cache_scope = "coverage"`), the mutants inside it

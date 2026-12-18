@@ -91,4 +91,36 @@ mod tests {
         assert_eq!(v["schemaVersion"], 1);
         assert_eq!(v["label"], "mutation (x)");
     }
+
+    #[test]
+    fn run_reads_the_report_or_takes_a_score() {
+        let dir = tempfile::tempdir().unwrap();
+        let report = dir.path().join("last.json");
+        let json = serde_json::to_string(&crate::report::Report::new(vec![])).unwrap();
+        std::fs::write(&report, json).unwrap();
+        let out = dir.path().join("badge.json");
+        run(BadgeArgs {
+            score: None,
+            report: Some(report),
+            label: "mutation".into(),
+            output: Some(out.clone()),
+        })
+        .unwrap();
+        let text = std::fs::read_to_string(&out).unwrap();
+        assert_eq!(text, endpoint_json("mutation", None) + "\n");
+        run(BadgeArgs {
+            score: Some(75.0),
+            report: None,
+            label: "m".into(),
+            output: None,
+        })
+        .unwrap();
+        assert!(run(BadgeArgs {
+            score: None,
+            report: Some(dir.path().join("missing.json")),
+            label: "m".into(),
+            output: None,
+        })
+        .is_err());
+    }
 }

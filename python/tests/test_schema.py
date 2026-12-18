@@ -539,7 +539,10 @@ class Server:
             "HOME": str(root / "mirror-home"),
             "FERMUT_PRIVATE_HOME": "1",
         }
+        # Set per worker when fermut runs this suite on itself; the inner
+        # project asserts its default.
         env.pop("FM_ACTIVE", None)
+        env.pop("TOX_PARALLEL_ENV", None)
         # Another tool holding sys.monitoring's profiler slot pushes the
         # template onto its setprofile fallback.
         launch = (

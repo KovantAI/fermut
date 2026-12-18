@@ -9,6 +9,9 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
 ## [Unreleased]
 
 ### Added
+- `fermut badge` writes a Shields endpoint badge (JSON) for the mutation
+  score, from `.fermut/last.json`, `--report` or `--score`. A run that
+  scored nothing shows a grey `N/A`.
 - Every mutant carries a `key` that survives edits elsewhere in its file:
   `file::def@offset:op:orig->repl`, the offset counted from its top-level
   `def`/`class`. `show`, `explain` and `next` print it (relative to the

@@ -531,6 +531,13 @@ enum Cmd {
     /// or a previously-killed mutant came back.
     Score(subcmd::score::ScoreArgs),
 
+    /// Write a Shields endpoint badge (JSON) for the mutation score.
+    ///
+    /// Reads the score from `.fermut/last.json` (or `--report`), or takes
+    /// it from `--score`. Colour: brightgreen ≥90, green ≥80, yellow ≥70,
+    /// red below; a run that scored nothing shows a grey `N/A`.
+    Badge(subcmd::badge::BadgeArgs),
+
     /// Generate a self-contained HTML dashboard combining the trend log
     /// with the latest run's survivor drill-down. The page is a single
     /// file with inline CSS and SVG — no JavaScript, no external assets.
@@ -786,6 +793,7 @@ impl Cli {
             Cmd::Completions(args) => subcmd::completions::run(args, Cli::command()),
             Cmd::Trend(args) => trend(args.into()),
             Cmd::Score(args) => score(args),
+            Cmd::Badge(args) => subcmd::badge::run(args),
             Cmd::Dashboard(args) => dashboard(args),
             Cmd::Doctor(args) => doctor(args),
             Cmd::Baseline(args) => baseline(args),

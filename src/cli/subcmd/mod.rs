@@ -2,6 +2,7 @@
 //! of these modules; keeps the top-level dispatch readable.
 
 pub mod autofix;
+pub mod badge;
 pub mod baseline;
 pub mod clean;
 pub mod completions;

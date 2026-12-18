@@ -755,6 +755,7 @@ fn persist(
     report.config_hash = Some(crate::history::universe_hash(cfg));
     report.duration_ms = u64::try_from(started.elapsed().as_millis()).ok();
     report.coverage_selection = Some(cfg.coverage.is_some());
+    report.env = Some(crate::report::env::RunEnv::capture(cfg));
 
     let entry = if cfg.history {
         let hash = crate::history::config_hash(cfg);
@@ -1626,12 +1627,7 @@ fn compute_scope_prefix(cfg: &Config) -> String {
     // a cache built either way serves the other.
     h.update(runner_cache_tag(cfg.runner).as_bytes());
     h.update(b"|python=");
-    let used = match cfg.runner {
-        RunnerKind::Pytest => crate::runner::python::pytest_interpreter(cfg.python.as_deref()),
-        RunnerKind::Rstest => crate::runner::python::rstest_interpreter(cfg.python.as_deref())
-            .unwrap_or_else(|| crate::runner::python::interpreter(None)),
-        RunnerKind::Unittest => crate::runner::python::interpreter(cfg.python.as_deref()),
-    };
+    let used = crate::runner::python::run_interpreter(cfg);
     h.update(
         crate::runner::python::interpreter_identity(
             &used,

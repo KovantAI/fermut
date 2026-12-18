@@ -252,12 +252,14 @@ fn merge_group(inputs: &[PathBuf], expect_shards: Option<u32>) -> Result<Report>
     let mut hashes = Vec::with_capacity(inputs.len());
     let mut durations = Vec::with_capacity(inputs.len());
     let mut coverage = Vec::with_capacity(inputs.len());
+    let mut envs = Vec::with_capacity(inputs.len());
     let reports = inputs.iter().map(|path| -> Result<Vec<MutantOutcome>> {
         let report = crate::report::load(path)?;
         shards.add(path, report.shard)?;
         hashes.push(report.config_hash);
         durations.push(report.duration_ms);
         coverage.push(report.coverage_selection);
+        envs.push(report.env);
         Ok(report.outcomes)
     });
     let outcomes = combine_outcomes(reports)?;
@@ -268,6 +270,8 @@ fn merge_group(inputs: &[PathBuf], expect_shards: Option<u32>) -> Result<Report>
     // than a sum that silently undercounts.
     merged.duration_ms = durations.into_iter().sum();
     merged.coverage_selection = any_coverage(&coverage);
+    // The first shard that recorded one: shards of a run share a setup.
+    merged.env = envs.into_iter().flatten().next();
     Ok(merged)
 }
 
@@ -329,6 +333,7 @@ fn aggregate(groups: Groups, expect_shards: Option<u32>) -> Result<Report> {
     let mut projects = Vec::with_capacity(groups.len());
     let mut durations = Vec::with_capacity(groups.len());
     let mut coverage = Vec::with_capacity(groups.len());
+    let mut env = None;
     for (dir, paths) in groups {
         let report =
             merge_group(&paths, expect_shards).with_context(|| format!("project {dir}"))?;
@@ -363,6 +368,9 @@ fn aggregate(groups: Groups, expect_shards: Option<u32>) -> Result<Report> {
         }
         durations.push(report.duration_ms);
         coverage.push(report.coverage_selection);
+        if env.is_none() {
+            env = report.env;
+        }
         projects.push(ProjectSummary {
             dir,
             config_hash: report.config_hash,
@@ -379,6 +387,7 @@ fn aggregate(groups: Groups, expect_shards: Option<u32>) -> Result<Report> {
     merged.config_hash = aggregate_hash(&projects);
     merged.duration_ms = durations.into_iter().sum();
     merged.coverage_selection = any_coverage(&coverage);
+    merged.env = env;
     merged.projects = projects;
     Ok(merged)
 }

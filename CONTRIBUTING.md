@@ -322,8 +322,7 @@ git push origin v0.2.0
 
 Use the GitHub issue templates. Include:
 
-- `fermut --version`
-- `rustc --version`
+- `fermut bug-report` output (versions, environment, config, `doctor`)
 - Minimal Python snippet that reproduces (or a public link)
 - Full command line + output
 

@@ -92,6 +92,16 @@ impl Check {
 }
 
 pub(crate) fn doctor(opts: DoctorArgs) -> Result<()> {
+    if matches!(opts.format, crate::cli::Format::Json) {
+        let report = diagnose(&opts.path);
+        println!("{}", serde_json::to_string_pretty(&report)?);
+        let s = &report["summary"];
+        let bad = s["fail"].as_u64() > Some(0) || (opts.strict && s["warn"].as_u64() > Some(0));
+        if bad {
+            std::process::exit(1);
+        }
+        return Ok(());
+    }
     let checks = collect_checks(&opts.path);
     print_checks(&checks);
     let counts = tally(&checks);
@@ -1228,4 +1238,9 @@ pub(crate) struct DoctorArgs {
     /// Treat warnings as failures (exit non-zero on any warn).
     #[arg(long)]
     pub(crate) strict: bool,
+
+    /// `json`: the checks as one JSON object (as the MCP `fermut_doctor`
+    /// tool returns them). Exit code as for `human`.
+    #[arg(long, value_enum, default_value = "human")]
+    pub(crate) format: crate::cli::Format,
 }

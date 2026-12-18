@@ -39,7 +39,7 @@ use subcmd::{
 
 /// `--version`: semver + git SHA, then the pinned ruff tag (build.rs).
 /// `-V` prints the first line only.
-const LONG_VERSION: &str = concat!(
+pub(crate) const LONG_VERSION: &str = concat!(
     env!("CARGO_PKG_VERSION"),
     " (",
     env!("FERMUT_GIT_SHA"),
@@ -566,6 +566,14 @@ enum Cmd {
     /// red below; a run that scored nothing shows a grey `N/A`.
     Badge(subcmd::badge::BadgeArgs),
 
+    /// Write a diagnostic report to attach to a bug report.
+    ///
+    /// One Markdown document: `--version`, the environment (Python, test
+    /// packages), the effective config, `doctor`'s checks, the files in
+    /// `.fermut/` and the last run's summary. It holds paths and command
+    /// lines: read it before posting.
+    BugReport(subcmd::bug_report::BugReportArgs),
+
     /// Generate a self-contained HTML dashboard combining the trend log
     /// with the latest run's survivor drill-down. The page is a single
     /// file with inline CSS and SVG — no JavaScript, no external assets.
@@ -822,6 +830,7 @@ impl Cli {
             Cmd::Trend(args) => trend(args.into()),
             Cmd::Score(args) => score(args),
             Cmd::Badge(args) => subcmd::badge::run(args),
+            Cmd::BugReport(args) => subcmd::bug_report::run(args),
             Cmd::Dashboard(args) => dashboard(args),
             Cmd::Doctor(args) => doctor(args),
             Cmd::Baseline(args) => baseline(args),

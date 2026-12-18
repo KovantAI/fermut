@@ -19,7 +19,8 @@ what we ran to find out, and the settings to use.
 "Both modes" means schemata (forked runs, the default) and `--no-schemata`
 (a fresh pytest per mutant) give the same verdicts. Tests that write files
 inside the repo affect every framework; fermut repairs the damage, but they
-cost speed under schemata ([at the end](#tests-that-write-into-the-repo)).
+cost speed under schemata, and under schemata they can break tests running
+at the same time in other forks ([at the end](#tests-that-write-into-the-repo)).
 
 ## How we tested
 
@@ -255,7 +256,17 @@ the clean tree, not as leftovers: an app that creates its instance or
 upload dirs on every start (Flask's `create_app`, above) is fine in both
 modes.
 
-Under schemata all forks share one mirror. When a kill leaves it changed,
+Under schemata all forks share one mirror, and they share it while tests
+run: a file one test writes and deletes again can break a test in another
+fork that reads the tree at that moment (a `copytree` of the project, a
+directory listing). fermut re-runs every kill from a fork with the mutant
+still active and runs the normal way any kill that doesn't fail the same
+tests again, warning with the test and its error
+([Tests running side by side](../reference/cli/run-schemata.md#side-by-side)).
+A clash that repeats still counts as a kill, so `--no-schemata` is the safe
+mode for such suites until they write under `tmp_path`.
+
+When a kill leaves the shared mirror changed,
 fermut waits for running forks, puts it back and keeps forking; after three
 restores, or when a schematized source changed, the rest of the mutants run
 the normal way: verdicts stay right, the fork speedup is lost (see

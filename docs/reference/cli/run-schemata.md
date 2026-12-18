@@ -122,6 +122,7 @@ schemata: 1520 mutants run from the schema (41 timed out), 307 run normally (kil
 | `outside the schema` | Outside a function body, or its source triggers a compile-time warning, so it isn't built into the schema. |
 | `ran in the template` | Its function already ran while the template imported and collected. |
 | `kill or hang not confirmed` | The same tests also fail or hang with no mutant active, or the tree changed under them. |
+| `kill didn't reproduce` | Re-run with the mutant still active, the same tests passed or failed differently, so something else broke them: usually a test in another fork writing into the shared project tree. See [Tests running side by side](#side-by-side). |
 | `while checking the suite` | Ran while the workers were still running the no-mutant check. |
 | `suite check failed` | The no-mutant check itself broke, so nothing is served. |
 | `no template` | The template wasn't ready yet, couldn't start, or stopped answering. See [When the template won't start or dies](#template-failures). |
@@ -161,6 +162,38 @@ The remaining mutants run the normal way (reason `tree changed`) when:
 
 Verdicts don't change; only the speed-up is lost. To keep it, have the test
 write under `tmp_path` instead of the project tree.
+
+### Tests running side by side { #side-by-side }
+
+The shared copy is shared *while tests run*, not just between mutants.
+Without schemata each worker has its own copy and runs one mutant at a time,
+so a file a test writes and deletes again is never seen by another test.
+Under schemata, a test in one fork that briefly writes a file into the
+project tree can break a test in another fork that reads the tree at that
+moment: a `shutil.copytree` of the project fails with `shutil.Error` when a
+file vanishes between listing and copying.
+
+fermut can't vouch for such a kill by re-running the tests with no mutant
+active: they pass there, which looks like the mutant's doing. So every kill
+from a fork also has to happen again, failing the same tests, when those
+tests re-run in the same order with the mutant still active. One that
+doesn't runs the normal way (reason `kill didn't reproduce`), and fermut
+warns once with the test, its error and what the re-run did:
+
+```text
+--schemata: tests/test_export.py::test_copy failed with a mutant active; failures: shutil.Error: [...] (1), and re-run with it the same tests passed; such kills run normally. Forks share one copy of the project: a test that writes files into it, even briefly, can break tests running at the same time in other forks (use tmp_path for files tests write)
+```
+
+The re-run is one extra fork per kill, usually a single test under `-x`; on
+pyjwt it didn't change the wall time. On a test fixture built to clash
+(one test writing and deleting files in the tree, 40 tests copying it), it
+took schemata runs from 1–3 false kills each to none in three runs, against
+`--no-schemata`. When clashes are that frequent the re-run can clash too and
+send a real kill the normal way: the verdict stays right, the run gets
+slower. Kills that clash the same way twice would still count, so the fix
+belongs in the suite: have tests write under `tmp_path`, and copy only the
+paths a test needs rather than the whole tree. `--keep-output` records each
+killing test's output in the report, which shows what broke it.
 
 ## Memory { #memory }
 

@@ -66,6 +66,12 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
   as `mutmut results` does. Before, it listed only survived and timeout.
 
 ### Fixed
+- `--schemata`: a kill from a fork now has to fail the same tests again
+  when they re-run with the mutant active; one that doesn't runs the normal way
+  (reason `kill didn't reproduce`) with a warning naming the test. Forks
+  share one copy of the project, so a test that briefly writes a file into
+  it could break a test running at the same time in another fork (a
+  `copytree` of the project) and count as a kill. The docs now say so.
 - A run that was killed part-way (Ctrl+C, out of memory, a CI timeout)
   lost every verdict it had, because the cache was written only at the
   end. Each verdict is now also appended to `.fermut/cache.journal` as it

@@ -102,7 +102,8 @@ never touches your source tree.
       pristine file is restored. This is what `--no-schemata`, Windows, and
       unittest or rstest without `--schemata` use, and where schemata sends
       anything a fork can't vouch for: mutants outside function bodies or in
-      code that ran at import, crashed forks, unconfirmed kills, and a ~5%
+      code that ran at import, crashed forks, kills that are unconfirmed or
+      don't happen again on a re-run, and a ~5%
       audit sample of survivors
       ([Schemata](../reference/cli/run-schemata.md#what-runs-the-normal-way)).
 - **Limits.** Each run has a timeout, and a memory cap so a runaway mutant

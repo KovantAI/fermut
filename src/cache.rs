@@ -561,9 +561,12 @@ impl Cache {
         let raw = serde_json::to_string_pretty(self).context("serializing cache")?;
         atomic_write(path, raw)?;
         match &self.journal {
-            // Truncate through our handle: O_APPEND writes keep landing at
-            // the (new) end.
-            Some(f) => f.set_len(0).context("emptying cache journal")?,
+            // Truncate through a fresh write handle: Windows' append-only
+            // handle lacks FILE_WRITE_DATA, so `set_len` on it is denied.
+            // Appends through ours keep landing at the (new) end.
+            Some(_) => {
+                File::create(journal_path(path)).context("emptying cache journal")?;
+            }
             None => match std::fs::remove_file(journal_path(path)) {
                 Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
                     return Err(e).context("removing cache journal");
@@ -872,6 +875,32 @@ mod tests {
         assert!(back.lookup("a", "h", "s").is_some());
         assert!(back.lookup("b", "h", "s").is_none());
         assert_eq!(back.dropped_on_load(), 1);
+    }
+
+    #[test]
+    fn journal_failures_only_cost_crash_safety() {
+        let tmp = tempfile::tempdir().unwrap();
+        // Parent is a file: the journal can't be opened, inserts still work.
+        let blocker = tmp.path().join("blocker");
+        std::fs::write(&blocker, "").unwrap();
+        let mut c = journaled(&blocker.join("cache.json"), None);
+        assert!(c.journal.is_none());
+        insert_killed(&mut c, "a");
+        assert_eq!(c.len(), 1);
+
+        // A write that fails turns journaling off.
+        let ro = tmp.path().join("ro.journal");
+        std::fs::write(&ro, "").unwrap();
+        c.journal = Some(File::open(&ro).unwrap());
+        insert_killed(&mut c, "b");
+        assert!(c.journal.is_none());
+        assert_eq!(c.len(), 2);
+
+        // A journal path that can't be removed fails the save.
+        let path = tmp.path().join("cache.json");
+        std::fs::create_dir(journal_path(&path)).unwrap();
+        let err = c.save(&path).unwrap_err();
+        assert!(format!("{err:#}").contains("removing cache journal"));
     }
 
     #[test]

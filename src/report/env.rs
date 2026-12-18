@@ -109,8 +109,30 @@ mod tests {
     #[test]
     fn probe_reads_python_version_when_python_is_present() {
         let py = crate::runner::python::interpreter(None);
-        // No interpreter on this machine: nothing to check.
-        let Some(p) = probe(&py) else { return };
+        // No working interpreter on this machine: nothing to check.
+        let runs = Command::new(&py)
+            .arg("-V")
+            .stdout(std::process::Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success());
+        if !runs {
+            return;
+        }
+        let p = probe(&py).expect("probe of a working interpreter");
         assert!(p.python.starts_with('3'), "{}", p.python);
+    }
+
+    #[test]
+    fn capture_fills_build_facts() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cfg = crate::cli::build_config::build_config(
+            Some(tmp.path().to_path_buf()),
+            crate::cli::RunConfigArgs::default(),
+        )
+        .unwrap();
+        let env = RunEnv::capture(&cfg);
+        assert_eq!(env.fermut_version, env!("CARGO_PKG_VERSION"));
+        assert_eq!(env.os, std::env::consts::OS);
+        assert!(!env.python.is_empty());
     }
 }

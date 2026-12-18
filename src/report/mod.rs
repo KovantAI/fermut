@@ -916,6 +916,23 @@ mod tests {
     }
 
     #[test]
+    fn splice_takes_env_from_the_new_run() {
+        let env_of = |v: &str| {
+            Some(env::RunEnv {
+                fermut_version: v.into(),
+                ..env::RunEnv::default()
+            })
+        };
+        let mut prev = Report::new(Vec::new());
+        prev.config_hash = Some("h".into());
+        prev.env = env_of("old");
+        let mut run = Report::new(Vec::new());
+        run.config_hash = Some("h".into());
+        run.env = env_of("new");
+        assert_eq!(Report::splice(prev, &run).unwrap().env, env_of("new"));
+    }
+
+    #[test]
     fn splice_replaces_appends_and_keeps_the_rest() {
         use crate::filter::select::UNSELECTED_FILTER;
         let m = |id: &str| Mutant {

@@ -1,0 +1,97 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Score",
+  "description": "The latest comparable run against a baseline run. Baseline fields are\nabsent when there is no comparable earlier run.",
+  "type": "object",
+  "properties": {
+    "baseline_score": {
+      "description": "The baseline run's score (`--baseline N` runs back).",
+      "type": [
+        "number",
+        "null"
+      ],
+      "format": "double"
+    },
+    "baseline_timestamp": {
+      "description": "When the baseline run finished; absent without a baseline.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "delta": {
+      "description": "`score - baseline_score`.",
+      "type": [
+        "number",
+        "null"
+      ],
+      "format": "double"
+    },
+    "killed": {
+      "description": "Latest run's killed mutants.",
+      "type": "integer",
+      "format": "uint",
+      "minimum": 0
+    },
+    "new_survivors": {
+      "description": "Mutants surviving now that the baseline killed (regressions). Empty\nwhen either entry lacks recorded survivor ids.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "newly_killed": {
+      "description": "Mutants the baseline reported as survivors that are now killed\n(progress).",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "regressed": {
+      "description": "True when the score dropped or a new survivor appeared vs the\nbaseline: consider reverting the last change.\nAlways `false` without a baseline.",
+      "type": "boolean"
+    },
+    "score": {
+      "description": "Latest run's mutation score, percent. `100.0` (the placeholder) when\n`scored` is 0: check `scored` before treating it as a result.",
+      "type": "number",
+      "format": "double"
+    },
+    "scored": {
+      "description": "Mutants the latest run scored (killed + survived + timed out). `0`\nmeans nothing was tested and `score` carries no information.",
+      "type": "integer",
+      "format": "uint",
+      "minimum": 0
+    },
+    "survived": {
+      "description": "Latest run's surviving mutants.",
+      "type": "integer",
+      "format": "uint",
+      "minimum": 0
+    },
+    "survivor_ids_compared": {
+      "description": "Present only as `false`, when either run predates survivor ids in\nhistory: the id lists are then empty and `regressed` reflects the\nscore alone.",
+      "type": "boolean"
+    },
+    "timed_out": {
+      "description": "Latest run's timed-out mutants.",
+      "type": "integer",
+      "format": "uint",
+      "minimum": 0
+    },
+    "timestamp": {
+      "description": "When the latest run finished (RFC 3339).",
+      "type": "string"
+    }
+  },
+  "required": [
+    "score",
+    "scored",
+    "killed",
+    "survived",
+    "timed_out",
+    "timestamp",
+    "new_survivors",
+    "newly_killed",
+    "regressed"
+  ]
+}

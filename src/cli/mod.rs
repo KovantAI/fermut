@@ -11,6 +11,8 @@
 
 pub(crate) mod build_config;
 mod merge;
+#[cfg(test)]
+mod schema;
 mod subcmd;
 
 use std::path::{Path, PathBuf};

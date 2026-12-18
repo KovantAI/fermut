@@ -9,6 +9,9 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
 ## [Unreleased]
 
 ### Added
+- JSON Schemas and field tables for the run report, `fermut next`,
+  `fermut score` and the history log, generated from the code, on the new
+  [Output schemas](docs/reference/output-schemas.md) docs page.
 - The Claude Code plugin has an opt-in Stop hook (`FERMUT_STOP_HOOK=1`):
   when Claude finishes a turn with uncommitted Python changes, fermut
   mutation-tests the changed lines and, if mutants survive, hands Claude

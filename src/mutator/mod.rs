@@ -25,67 +25,81 @@ pub use loader::collect_from_tree;
 pub use operators::Operator;
 
 /// A single source-level mutation: replace `range` in `file` with `replacement`.
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Mutant {
+    /// `<file>@<byte offset>:<operator>:<original>-><replacement>`, with `exp:`
+    /// before the operator for an experimental one and `parity:` for a parity
+    /// one. Unique within a run; the file part is absolute.
     pub id: String,
+    /// Absolute path of the source file.
     pub file: PathBuf,
+    /// The mutation operator.
     pub operator: Operator,
+    /// `[start, end]` byte offsets of the replaced text; `start` is the id's
+    /// `@offset`.
     #[serde(with = "text_range_serde")]
+    #[cfg_attr(test, schemars(with = "[u32; 2]"))]
     pub range: TextRange,
+    /// The replaced text (the `range` span).
     pub original: String,
+    /// What replaced it.
     pub replacement: String,
-    /// Line the mutated range starts on. This is what reports, annotations and
-    /// ids show — the place a reader looks to find the mutation.
+    /// 1-based line the mutated range starts on.
     pub line: u32,
-    /// First line of the statement enclosing the mutated range. Equal to
-    /// `line` for a single-line statement; earlier when the range sits on a
-    /// continuation line — an element of a multi-line collection literal, an
-    /// argument of a wrapped call.
-    ///
-    /// A continuation line can be absent from per-line coverage data even when
-    /// the statement ran — CPython folds a collection literal of three or more
-    /// constant elements onto the literal's first line, so the element lines
-    /// emit no line event. Coverage lookups therefore fall back to this line;
-    /// see [`crate::filter::coverage::CoverageContexts::tests_for_mutant`] for
-    /// which continuation lines are affected and which are not.
-    ///
-    /// Defaults to `0` when absent from deserialized input (a report written
-    /// by an older version), which disables the fallback.
+    /// First line of the enclosing statement; differs from `line` on a
+    /// continuation line.
+    //
+    // A continuation line can be absent from per-line coverage data even when
+    // the statement ran — CPython folds a collection literal of three or more
+    // constant elements onto the literal's first line, so the element lines
+    // emit no line event. Coverage lookups therefore fall back to this line;
+    // see [`crate::filter::coverage::CoverageContexts::tests_for_mutant`] for
+    // which continuation lines are affected and which are not.
+    //
+    // Defaults to `0` when absent from deserialized input (a report written
+    // by an older version), which disables the fallback.
     #[serde(default)]
     pub stmt_line: u32,
-    /// For a mutant in a function's header (a decorator, a parameter default,
-    /// an annotation): the first line of the function's body, else `0`. The
-    /// header runs once, at import, so its own line's coverage names only
-    /// import-time contexts; the tests that call the function, where the
-    /// mutant shows, cover the body. Coverage lookups prefer this line; see
-    /// [`crate::filter::coverage::CoverageContexts::tests_for_mutant`].
+    /// Header mutants only (decorator, parameter default, annotation): first
+    /// line of the function body, whose coverage picks the tests. Absent
+    /// otherwise.
+    // The header runs once, at import, so its own line's coverage names only
+    // import-time contexts. See
+    // `crate::filter::coverage::CoverageContexts::tests_for_mutant`.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub body_line: u32,
-    /// The id that survives edits elsewhere in the file:
-    /// `file::def@rel:op:orig->repl`, where `def` is the enclosing top-level
-    /// def/class (`name#2` for a redefinition) and `rel` the offset from its
-    /// start. Equal to `id` at module level. File part absolute, like `id`;
-    /// see [`Mutant::relative_key`]. Empty in reports from before it existed.
+    /// `<file>::<def>@<offset in def>:<operator>:<original>-><replacement>`:
+    /// the id that survives edits elsewhere in the file. `<def>` is the
+    /// enclosing top-level `def`/`class` (`name#2` for a second definition).
+    /// Equal to `id` at module level. Absent in reports from fermut 0.9.3 and
+    /// older.
+    // File part absolute, like `id`; see `Mutant::relative_key`.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub key: String,
-    /// Region-model tag for mutants of a predicate site the static
-    /// subsumption model covers (single-op ordering compare, 2-operand
-    /// `and`/`or` in truth position). `None` everywhere else. See
-    /// [`region`] and the `--operators` profile.
+    /// Present on compare and `and`/`or` mutants that the operator profiles
+    /// model; absent elsewhere.
+    // Single-op ordering compare, 2-operand `and`/`or` in truth position. See
+    // `region` and the `--operators` profile.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub site: Option<SiteTag>,
 }
 
-/// Where a mutant sits in the region model of its predicate site.
+/// Where a mutant sits in the region model of its compare or `and`/`or`
+/// site.
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SiteTag {
-    /// Start offset of the `Compare` / `BoolOp` node. Groups the mutants of
-    /// one predicate: op-swap mutants' `range` is the operator token, while
-    /// constant/operand-drop mutants replace the whole node, so `range` can't.
+    /// Byte offset of the whole compare or boolean expression, shared by the
+    /// site's mutants.
+    // Op-swap mutants' `range` is the operator token, while constant /
+    // operand-drop mutants replace the whole node, so `range` can't group them.
     pub start: u32,
-    /// Regions where this mutant's truth differs from the original's.
+    /// Bitmask of the input regions where this mutant's truth differs from
+    /// the original's.
     pub mask: region::DiffMask,
-    /// In the site's minimal (dominator) set: no sibling candidate subsumes it.
+    /// `true` when it is in the site's dominator set: no sibling mutant
+    /// subsumes it.
     pub minimal: bool,
 }
 

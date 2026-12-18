@@ -1,0 +1,772 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Run report",
+  "description": "The JSON report of one run, or of shards and projects merged by\n`fermut merge`.",
+  "type": "object",
+  "properties": {
+    "config_hash": {
+      "description": "Hash of the settings that change verdicts, with `--shard` ignored, so\nevery shard of one run agrees. History compares only runs with the same\nhash.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "coverage_selection": {
+      "description": "Whether the run loaded per-test coverage, so uncovered mutants were\nskipped and every survivor is on a line some test runs. After `merge`,\ntrue if any input was.",
+      "type": [
+        "boolean",
+        "null"
+      ]
+    },
+    "duration_ms": {
+      "description": "Wall time of the run in milliseconds. After `merge`, the sum across\nshards.",
+      "type": [
+        "integer",
+        "null"
+      ],
+      "format": "uint64",
+      "minimum": 0
+    },
+    "env": {
+      "description": "Where the run happened. After `merge`, the first input's.",
+      "anyOf": [
+        {
+          "$ref": "#/definitions/RunEnv"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "outcomes": {
+      "description": "One entry per generated mutant.",
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/MutantOutcome"
+      }
+    },
+    "projects": {
+      "description": "After a `merge DIR=REPORT` only: one entry per project, worst score\nfirst.",
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/ProjectSummary"
+      }
+    },
+    "schema_version": {
+      "description": "Version of this report shape, currently `1`. Raised only by a breaking\nchange; new fields don't raise it.",
+      "type": "integer",
+      "format": "uint32",
+      "minimum": 0
+    },
+    "shard": {
+      "description": "The slice of a `--shard i/n` run this report covers; absent otherwise.",
+      "anyOf": [
+        {
+          "$ref": "#/definitions/Shard"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "summary": {
+      "description": "Headline counts and the score, derived from `outcomes`.",
+      "allOf": [
+        {
+          "$ref": "#/definitions/Summary"
+        }
+      ]
+    }
+  },
+  "required": [
+    "schema_version",
+    "summary",
+    "outcomes"
+  ],
+  "definitions": {
+    "Mutant": {
+      "description": "A single source-level mutation: replace `range` in `file` with `replacement`.",
+      "type": "object",
+      "properties": {
+        "body_line": {
+          "description": "Header mutants only (decorator, parameter default, annotation): first\nline of the function body, whose coverage picks the tests. Absent\notherwise.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "file": {
+          "description": "Absolute path of the source file.",
+          "type": "string"
+        },
+        "id": {
+          "description": "`<file>@<byte offset>:<operator>:<original>-><replacement>`, with `exp:`\nbefore the operator for an experimental one and `parity:` for a parity\none. Unique within a run; the file part is absolute.",
+          "type": "string"
+        },
+        "key": {
+          "description": "`<file>::<def>@<offset in def>:<operator>:<original>-><replacement>`:\nthe id that survives edits elsewhere in the file. `<def>` is the\nenclosing top-level `def`/`class` (`name#2` for a second definition).\nEqual to `id` at module level. Absent in reports from fermut 0.9.3 and\nolder.",
+          "type": "string"
+        },
+        "line": {
+          "description": "1-based line the mutated range starts on.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "operator": {
+          "description": "The mutation operator.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/Operator"
+            }
+          ]
+        },
+        "original": {
+          "description": "The replaced text (the `range` span).",
+          "type": "string"
+        },
+        "range": {
+          "description": "`[start, end]` byte offsets of the replaced text; `start` is the id's\n`@offset`.",
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "maxItems": 2,
+          "minItems": 2
+        },
+        "replacement": {
+          "description": "What replaced it.",
+          "type": "string"
+        },
+        "site": {
+          "description": "Present on compare and `and`/`or` mutants that the operator profiles\nmodel; absent elsewhere.",
+          "anyOf": [
+            {
+              "$ref": "#/definitions/SiteTag"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "stmt_line": {
+          "description": "First line of the enclosing statement; differs from `line` on a\ncontinuation line.",
+          "type": "integer",
+          "format": "uint32",
+          "default": 0,
+          "minimum": 0
+        }
+      },
+      "required": [
+        "id",
+        "file",
+        "operator",
+        "range",
+        "original",
+        "replacement",
+        "line",
+        "stmt_line"
+      ]
+    },
+    "MutantOutcome": {
+      "description": "One mutant's verdict. `status` tells the variants apart; the other fields\ndepend on it.",
+      "oneOf": [
+        {
+          "description": "A test failed with the mutant in place. Counts as detected.",
+          "type": "object",
+          "properties": {
+            "duration_ms": {
+              "description": "Wall time of the test run in milliseconds, spawn to exit (or to the\nkill on a timeout). Absent when the verdict came from an older cache\nentry or the runner doesn't time runs.",
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            },
+            "inferred_from": {
+              "description": "For a kill inferred rather than run (`--only-dominators`): the id of\nthe dominator whose killing test is in this mutant's recorded\nkill-set. Counted in the score.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "killer": {
+              "description": "Node id of the failing test, when known.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "killer_output": {
+              "description": "With `--keep-output`: the last lines (at most 1,500 characters) of\nthe killer's failure. Tells a real kill from a test that failed for\nits own reasons.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "mutant": {
+              "description": "The mutation.",
+              "allOf": [
+                {
+                  "$ref": "#/definitions/Mutant"
+                }
+              ]
+            },
+            "status": {
+              "type": "string",
+              "const": "killed"
+            },
+            "test_ms": {
+              "description": "Milliseconds inside tests, as fermut's pytest plugin measured them:\ncall phases of passing tests plus every failed phase. `duration_ms -\ntest_ms` is roughly process, import and collection overhead.",
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint64",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "status",
+            "mutant"
+          ]
+        },
+        {
+          "description": "Every test passed with the mutant in place. Counts against the score.",
+          "type": "object",
+          "properties": {
+            "duration_ms": {
+              "description": "Wall time of the test run in milliseconds, spawn to exit (or to the\nkill on a timeout). Absent when the verdict came from an older cache\nentry or the runner doesn't time runs.",
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            },
+            "mutant": {
+              "description": "The mutation.",
+              "allOf": [
+                {
+                  "$ref": "#/definitions/Mutant"
+                }
+              ]
+            },
+            "status": {
+              "type": "string",
+              "const": "survived"
+            },
+            "test_ms": {
+              "description": "Milliseconds inside tests, as fermut's pytest plugin measured them:\ncall phases of passing tests plus every failed phase. `duration_ms -\ntest_ms` is roughly process, import and collection overhead.",
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint64",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "status",
+            "mutant"
+          ]
+        },
+        {
+          "description": "The tests ran out of time with the mutant in place. Counts as detected.",
+          "type": "object",
+          "properties": {
+            "duration_ms": {
+              "description": "Wall time of the test run in milliseconds, spawn to exit (or to the\nkill on a timeout). Absent when the verdict came from an older cache\nentry or the runner doesn't time runs.",
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            },
+            "hung_in": {
+              "description": "Node id of the test running when time ran out. Absent when the hang\ncame before any test (collection, import).",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "mutant": {
+              "description": "The mutation.",
+              "allOf": [
+                {
+                  "$ref": "#/definitions/Mutant"
+                }
+              ]
+            },
+            "status": {
+              "type": "string",
+              "const": "timed_out"
+            },
+            "test_ms": {
+              "description": "Milliseconds inside tests, as fermut's pytest plugin measured them:\ncall phases of passing tests plus every failed phase. `duration_ms -\ntest_ms` is roughly process, import and collection overhead.",
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint64",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "status",
+            "mutant"
+          ]
+        },
+        {
+          "description": "Never ran. Not scored.",
+          "type": "object",
+          "properties": {
+            "filter": {
+              "description": "Why it never ran: `experimental`, `migrations`, `parity`, `profile`,\n`operator`, `shard`, `sample`, `diff-only`, `since`, `coverage`,\n`selection`, `ruff`, `ty`, `tce` or `time-budget`. See the JSON\noutput reference for each.",
+              "type": "string"
+            },
+            "mutant": {
+              "description": "The mutation.",
+              "allOf": [
+                {
+                  "$ref": "#/definitions/Mutant"
+                }
+              ]
+            },
+            "status": {
+              "type": "string",
+              "const": "skipped"
+            }
+          },
+          "required": [
+            "status",
+            "mutant",
+            "filter"
+          ]
+        },
+        {
+          "description": "The run failed for a reason other than a test verdict. Not scored.",
+          "type": "object",
+          "properties": {
+            "duration_ms": {
+              "description": "Wall time of the test run in milliseconds, spawn to exit (or to the\nkill on a timeout). Absent when the verdict came from an older cache\nentry or the runner doesn't time runs.",
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            },
+            "message": {
+              "description": "What went wrong.",
+              "type": "string"
+            },
+            "mutant": {
+              "description": "The mutation.",
+              "allOf": [
+                {
+                  "$ref": "#/definitions/Mutant"
+                }
+              ]
+            },
+            "output": {
+              "description": "With `--keep-output`: the tail of the run's pytest output. For a kill\nthe same tests reproduce with no mutant, the kill's failure text.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "status": {
+              "type": "string",
+              "const": "error"
+            },
+            "test_ms": {
+              "description": "Milliseconds inside tests, as fermut's pytest plugin measured them:\ncall phases of passing tests plus every failed phase. `duration_ms -\ntest_ms` is roughly process, import and collection overhead.",
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint64",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "status",
+            "mutant",
+            "message"
+          ]
+        },
+        {
+          "description": "A detector proved the mutation a no-op. Not scored.",
+          "type": "object",
+          "properties": {
+            "mutant": {
+              "description": "The mutation.",
+              "allOf": [
+                {
+                  "$ref": "#/definitions/Mutant"
+                }
+              ]
+            },
+            "reason": {
+              "description": "Why the detector judged it a no-op.",
+              "type": "string"
+            },
+            "source": {
+              "description": "Which detector proved it, e.g. `bytecode-identity`, `arith-zero`.",
+              "type": "string"
+            },
+            "status": {
+              "type": "string",
+              "const": "equivalent"
+            }
+          },
+          "required": [
+            "status",
+            "mutant",
+            "reason",
+            "source"
+          ]
+        }
+      ]
+    },
+    "Operator": {
+      "description": "Operator name in kebab case, without the `exp:` / `parity:` prefix the\nmutant id carries. See the operators reference for what each does.",
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "arith-op-swap",
+            "compare-op-swap",
+            "bool-op-swap",
+            "constant-replace",
+            "boundary-shift",
+            "aug-assign-swap",
+            "unary-op-swap",
+            "number-shift",
+            "return-value-to-none",
+            "break-continue-swap",
+            "not-insertion",
+            "remove-decorator",
+            "default-arg-to-none",
+            "lambda-body-to-none",
+            "slice-bound-drop",
+            "slice-step-mutate",
+            "assign-value-to-none",
+            "number-to-zero",
+            "number-to-neg",
+            "string-to-empty",
+            "string-sentinel",
+            "bytes-sentinel",
+            "keyword-arg-drop",
+            "dict-item-drop",
+            "arg-to-none",
+            "none-to-value",
+            "await-drop",
+            "async-for-to-sync",
+            "async-with-to-sync",
+            "match-guard-negate",
+            "ror-equality",
+            "ror-const",
+            "bool-operand-drop",
+            "bool-const",
+            "exception-class-swap",
+            "bare-except",
+            "zero-iteration-for-loop",
+            "one-iteration-for-loop",
+            "raise-from-drop",
+            "numeric-type-swap",
+            "optional-type-drop",
+            "container-type-swap",
+            "expr-to-none",
+            "positional-drop",
+            "string-case-swap"
+          ]
+        },
+        {
+          "description": "The remaining region-model forms of a site, so the subsumption gate can\ncheck all 7 ROR mutants. Kept only under the hidden `ror-all` profile.",
+          "type": "string",
+          "const": "region-rest"
+        }
+      ]
+    },
+    "ProjectSummary": {
+      "description": "One project's slice of an aggregated (`fermut merge DIR=REPORT`) report.",
+      "type": "object",
+      "properties": {
+        "config_hash": {
+          "description": "The project's own `config_hash`, so its trend stays comparable when\nanother project's config changes.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "dir": {
+          "description": "Repo-relative project root, as given on the merge command line.",
+          "type": "string"
+        },
+        "equivalent": {
+          "description": "Mutants with status `equivalent`.",
+          "type": "integer",
+          "format": "uint",
+          "default": 0,
+          "minimum": 0
+        },
+        "errored": {
+          "description": "Mutants with status `error`.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "inferred_killed": {
+          "description": "Of `killed`, how many were inferred rather than run\n(`--only-dominators`).",
+          "type": "integer",
+          "format": "uint",
+          "default": 0,
+          "minimum": 0
+        },
+        "killed": {
+          "description": "Mutants with status `killed`.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "skipped": {
+          "description": "Mutants with status `skipped`.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "survived": {
+          "description": "Mutants with status `survived`.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "timed_out": {
+          "description": "Mutants with status `timed_out`.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "dir",
+        "config_hash",
+        "killed",
+        "survived",
+        "timed_out",
+        "skipped",
+        "errored",
+        "equivalent",
+        "inferred_killed"
+      ]
+    },
+    "RunEnv": {
+      "type": "object",
+      "properties": {
+        "arch": {
+          "description": "CPU architecture, as Rust names it (`x86_64`, `aarch64`).",
+          "type": "string"
+        },
+        "build": {
+          "description": "Git commit fermut was built from (`-dirty`, or `unknown` outside git).",
+          "type": "string"
+        },
+        "command": {
+          "description": "fermut's own command line.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "fermut_version": {
+          "description": "fermut release that ran.",
+          "type": "string"
+        },
+        "os": {
+          "description": "Operating system, as Rust names it (`linux`, `macos`, `windows`).",
+          "type": "string"
+        },
+        "packages": {
+          "description": "Test-stack distributions and every installed pytest plugin, by\ndistribution name.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "python": {
+          "description": "Interpreter the tests ran on, as fermut spelled it.",
+          "type": "string"
+        },
+        "python_version": {
+          "description": "Version of that interpreter; absent when it couldn't be run.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "ruff": {
+          "description": "ruff release the parser and embedded ty are pinned to.",
+          "type": "string"
+        },
+        "runner": {
+          "description": "Test runner: `pytest`, `unittest` or `rstest`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "fermut_version",
+        "build",
+        "ruff",
+        "os",
+        "arch",
+        "command",
+        "runner",
+        "python"
+      ]
+    },
+    "Shard": {
+      "description": "Which slice of a `--shard i/n` run a report covers. Recorded so `fermut\nmerge` can tell a missing or mismatched shard apart from a complete set.",
+      "type": "object",
+      "properties": {
+        "index": {
+          "description": "This shard's number, `i` of `--shard i/n`.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "total": {
+          "description": "Number of shards, `n` of `--shard i/n`.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "index",
+        "total"
+      ]
+    },
+    "SiteTag": {
+      "description": "Where a mutant sits in the region model of its compare or `and`/`or`\nsite.",
+      "type": "object",
+      "properties": {
+        "mask": {
+          "description": "Bitmask of the input regions where this mutant's truth differs from\nthe original's.",
+          "type": "integer",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0
+        },
+        "minimal": {
+          "description": "`true` when it is in the site's dominator set: no sibling mutant\nsubsumes it.",
+          "type": "boolean"
+        },
+        "start": {
+          "description": "Byte offset of the whole compare or boolean expression, shared by the\nsite's mutants.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "start",
+        "mask",
+        "minimal"
+      ]
+    },
+    "Summary": {
+      "description": "Headline numbers of the run, derived from `outcomes`. Read `scored` before\n`mutation_score`: when it is `0`, the score is a placeholder `100.0`.",
+      "type": "object",
+      "properties": {
+        "dominator_score": {
+          "description": "Dominator mutation score in percent. Present only when a fresh\n`fermut subsume` store covers every scored mutant.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "equivalent": {
+          "description": "Mutants with status `equivalent`.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "errored": {
+          "description": "Mutants with status `error`.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "inferred_killed": {
+          "description": "Of `killed`, how many were inferred from a dominator rather than run\n(`--only-dominators`). Absent when zero.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "killed": {
+          "description": "Mutants with status `killed`.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "mutation_score": {
+          "description": "`(killed + timed_out) / scored` in percent, one decimal. A placeholder\n`100.0` when `scored` is `0`.",
+          "type": "number",
+          "format": "double"
+        },
+        "observed_score": {
+          "description": "The score over observed verdicts only: inferred kills removed from\nboth numerator and denominator. Present only when `inferred_killed > 0`,\nso an inferred score is never read without its observed counterpart.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "scored": {
+          "description": "The score's denominator: `killed + timed_out + survived`. `0` means\n`mutation_score` is a placeholder, not a perfect score.",
+          "type": "integer",
+          "format": "uint",
+          "default": 0,
+          "minimum": 0
+        },
+        "skipped": {
+          "description": "Mutants with status `skipped`.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "survived": {
+          "description": "Mutants with status `survived`.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "survivor_targets": {
+          "description": "Survivors left once those another survivor at the same site subsumes\nare folded in: the number of tests to write. Equals `survived` when\nnothing folds; the score still counts every survivor.",
+          "type": "integer",
+          "format": "uint",
+          "default": 0,
+          "minimum": 0
+        },
+        "timed_out": {
+          "description": "Mutants with status `timed_out`.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "total": {
+          "description": "Every generated mutant, skipped ones included.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "total",
+        "killed",
+        "survived",
+        "timed_out",
+        "skipped",
+        "equivalent",
+        "errored",
+        "mutation_score",
+        "scored",
+        "survivor_targets"
+      ]
+    }
+  }
+}

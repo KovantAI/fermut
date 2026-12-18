@@ -65,26 +65,29 @@ pub enum ReportFormat {
     Json,
 }
 
+/// One mutant's verdict. `status` tells the variants apart; the other fields
+/// depend on it.
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "status", rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum MutantOutcome {
+    /// A test failed with the mutant in place. Counts as detected.
     Killed {
+        /// The mutation.
         mutant: Arc<Mutant>,
-        /// Node id of the test that killed the mutant, when the runner could
-        /// tell (pytest with coverage selection). Additive optional field —
-        /// absent from the JSON when unknown. Also keys the killer-scoped
-        /// verdict cache (see `crate::cache`).
+        /// Node id of the failing test, when known.
+        // Also keys the killer-scoped verdict cache (see `crate::cache`).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         killer: Option<String>,
-        /// The tail of the killer's failure text (traceback, assertion), when
-        /// the reporter plugin saw it: shows whether the kill was the mutant's
-        /// doing or a test failing for its own reasons.
+        /// With `--keep-output`: the last lines (at most 1,500 characters) of
+        /// the killer's failure. Tells a real kill from a test that failed for
+        /// its own reasons.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         killer_output: Option<String>,
-        /// Set when the kill was inferred, not observed (`--only-dominators`):
-        /// the id of the dominator whose killing test `killer` is in this
-        /// mutant's recorded kill-set. Counted in the score, reported apart.
+        /// For a kill inferred rather than run (`--only-dominators`): the id of
+        /// the dominator whose killing test is in this mutant's recorded
+        /// kill-set. Counted in the score.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         inferred_from: Option<String>,
         /// How long the run took. Absent when unmeasured (a verdict cached
@@ -92,19 +95,21 @@ pub enum MutantOutcome {
         #[serde(default, flatten)]
         timing: Option<Timing>,
     },
+    /// Every test passed with the mutant in place. Counts against the score.
     Survived {
+        /// The mutation.
         mutant: Arc<Mutant>,
         /// How long the run took. Absent when unmeasured (a verdict cached
         /// by an older fermut, or a runner that doesn't time runs).
         #[serde(default, flatten)]
         timing: Option<Timing>,
     },
+    /// The tests ran out of time with the mutant in place. Counts as detected.
     TimedOut {
+        /// The mutation.
         mutant: Arc<Mutant>,
-        /// Node id of the test that was running when the timeout hit: the
-        /// reporter plugin saw it begin and the run never finished. Absent
-        /// when the hang came before any test (collection, import) or the
-        /// plugin was off.
+        /// Node id of the test running when time ran out. Absent when the hang
+        /// came before any test (collection, import).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         hung_in: Option<String>,
         /// How long the run took. Absent when unmeasured (a verdict cached
@@ -112,15 +117,24 @@ pub enum MutantOutcome {
         #[serde(default, flatten)]
         timing: Option<Timing>,
     },
+    /// Never ran. Not scored.
     Skipped {
+        /// The mutation.
         mutant: Arc<Mutant>,
+        /// Why it never ran: `experimental`, `migrations`, `parity`, `profile`,
+        /// `operator`, `shard`, `sample`, `diff-only`, `since`, `coverage`,
+        /// `selection`, `ruff`, `ty`, `tce` or `time-budget`. See the JSON
+        /// output reference for each.
         filter: String,
     },
+    /// The run failed for a reason other than a test verdict. Not scored.
     Error {
+        /// The mutation.
         mutant: Arc<Mutant>,
+        /// What went wrong.
         message: String,
-        /// The tail of the run's output (pytest's errors, a traceback), with
-        /// `--keep-output`.
+        /// With `--keep-output`: the tail of the run's pytest output. For a kill
+        /// the same tests reproduce with no mutant, the kill's failure text.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         output: Option<String>,
         /// How long the run took. Absent when unmeasured (a verdict cached
@@ -128,12 +142,13 @@ pub enum MutantOutcome {
         #[serde(default, flatten)]
         timing: Option<Timing>,
     },
-    /// Equivalent-mutant detector proved the mutation is a no-op. Excluded
-    /// from the score denominator like `Skipped`. `source` identifies which
-    /// detector layer found it (e.g. `"bytecode-identity"`, `"arith-zero"`).
+    /// A detector proved the mutation a no-op. Not scored.
     Equivalent {
+        /// The mutation.
         mutant: Arc<Mutant>,
+        /// Why the detector judged it a no-op.
         reason: String,
+        /// Which detector proved it, e.g. `bytecode-identity`, `arith-zero`.
         source: String,
     },
 }
@@ -323,17 +338,20 @@ impl MutantOutcome {
     }
 }
 
-/// Per-mutant run timing, flattened into the outcome's JSON. Measured when the
-/// verdict was produced: a verdict replayed from the cache keeps the timing of
-/// the run that produced it.
+// Per-mutant run timing, flattened into the outcome's JSON. Measured when the
+// verdict was produced: a verdict replayed from the cache keeps the timing of
+// the run that produced it. (A `//` comment: a `///` one would become the
+// description of every outcome variant it is flattened into.)
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Timing {
-    /// Wall time of the test run, spawn to exit (or to the kill on a timeout).
+    /// Wall time of the test run in milliseconds, spawn to exit (or to the
+    /// kill on a timeout). Absent when the verdict came from an older cache
+    /// entry or the runner doesn't time runs.
     pub duration_ms: u64,
-    /// Time inside tests as the pytest reporter plugin measured it: call phases
-    /// of passing tests plus every failed phase. Setup/teardown of passing
-    /// tests isn't reported, so it's fixture-light. `duration_ms - test_ms` is
-    /// roughly the process, import and collection overhead.
+    /// Milliseconds inside tests, as fermut's pytest plugin measured them:
+    /// call phases of passing tests plus every failed phase. `duration_ms -
+    /// test_ms` is roughly process, import and collection overhead.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub test_ms: Option<u64>,
 }
@@ -342,16 +360,23 @@ fn round1(x: f64) -> f64 {
     (x * 10.0).round() / 10.0
 }
 
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Counts {
+    /// Mutants with status `killed`.
     pub killed: usize,
+    /// Mutants with status `survived`.
     pub survived: usize,
+    /// Mutants with status `timed_out`.
     pub timed_out: usize,
+    /// Mutants with status `skipped`.
     pub skipped: usize,
+    /// Mutants with status `error`.
     pub errored: usize,
+    /// Mutants with status `equivalent`.
     #[serde(default)]
     pub equivalent: usize,
-    /// Of `killed`, how many were inferred rather than observed
+    /// Of `killed`, how many were inferred rather than run
     /// (`--only-dominators`).
     #[serde(default)]
     pub inferred_killed: usize,
@@ -418,42 +443,42 @@ impl Counts {
     }
 }
 
-/// Top-level run summary, emitted as the `summary` object in JSON output so
-/// an agent or CI step can read the headline numbers without re-deriving them
-/// from `outcomes`. `mutation_score` is rounded to one decimal to match the
-/// human summary line (`score: 86.4%`). Skipped and equivalent mutants are
-/// excluded from the score denominator (see [`Counts::mutation_score`]).
-///
-/// `mutation_score` carries the floored `100.0` when nothing was scored, so a
-/// consumer must read `scored` to tell a genuine perfect run from a vacuous
-/// N/A: `scored == 0` means the score is undefined, not 100% (see
-/// [`Counts::mutation_score_opt`]).
+/// Headline numbers of the run, derived from `outcomes`. Read `scored` before
+/// `mutation_score`: when it is `0`, the score is a placeholder `100.0`.
+// `mutation_score` is rounded to one decimal to match the human summary line;
+// see `Counts::mutation_score` and `Counts::mutation_score_opt`.
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Summary {
+    /// Every generated mutant, skipped ones included.
     pub total: usize,
+    /// Mutants with status `killed`.
     pub killed: usize,
+    /// Mutants with status `survived`.
     pub survived: usize,
+    /// Mutants with status `timed_out`.
     pub timed_out: usize,
+    /// Mutants with status `skipped`.
     pub skipped: usize,
+    /// Mutants with status `equivalent`.
     pub equivalent: usize,
+    /// Mutants with status `error`.
     pub errored: usize,
+    /// `(killed + timed_out) / scored` in percent, one decimal. A placeholder
+    /// `100.0` when `scored` is `0`.
     pub mutation_score: f64,
-    /// Denominator of `mutation_score` — mutants with a real verdict
-    /// (`killed + timed_out + survived`). `0` means `mutation_score` is a
-    /// vacuous floor, not a genuine 100%. Optional for back-compat with reports
-    /// written before this field existed.
+    /// The score's denominator: `killed + timed_out + survived`. `0` means
+    /// `mutation_score` is a placeholder, not a perfect score.
     #[serde(default)]
     pub scored: usize,
-    /// Dominator mutation score in percent (`fermut subsume`): killed dominator
-    /// classes over those plus survivors. Present only when a fresh
-    /// `.fermut/dominators.json` covers every scored mutant of this run; see
-    /// [`crate::subsume::report_dominator_score`].
+    /// Dominator mutation score in percent. Present only when a fresh
+    /// `fermut subsume` store covers every scored mutant.
+    // See `crate::subsume::report_dominator_score`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dominator_score: Option<f64>,
-    /// Distinct test-writing targets among `survived` once survivors another
-    /// co-located survivor subsumes are folded under it (see
-    /// [`fold`]). Equals `survived` when nothing folds. Presentation only:
-    /// the score still counts every survivor.
+    /// Survivors left once those another survivor at the same site subsumes
+    /// are folded in: the number of tests to write. Equals `survived` when
+    /// nothing folds; the score still counts every survivor.
     #[serde(default)]
     pub survivor_targets: usize,
     /// Of `killed`, how many were inferred from a dominator rather than run
@@ -505,13 +530,17 @@ impl OperatorStat {
 
 /// Which slice of a `--shard i/n` run a report covers. Recorded so `fermut
 /// merge` can tell a missing or mismatched shard apart from a complete set.
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Shard {
+    /// This shard's number, `i` of `--shard i/n`.
     pub index: u32,
+    /// Number of shards, `n` of `--shard i/n`.
     pub total: u32,
 }
 
 /// One project's slice of an aggregated (`fermut merge DIR=REPORT`) report.
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ProjectSummary {
     /// Repo-relative project root, as given on the merge command line.
@@ -571,25 +600,7 @@ pub struct Report {
 // the extra `summary` key, so a written report round-trips back to a `Report`.
 impl Serialize for Report {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        #[derive(Serialize)]
-        struct View<'a> {
-            schema_version: u32,
-            summary: Summary,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            shard: Option<Shard>,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            config_hash: Option<&'a str>,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            duration_ms: Option<u64>,
-            #[serde(skip_serializing_if = "<[_]>::is_empty")]
-            projects: &'a [ProjectSummary],
-            #[serde(skip_serializing_if = "Option::is_none")]
-            coverage_selection: Option<bool>,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            env: Option<&'a env::RunEnv>,
-            outcomes: &'a [MutantOutcome],
-        }
-        View {
+        ReportView {
             schema_version: env::SCHEMA_VERSION,
             summary: self.summary(),
             shard: self.shard,
@@ -602,6 +613,46 @@ impl Serialize for Report {
         }
         .serialize(serializer)
     }
+}
+
+/// The JSON report of one run, or of shards and projects merged by
+/// `fermut merge`.
+// The written shape of a `Report`, and the type `docs/reference/schemas/report.*`
+// is generated from.
+#[derive(Serialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema), schemars(rename = "Report"))]
+pub(crate) struct ReportView<'a> {
+    /// Version of this report shape, currently `1`. Raised only by a breaking
+    /// change; new fields don't raise it.
+    schema_version: u32,
+    /// Headline counts and the score, derived from `outcomes`.
+    summary: Summary,
+    /// The slice of a `--shard i/n` run this report covers; absent otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    shard: Option<Shard>,
+    /// Hash of the settings that change verdicts, with `--shard` ignored, so
+    /// every shard of one run agrees. History compares only runs with the same
+    /// hash.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    config_hash: Option<&'a str>,
+    /// Wall time of the run in milliseconds. After `merge`, the sum across
+    /// shards.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    duration_ms: Option<u64>,
+    /// After a `merge DIR=REPORT` only: one entry per project, worst score
+    /// first.
+    #[serde(skip_serializing_if = "<[_]>::is_empty")]
+    projects: &'a [ProjectSummary],
+    /// Whether the run loaded per-test coverage, so uncovered mutants were
+    /// skipped and every survivor is on a line some test runs. After `merge`,
+    /// true if any input was.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    coverage_selection: Option<bool>,
+    /// Where the run happened. After `merge`, the first input's.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    env: Option<&'a env::RunEnv>,
+    /// One entry per generated mutant.
+    outcomes: &'a [MutantOutcome],
 }
 
 impl Report {

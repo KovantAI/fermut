@@ -76,6 +76,17 @@ markdown_extensions:
   - pymdownx.tilde
   - pymdownx.keys
 
+plugins:
+  - search
+  # Files that are not pages. Built as pages, the partials would be published
+  # on their own and their relative links checked from the wrong directory.
+  - exclude:
+      glob:
+        # Generated schema partials, embedded via pymdownx snippets into
+        # reference/output-schemas.md. The .schema.json files are kept (copied
+        # as static assets) so they are downloadable.
+        - "reference/schemas/*.md"
+
 nav:
   - Introduction: index.md
   - Getting started:
@@ -156,6 +167,7 @@ nav:
           - fermut completions: reference/cli/completions.md
       - Configuration: reference/configuration.md
       - JSON output: reference/json.md
+      - Output schemas: reference/output-schemas.md
       - Operators:
           - reference/operators/index.md
           - Stable: reference/operators/stable.md

@@ -9,6 +9,9 @@ removing a field, or changing the set of `status` values, waits for a
 `0.MINOR` release and is called out in the changelog. Ignore fields you
 don't know.
 
+The run report, `next`, `score` and the history log have generated field
+tables and JSON Schemas on [Output schemas](output-schemas.md).
+
 Mutant paths are **absolute** in every JSON shape (`id`, `file`), so ids
 from one checkout don't match another. Key long-lived state on `file`
 relative to your repo, plus `line` and `operator`, not on `id`.

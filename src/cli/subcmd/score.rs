@@ -24,8 +24,9 @@ use crate::history::{self, HistoryEntry};
 /// and the `--fail-on-regression` gate so the two never disagree.
 const SCORE_NOISE: f64 = 0.05;
 
-/// The reward signal. Optional baseline fields are `null` when there is no
-/// comparable prior run (first recorded run on the branch).
+/// The latest comparable run against a baseline run. Baseline fields are
+/// absent when there is no comparable earlier run.
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Debug, Serialize)]
 pub(crate) struct ScoreReport {
     /// Latest run's mutation score, percent. `100.0` (the placeholder) when
@@ -34,33 +35,36 @@ pub(crate) struct ScoreReport {
     /// Mutants the latest run scored (killed + survived + timed out). `0`
     /// means nothing was tested and `score` carries no information.
     scored: usize,
+    /// Latest run's killed mutants.
     killed: usize,
+    /// Latest run's surviving mutants.
     survived: usize,
+    /// Latest run's timed-out mutants.
     timed_out: usize,
+    /// When the latest run finished (RFC 3339).
     timestamp: String,
-    /// Baseline run's score, or `null` when there's no comparable prior.
+    /// The baseline run's score (`--baseline N` runs back).
     #[serde(skip_serializing_if = "Option::is_none")]
     baseline_score: Option<f64>,
+    /// When the baseline run finished; absent without a baseline.
     #[serde(skip_serializing_if = "Option::is_none")]
     baseline_timestamp: Option<String>,
-    /// `score - baseline_score`. `null` without a baseline.
+    /// `score - baseline_score`.
     #[serde(skip_serializing_if = "Option::is_none")]
     delta: Option<f64>,
     /// Mutants surviving now that the baseline killed (regressions). Empty
     /// when either entry lacks recorded survivor ids.
     new_survivors: Vec<String>,
     /// Mutants the baseline reported as survivors that are now killed
-    /// (the agent's progress).
+    /// (progress).
     newly_killed: Vec<String>,
     /// True when the score dropped or a new survivor appeared vs the
-    /// baseline. The agent's "consider reverting this iteration" flag.
+    /// baseline: consider reverting the last change.
     /// Always `false` without a baseline.
     regressed: bool,
-    /// True when both entries carried survivor ids, so `new_survivors` /
-    /// `newly_killed` are a real diff and `regressed` accounts for survivor
-    /// moves. False when either entry predates the survivor-id field — then
-    /// the id sets are empty and `regressed` is score-delta-only. Absent
-    /// (defaults true) without a baseline.
+    /// Present only as `false`, when either run predates survivor ids in
+    /// history: the id lists are then empty and `regressed` reflects the
+    /// score alone.
     #[serde(skip_serializing_if = "is_true")]
     survivor_ids_compared: bool,
 }

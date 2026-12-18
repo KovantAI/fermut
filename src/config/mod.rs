@@ -105,6 +105,9 @@ pub struct Config {
     /// Dominator store written by `fermut subsume` (`.fermut/dominators.json`).
     /// Read after a run to add `dominator_score` to the summary while fresh.
     pub dominators_path: PathBuf,
+    /// Mutant ledger (`.fermut/ledger.toml`), applied to the outcomes after
+    /// the run; see [`crate::ledger`].
+    pub ledger_path: PathBuf,
     /// When true, each `fermut run` appends a summary line to `history_path`.
     /// Disable with `--no-history` or `history = false` in the config file.
     pub history: bool,

@@ -30,7 +30,7 @@ env:
   # test stack the plugin tests need.
   INSTALL: uv venv --quiet && uv pip install --quiet --require-hashes -r .github/requirements/pytest9.txt
   # A SHA-pinned action ref can't imply the version; keep in step with the pins.
-  FERMUT_VERSION: "0.6.0"
+  FERMUT_VERSION: "0.9.3"
   PREFIX: fermut-self
 
 jobs:
@@ -44,7 +44,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-      - uses: KovantAI/fermut@c98ff253db7db31747792186c524a16b4fd643b8 # v0.9.2
+      - uses: KovantAI/fermut@0019dad1105371ccc597c84123df583f783c47ae # v0.9.3
         with:
           source: ${{ env.SOURCE }}
           tests: ${{ env.TESTS }}
@@ -60,7 +60,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: KovantAI/fermut@c98ff253db7db31747792186c524a16b4fd643b8 # v0.9.2
+      - uses: KovantAI/fermut@0019dad1105371ccc597c84123df583f783c47ae # v0.9.3
         with:
           warm-only: "true"
           source: ${{ env.SOURCE }}
@@ -78,7 +78,7 @@ jobs:
         shard: [1, 2]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: KovantAI/fermut/sweep@c98ff253db7db31747792186c524a16b4fd643b8 # v0.9.2
+      - uses: KovantAI/fermut/sweep@0019dad1105371ccc597c84123df583f783c47ae # v0.9.3
         with:
           shard: ${{ matrix.shard }}/2
           source: ${{ env.SOURCE }}
@@ -99,7 +99,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - id: trend
-        uses: KovantAI/fermut/trend@c98ff253db7db31747792186c524a16b4fd643b8 # v0.9.2
+        uses: KovantAI/fermut/trend@0019dad1105371ccc597c84123df583f783c47ae # v0.9.3
         with:
           fermut-version: ${{ env.FERMUT_VERSION }}
           artifact-name: mutation-self

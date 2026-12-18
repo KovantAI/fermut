@@ -226,7 +226,7 @@ A side-by-side example:
 | `mutmut tests-for-mutant <name>` (3.x) | `fermut explain <id>` (lists the covering tests) |
 | `mutmut print-time-estimates` (3.x) | `fermut list` (what a run would test, without running it) |
 | `mutmut export-cicd-stats` (3.x)    | `fermut run --json out.json`, or `fermut score` |
-| `mutmut badge` (3.x)                | the trend action's `score` output feeds a Shields badge ([Evaluating](../getting-started/evaluating.md)) |
+| `mutmut badge` (3.x)                | [`fermut badge`](../reference/cli/badge.md) (Shields endpoint JSON) |
 | `mutmut html` (2.x)                 | `fermut run --html out.html`                    |
 | `mutmut junitxml` (2.x)             | `fermut run --junit out.xml`                    |
 | `mutmut run --paths-to-mutate src/` (2.x) | `fermut run src/`                         |

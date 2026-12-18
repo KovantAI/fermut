@@ -108,10 +108,11 @@ are the noise in mutation testing.
 - **Dashboard.** `fermut dashboard` writes a single HTML file with the
   score chart and the current survivors, ready to attach to a report. See
   [`fermut dashboard`](../reference/cli/dashboard.md).
-- **Badge.** The trend action's `score` output feeds a
-  [Shields endpoint](https://shields.io/badges/endpoint-badge) badge. A
-  job like this, run after `trend` on the default branch, pushes the
-  badge JSON to an orphan `badges` branch:
+- **Badge.** [`fermut badge`](../reference/cli/badge.md) writes a
+  [Shields endpoint](https://shields.io/badges/endpoint-badge) badge from
+  the last report, or from the trend action's `score` output. A job like
+  this, run after `trend` on the default branch, pushes it to an orphan
+  `badges` branch:
 
     ```yaml
     badge:
@@ -127,11 +128,9 @@ are the noise in mutation testing.
             REPO: ${{ github.repository }}
           run: |
             set -euo pipefail
-            color=$(awk -v s="$SCORE" 'BEGIN { print (s >= 80 ? "green" : s >= 70 ? "yellow" : "red") }')
             mkdir badges && cd badges
             git init -q -b badges
-            printf '{"schemaVersion":1,"label":"mutation","message":"%.1f%%","color":"%s"}\n' \
-              "$SCORE" "$color" > mutation.json
+            pipx run fermut badge --score "$SCORE" -o mutation.json
             git add mutation.json
             git -c user.name=github-actions -c user.email=github-actions@users.noreply.github.com \
               commit -q -m "mutation badge: $SCORE%"

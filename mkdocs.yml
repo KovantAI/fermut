@@ -141,7 +141,9 @@ nav:
           - fermut merge: reference/cli/merge.md
           - fermut trend: reference/cli/trend.md
           - fermut score: reference/cli/score.md
+          - fermut badge: reference/cli/badge.md
           - fermut subsume: reference/cli/subsume.md
+          - fermut ledger: reference/cli/ledger.md
           - fermut hom: reference/cli/hom.md
           - fermut dashboard: reference/cli/dashboard.md
           - fermut doctor: reference/cli/doctor.md

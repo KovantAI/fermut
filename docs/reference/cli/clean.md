@@ -1,8 +1,9 @@
 # `fermut clean`
 
-Delete everything in `<PATH>/.fermut/` **except the history log**: the
-result cache, `kill-order.json`, `dominators.json`, `llm-cache.json` and any
-other artifacts. History is kept so the trend log survives cache rotation. To
+Delete everything in `<PATH>/.fermut/` **except the history log and the
+mutant ledger** (`ledger.toml`): the result cache, `kill-order.json`,
+`dominators.json`, `llm-cache.json` and any other artifacts. History is kept
+so the trend log survives cache rotation; the ledger is hand-written. To
 remove everything, run `rm -rf .fermut/` yourself.
 
 `clean` only looks in `<PATH>/.fermut/`. `run` writes artifacts under the

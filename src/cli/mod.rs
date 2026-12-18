@@ -479,6 +479,11 @@ enum Cmd {
     /// `dominator_score` to its JSON summary from that file.
     Subsume(subcmd::subsume::SubsumeArgs),
 
+    /// Edit the mutant ledger (`.fermut/ledger.toml`): mark mutants
+    /// equivalent or accepted by key, keeping them out of the score without
+    /// touching the source.
+    Ledger(subcmd::ledger::LedgerArgs),
+
     /// Enumerate mutations without running tests.
     ///
     /// By default the same pre-test filters as `run` apply (ty type-check,
@@ -525,6 +530,13 @@ enum Cmd {
     /// default format. The `regressed` flag is true when the score dropped
     /// or a previously-killed mutant came back.
     Score(subcmd::score::ScoreArgs),
+
+    /// Write a Shields endpoint badge (JSON) for the mutation score.
+    ///
+    /// Reads the score from `.fermut/last.json` (or `--report`), or takes
+    /// it from `--score`. Colour: brightgreen ≥90, green ≥80, yellow ≥70,
+    /// red below; a run that scored nothing shows a grey `N/A`.
+    Badge(subcmd::badge::BadgeArgs),
 
     /// Generate a self-contained HTML dashboard combining the trend log
     /// with the latest run's survivor drill-down. The page is a single
@@ -781,6 +793,7 @@ impl Cli {
             Cmd::Completions(args) => subcmd::completions::run(args, Cli::command()),
             Cmd::Trend(args) => trend(args.into()),
             Cmd::Score(args) => score(args),
+            Cmd::Badge(args) => subcmd::badge::run(args),
             Cmd::Dashboard(args) => dashboard(args),
             Cmd::Doctor(args) => doctor(args),
             Cmd::Baseline(args) => baseline(args),
@@ -794,6 +807,7 @@ impl Cli {
             Cmd::List(args) => subcmd::list::run(args),
             Cmd::Hom(args) => subcmd::hom::run(args),
             Cmd::Subsume(args) => subcmd::subsume::run(args),
+            Cmd::Ledger(args) => subcmd::ledger::run(args),
         }
     }
 }

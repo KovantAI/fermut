@@ -213,14 +213,14 @@ pub fn build_chain(cfg: &Config) -> Result<Vec<Box<dyn Filter>>> {
         Box::new(experimental::ExperimentalFilter::new(cfg.experimental)),
         Box::new(migrations::MigrationsFilter::new(cfg.mutate_migrations)),
         Box::new(parity::ParityFilter::new(cfg.parity)),
-        Box::new(profile::ProfileFilter::new(cfg.operator_profile)),
+        Box::new(profile::ProfileFilter::from_config(cfg)),
     ];
 
-    if cfg.ops_allow.is_some() || !cfg.ops_deny.is_empty() {
-        chain.push(Box::new(operator::OperatorFilter::new(
-            cfg.ops_allow.clone(),
-            cfg.ops_deny.clone(),
-        )));
+    if cfg.ops_allow.is_some() || !cfg.ops_deny.is_empty() || !cfg.overrides.entries.is_empty() {
+        chain.push(Box::new(
+            operator::OperatorFilter::new(cfg.ops_allow.clone(), cfg.ops_deny.clone())
+                .with_overrides(cfg.overrides.clone()),
+        ));
     }
 
     if let Some((index, total)) = cfg.shard {
@@ -380,6 +380,7 @@ mod chain_order_tests {
             parity: false,
             ops_allow: None,
             ops_deny: HashSet::new(),
+            overrides: Default::default(),
             diff_base: None,
             since: None,
             coverage_path: None,

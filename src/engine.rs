@@ -47,7 +47,7 @@ fn retain_requested_ops(mutants: &mut Vec<Arc<Mutant>>, cfg: &Config) {
             cfg.experimental,
         )),
         Box::new(filter::parity::ParityFilter::new(cfg.parity)),
-        Box::new(filter::profile::ProfileFilter::new(cfg.operator_profile)),
+        Box::new(filter::profile::ProfileFilter::from_config(cfg)),
     ];
     mutants.retain(|m| gates.iter().all(|f| f.admits(m).unwrap_or(true)));
 }
@@ -2566,6 +2566,7 @@ mod tests {
             parity: false,
             ops_allow: None,
             ops_deny: Default::default(),
+            overrides: Default::default(),
             diff_base: None,
             since: None,
             coverage_path: None,

@@ -7,19 +7,31 @@ use std::collections::HashSet;
 use anyhow::Result;
 
 use super::Filter;
+use crate::config::PathOverrides;
 use crate::mutator::{Mutant, Operator};
 
 /// Allowlist / denylist over operator kinds.
 /// - If `allow` is `Some`, only operators in that set pass.
 /// - Any operator in `deny` is rejected (denylist wins over allowlist).
+/// - A file an `[[overrides]]` entry matches uses that entry's lists instead.
 pub struct OperatorFilter {
     allow: Option<HashSet<Operator>>,
     deny: HashSet<Operator>,
+    overrides: PathOverrides,
 }
 
 impl OperatorFilter {
     pub fn new(allow: Option<HashSet<Operator>>, deny: HashSet<Operator>) -> Self {
-        Self { allow, deny }
+        Self {
+            allow,
+            deny,
+            overrides: PathOverrides::default(),
+        }
+    }
+
+    pub fn with_overrides(mut self, overrides: PathOverrides) -> Self {
+        self.overrides = overrides;
+        self
     }
 }
 
@@ -29,10 +41,14 @@ impl Filter for OperatorFilter {
     }
 
     fn admits(&self, m: &Mutant) -> Result<bool> {
-        if self.deny.contains(&m.operator) {
+        let (allow, deny) = match self.overrides.get(&m.file) {
+            Some(o) => (&o.ops_allow, &o.ops_deny),
+            None => (&self.allow, &self.deny),
+        };
+        if deny.contains(&m.operator) {
             return Ok(false);
         }
-        if let Some(allow) = &self.allow {
+        if let Some(allow) = allow {
             return Ok(allow.contains(&m.operator));
         }
         Ok(true)

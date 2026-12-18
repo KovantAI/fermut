@@ -127,6 +127,22 @@ pub struct FileConfig {
     /// are dropped, as if the line carried `# fermut: ignore`. mutmut 3's
     /// `do_not_mutate_patterns`.
     pub ignore_patterns: Option<Vec<String>>,
+    /// `[[overrides]]`: operator settings for a subtree. The first entry whose
+    /// `paths` match a file decides its operators; others get the global ones.
+    pub overrides: Option<Vec<FileOverride>>,
+}
+
+/// One `[[overrides]]` entry. `paths` are globs written like `exclude`
+/// (relative to the project root or `source_root`); a key left out inherits
+/// the global value.
+#[derive(Debug, Default, Deserialize, Clone)]
+#[serde(default, deny_unknown_fields)]
+pub struct FileOverride {
+    pub paths: Vec<String>,
+    #[serde(deserialize_with = "operators_with_deprecated_default")]
+    pub operators: Option<crate::config::OperatorProfile>,
+    pub ops: Option<Vec<String>>,
+    pub skip_ops: Option<Vec<String>>,
 }
 
 #[derive(Deserialize, Default)]
@@ -203,6 +219,27 @@ mod tests {
     fn rejects_unknown_keys() {
         let toml_src = r#"bogus = 1"#;
         assert!(toml::from_str::<FileConfig>(toml_src).is_err());
+    }
+
+    #[test]
+    fn parses_overrides_and_rejects_unlisted_keys() {
+        let toml_src = r#"
+            [[tool.fermut.overrides]]
+            paths = ["legacy/**"]
+            operators = "minimal"
+            skip_ops = ["number-shift"]
+        "#;
+        let root: PyprojectRoot = toml::from_str(toml_src).unwrap();
+        let o = &root.tool.fermut.unwrap().overrides.unwrap()[0];
+        assert_eq!(o.paths, vec!["legacy/**".to_string()]);
+        assert_eq!(o.operators, Some(crate::config::OperatorProfile::Minimal));
+        assert!(o.ops.is_none());
+        assert_eq!(
+            o.skip_ops.as_deref(),
+            Some(["number-shift".to_string()].as_slice())
+        );
+        let bad = "[[overrides]]\npaths = [\"a/**\"]\ntimeout = 5\n";
+        assert!(toml::from_str::<FileConfig>(bad).is_err());
     }
 
     #[test]

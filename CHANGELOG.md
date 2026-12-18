@@ -9,6 +9,9 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
 ## [Unreleased]
 
 ### Added
+- `[[overrides]]` in the config gives a subtree its own `operators`, `ops`
+  and `skip_ops` in one run, e.g. fewer operators on legacy or generated
+  code. See [Per-path overrides](docs/reference/configuration.md#per-path-overrides).
 - JSON Schemas and field tables for the run report, `fermut next`,
   `fermut score` and the history log, generated from the code, on the new
   [Output schemas](docs/reference/output-schemas.md) docs page.

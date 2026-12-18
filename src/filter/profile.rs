@@ -7,16 +7,29 @@
 use anyhow::Result;
 
 use super::Filter;
-use crate::config::OperatorProfile;
+use crate::config::{OperatorProfile, PathOverrides};
 use crate::mutator::{Mutant, Operator};
 
 pub struct ProfileFilter {
     profile: OperatorProfile,
+    overrides: PathOverrides,
 }
 
 impl ProfileFilter {
+    #[cfg(test)]
     pub fn new(profile: OperatorProfile) -> Self {
-        Self { profile }
+        Self {
+            profile,
+            overrides: PathOverrides::default(),
+        }
+    }
+
+    /// The run's profile, with `[[overrides]]` replacing it per path.
+    pub fn from_config(cfg: &crate::config::Config) -> Self {
+        Self {
+            profile: cfg.operator_profile,
+            overrides: cfg.overrides.clone(),
+        }
     }
 }
 
@@ -27,7 +40,11 @@ impl Filter for ProfileFilter {
 
     fn admits(&self, m: &Mutant) -> Result<bool> {
         let op = m.operator;
-        Ok(match self.profile {
+        let profile = self
+            .overrides
+            .get(&m.file)
+            .map_or(self.profile, |o| o.operator_profile);
+        Ok(match profile {
             OperatorProfile::Classic => !op.is_profile_gated(),
             OperatorProfile::Full => op != Operator::RegionRest,
             // At a modelled site keep only the dominators; everything else

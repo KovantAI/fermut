@@ -109,10 +109,11 @@ fn listing(dir: &Path) -> String {
         .filter_map(Result::ok)
         .map(|e| {
             let name = e.file_name().to_string_lossy().into_owned();
-            match e.metadata() {
-                Ok(m) if m.is_dir() => (format!("{name}/"), "-".into()),
-                Ok(m) => (name, m.len().to_string()),
-                Err(_) => (name, "?".into()),
+            // `DirEntry::metadata` is an lstat: it fails only on a race.
+            let m = e.metadata().ok();
+            match m {
+                Some(m) if m.is_dir() => (format!("{name}/"), "-".into()),
+                m => (name, m.map_or("?".into(), |m| m.len().to_string())),
             }
         })
         .collect();
@@ -156,6 +157,43 @@ mod tests {
         .unwrap();
         let text = std::fs::read_to_string(&out).unwrap();
         assert!(text.starts_with("# fermut bug report"), "{text}");
+    }
+
+    #[test]
+    fn run_prints_to_stdout_without_output() {
+        let tmp = tempfile::tempdir().unwrap();
+        run(BugReportArgs {
+            path: tmp.path().to_path_buf(),
+            output: None,
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn broken_config_still_renders_every_section() {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::write(tmp.path().join("fermut.toml"), "not = = valid\n").unwrap();
+        let text = render(tmp.path());
+        assert!(text.contains("config failed to load:"), "{text}");
+        assert!(text.contains("## Last run"), "{text}");
+    }
+
+    #[test]
+    fn last_run_summary_comes_from_last_json() {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::write(tmp.path().join("fermut.toml"), "").unwrap();
+        let dir = tmp.path().join(".fermut");
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::write(
+            dir.join("last.json"),
+            r#"{"outcomes": [], "config_hash": "abc", "duration_ms": 7}"#,
+        )
+        .unwrap();
+        let text = render(tmp.path());
+        let last = &text[text.find("## Last run").unwrap()..];
+        assert!(last.contains("\"config_hash\": \"abc\""), "{last}");
+        assert!(last.contains("\"duration_ms\": 7"), "{last}");
+        assert!(last.contains("\"summary\""), "{last}");
     }
 
     #[test]

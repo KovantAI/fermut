@@ -182,6 +182,7 @@ Headline numbers of the run, derived from `outcomes`. Read `scored` before `muta
 | `observed_score` | number or null | no | The score over observed verdicts only: inferred kills removed from both numerator and denominator. Present only when `inferred_killed > 0`, so an inferred score is never read without its observed counterpart. |
 | `scored` | integer | yes | The score's denominator: `killed + timed_out + survived`. `0` means `mutation_score` is a placeholder, not a perfect score. |
 | `skipped` | integer | yes | Mutants with status `skipped`. |
+| `skipped_by_filter` | object of integer | no | `skipped` split by the filter that dropped each mutant (`ty`, `coverage`, `operator`, ...). Absent when nothing was skipped. |
 | `survived` | integer | yes | Mutants with status `survived`. |
 | `survivor_targets` | integer | yes | Survivors left once those another survivor at the same site subsumes are folded in: the number of tests to write. Equals `survived` when nothing folds; the score still counts every survivor. |
 | `timed_out` | integer | yes | Mutants with status `timed_out`. |

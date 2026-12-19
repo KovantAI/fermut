@@ -28,7 +28,7 @@ A single source-level mutation: replace `range` in `file` with `replacement`.
 | `body_line` | integer | no | Header mutants only (decorator, parameter default, annotation): first line of the function body, whose coverage picks the tests. Absent otherwise. |
 | `file` | string | yes | Absolute path of the source file. |
 | `id` | string | yes | `<file>@<byte offset>:<operator>:<original>-><replacement>`, with `exp:` before the operator for an experimental one and `parity:` for a parity one. Unique within a run; the file part is absolute. |
-| `key` | string | no | `<file>::<def>@<offset in def>:<operator>:<original>-><replacement>`: the id that survives edits elsewhere in the file. `<def>` is the enclosing top-level `def`/`class` (`name#2` for a second definition). Equal to `id` at module level. Absent in reports from fermut 0.9.3 and older. |
+| `key` | string | no | `<file>::<def>@<offset in def>:<operator>:<original>-><replacement>`: the id that survives edits elsewhere in the file. `<def>` is the enclosing top-level `def`/`class` (`name#2` for a second definition). Equal to `id` at module level. Absent in reports from fermut v0.9.3 and older. |
 | `line` | integer | yes | 1-based line the mutated range starts on. |
 | `operator` | Operator | yes | The mutation operator. |
 | `original` | string | yes | The replaced text (the `range` span). |

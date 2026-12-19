@@ -1,6 +1,6 @@
 {
   "name": "fermut",
-  "version": "0.9.3",
+  "version": "0.10.0",
   "description": "Skill, MCP server, hooks, a survivor-killer agent and commands for fermut mutation testing: score a Python test suite, triage surviving mutants, and write targeted tests that kill them. Needs fermut on PATH.",
   "author": {
     "name": "Kovant AI",

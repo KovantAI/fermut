@@ -3430,6 +3430,96 @@ fn autofix_reverts_a_test_that_does_not_kill_and_explain_llm_caches() {
         .stderr(contains("ANTHROPIC_API_KEY is not set"));
 }
 
+/// Files written by fermut 0.9.3 (`tests/fixtures/v0.9.3/`, see its README)
+/// stay readable: VERSIONING.md promises a stable report shape and readable
+/// history and cache across upgrades. No pytest needed: nothing runs a mutant.
+#[test]
+fn reads_files_written_by_0_9_3() {
+    let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/v0.9.3");
+    let tmp = tempfile::tempdir().unwrap();
+    let sample = tmp.path().join("sample");
+    copy_dir(&sample_path(), &sample);
+    let dot = sample.join(".fermut");
+    std::fs::create_dir_all(&dot).unwrap();
+    // The files hold the project's absolute path, as a real user's do; the
+    // fixtures spell it `@ROOT@`.
+    let root = sample.to_str().unwrap();
+    let place = |name: &str, dst: PathBuf| {
+        let text = std::fs::read_to_string(fixtures.join(name)).unwrap();
+        std::fs::write(&dst, text.replace("@ROOT@", root)).unwrap();
+        dst
+    };
+    for f in [
+        "last.json",
+        "cache.json",
+        "history.jsonl",
+        "kill-order.json",
+    ] {
+        place(f, dot.join(f));
+    }
+    let shard1 = place("shard-1.json", tmp.path().join("shard-1.json"));
+    let shard2 = place("shard-2.json", tmp.path().join("shard-2.json"));
+    let fermut = |args: &[&str]| {
+        let mut c = Command::cargo_bin("fermut").unwrap();
+        c.current_dir(&sample).env("NO_COLOR", "1").args(args);
+        c
+    };
+
+    // `show`: the default list (everything not killed) and one mutant by key.
+    fermut(&["show"])
+        .assert()
+        .success()
+        .stdout(contains("8 shown of 131 total"))
+        .stdout(contains("score: 79.5%"));
+    let ids = fermut(&["show", "--format", "ids"]).output().unwrap();
+    let ids = String::from_utf8(ids.stdout).unwrap();
+    assert_eq!(ids.lines().count(), 8, "{ids}");
+    let key = ids.lines().next().unwrap();
+    fermut(&["show", key])
+        .assert()
+        .success()
+        .stdout(contains("status   : survived"))
+        .stdout(contains(format!("key      : {key}")));
+
+    // `score` and `trend` read the history log.
+    fermut(&["score", "--format", "json"])
+        .assert()
+        .success()
+        .stdout(contains("\"regressed\": false"));
+    fermut(&["trend"])
+        .assert()
+        .success()
+        .stdout(contains("(2 entries)"))
+        .stdout(contains("79.5% → 79.5%"));
+
+    // `merge` combines two 0.9.3 shard reports into the full run's totals.
+    let merged = tmp.path().join("merged.json");
+    fermut(&[
+        "merge",
+        shard1.to_str().unwrap(),
+        shard2.to_str().unwrap(),
+        "--expect-shards",
+        "2",
+        "--json",
+        merged.to_str().unwrap(),
+    ])
+    .assert()
+    .success();
+    let merged: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(merged).unwrap()).unwrap();
+    assert_eq!(merged["summary"]["killed"], 31);
+    assert_eq!(merged["summary"]["survived"], 8);
+
+    // The cache loads whole. Hits also need the same interpreter, which CI
+    // doesn't share with the machine that wrote the fixture.
+    fermut(&["cache", "stats", "-q", "--no-ty-filter"])
+        .assert()
+        .success()
+        .stdout(contains("39 entries"))
+        .stdout(contains("by status: killed 31, survived 8"))
+        .stdout(contains("orphans: 0"));
+}
+
 // ---------------------------------------------------------------------------
 // Documented output stays true.
 //

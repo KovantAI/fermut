@@ -395,6 +395,35 @@ mod tests {
     }
 
     #[test]
+    fn minimal_profile_keeps_the_0_9_3_hash() {
+        // `minimal` is the default profile. Values printed by fermut 0.9.3 for
+        // the same configs. Pinned: any change here splits every default
+        // user's trend history on upgrade.
+        use crate::mutator::Operator;
+        let minimal = Config {
+            operator_profile: crate::config::OperatorProfile::Minimal,
+            ..cfg()
+        };
+        assert_eq!(
+            config_hash(&minimal),
+            "1407589fdd54a49f9320fac8e2d779bd180ed85b6f0e3b384a28a586963d5786"
+        );
+        let ops = Config {
+            ops_allow: Some(
+                [Operator::ArithOpSwap, Operator::CompareOpSwap]
+                    .into_iter()
+                    .collect(),
+            ),
+            ops_deny: [Operator::NumberShift].into_iter().collect(),
+            ..minimal
+        };
+        assert_eq!(
+            config_hash(&ops),
+            "e7c5c5c8a53effd75d517a2adf2c557a4c1a6d06fa7b262ec5a290ffc477edc1"
+        );
+    }
+
+    #[test]
     fn config_hash_feeds_hypothesis_seed_and_order_insensitive_ignore_patterns() {
         let base = config_hash(&cfg());
         let seeded = config_hash(&Config {

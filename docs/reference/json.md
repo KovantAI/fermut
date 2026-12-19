@@ -66,6 +66,7 @@ Trimmed from a real run of `examples/sample` (checkout path shortened to
 | `scored` | The score's denominator: `killed + timed_out + survived`. |
 | `survivor_targets` | Survivors left once those another survivor at the same site subsumes are folded in: the number of tests to write. Equals `survived` when nothing folds. The score still counts every survivor. |
 | `dominator_score` | Present only when a fresh [`fermut subsume`](cli/subsume.md) store covers every scored mutant. |
+| `skipped_by_filter` | `skipped` split by the filter that dropped each mutant (`ty`, `coverage`, `operator`, ...). Absent when nothing was skipped. |
 | `inferred_killed`, `observed_score` | Present only for `--only-dominators` runs: kills inferred rather than run, and the score over observed verdicts alone. |
 
 ### Top level

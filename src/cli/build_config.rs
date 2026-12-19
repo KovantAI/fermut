@@ -886,11 +886,6 @@ fn parse_isolation_env(s: String) -> Option<IsolationMode> {
     }
 }
 
-/// CLI list (when present) overrides file list. Empty CLI list = no allowlist.
-///
-/// Under `value_delimiter = ','`, clap turns `--ops ""` into `vec![""]`, not
-/// `vec![]`. Filter blanks before the empty-check so `--ops ""` clears the
-/// list (intended escape hatch) instead of erroring on an unknown operator.
 /// Resolve `[[overrides]]`: validate globs and fill each entry's unset keys
 /// (and keys a CLI flag set, `cli_sets` = operators/ops/skip_ops) from the
 /// global values, so the first match decides alone.
@@ -940,6 +935,11 @@ fn resolve_overrides(
     Ok(out)
 }
 
+/// CLI list (when present) overrides file list. Empty CLI list = no allowlist.
+///
+/// Under `value_delimiter = ','`, clap turns `--ops ""` into `vec![""]`, not
+/// `vec![]`. Filter blanks before the empty-check so `--ops ""` clears the
+/// list (intended escape hatch) instead of erroring on an unknown operator.
 fn merge_op_list(
     cli: Option<Vec<String>>,
     file: &Option<Vec<String>>,

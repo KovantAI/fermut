@@ -461,9 +461,48 @@ mod tests {
             [key.as_str()]
         );
 
-        let mut argv = vec!["prune"];
+        let mut argv = vec!["stats", "--format", "json"];
         argv.extend(common);
-        run(args(&argv)).unwrap();
+        let stats: serde_json::Value =
+            serde_json::from_str(&text(|o| run_to(args(&argv), o))).unwrap();
+        assert_eq!(stats["orphans"], 1);
+
+        let argv = ["fermut", "cache", "prune"].into_iter().chain(common);
+        Cli::try_parse_from(argv).unwrap().run().unwrap();
         assert_eq!(Cache::load_with_key(&cache_path, None).len(), 0);
+    }
+
+    /// Accepts `left` writes, then fails every one.
+    struct Full(usize);
+
+    impl Write for Full {
+        fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+            if self.0 == 0 {
+                return Err(std::io::Error::other("full"));
+            }
+            self.0 -= 1;
+            Ok(b.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// A write error on any line is returned, not swallowed: fail at each
+    /// write in turn until the output fits.
+    #[test]
+    fn write_errors_propagate() {
+        let tmp = tempfile::tempdir().unwrap();
+        let m = mutant(tmp.path());
+        let path = tmp.path().join("cache.json");
+        let fails = |f: &dyn Fn(&mut Full) -> Result<()>| {
+            (0..).take_while(|&n| f(&mut Full(n)).is_err()).count()
+        };
+        let p = sample(entries(&m));
+        assert!(fails(&|o| stats(&path, &p, Format::Human, o)) > 5);
+        assert!(fails(&|o| why(&p, Format::Human, o)) > 1);
+        for dry_run in [true, false] {
+            assert!(fails(&|o| prune(&path, sample(entries(&m)), dry_run, o)) > 1);
+        }
     }
 }

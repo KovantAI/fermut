@@ -335,6 +335,94 @@ mod tests {
         );
     }
 
+    /// The causes `probe_classifies_each_entry_shape_as_a_run_would` can't
+    /// reach with one config: each is one entry, classified directly.
+    #[test]
+    fn classify_names_the_remaining_causes() {
+        use crate::config::RunnerKind;
+        use crate::engine::tests::ScopeFixture;
+
+        let fx = ScopeFixture::new();
+        let mut cfg = fx.config(RunnerKind::Pytest, true);
+        let all: Vec<Arc<Mutant>> = mutator::collect_from_tree(&cfg.source_root, &[], &[])
+            .unwrap()
+            .into_iter()
+            .map(Arc::new)
+            .collect();
+        let mut files = analyze_unique_files(&all, false, false);
+        files.root = crate::history::resolve_root(&cfg.source_root);
+        let prefix = compute_scope_prefix(&cfg);
+        let tree = TestTree::walk(&cfg.tests_path());
+        let m = all.iter().find(|m| m.line == 1).unwrap();
+        let key = m.relative_key(&files.root);
+        let hash = mutant_identity_hash(&cfg, m, &files.hashes, &files.scope_maps, None).unwrap();
+        let basis = survivor_basis(&prefix, &cfg, &tree, m).unwrap();
+        let one = |hash: &str, outcome, killer_scope, basis| {
+            let mut c = Cache::default();
+            c.insert_checked(
+                key.clone(),
+                hash.into(),
+                "stale".into(),
+                outcome,
+                false,
+                killer_scope,
+                basis,
+            );
+            c
+        };
+        let classify = |cfg: &Config, files: &FileArtifacts, cache: &Cache| {
+            let p = classify(cfg, cache, files, &prefix, &tree, m);
+            (p.cause, p.detail)
+        };
+
+        let mut bare = analyze_unique_files(&[], false, false);
+        bare.root = files.root.clone();
+        assert_eq!(classify(&cfg, &bare, &Cache::default()).0, "no_hash");
+
+        let edited = one("old", MutantOutcome::killed(m.clone()), None, None);
+        for (scope, what) in [
+            (CacheScope::Scope, "its enclosing scope"),
+            (CacheScope::Coverage, "the code its covering tests run"),
+        ] {
+            let c = Config {
+                cache_scope: scope,
+                ..cfg.clone()
+            };
+            let detail = format!("source changed: {what} was edited");
+            assert_eq!(classify(&c, &files, &edited), ("source_changed", detail));
+        }
+
+        let same = one(&hash, MutantOutcome::survived(m.clone()), None, Some(basis));
+        let removed = "covering tests were only removed; nothing to re-run".to_string();
+        assert_eq!(classify(&cfg, &files, &same), ("tests_changed", removed));
+        // Recording kill sets re-runs survivors in full.
+        let rec = Config {
+            record_kill_sets: Some("ks.json".into()),
+            ..cfg.clone()
+        };
+        let (cause, detail) = classify(&rec, &files, &same);
+        assert_eq!(cause, "tests_changed");
+        assert!(detail.starts_with("covering tests changed: "), "{detail}");
+
+        let test_b = "tests/b/test_b.py::test_b";
+        let elsewhere = one(
+            &hash,
+            MutantOutcome::killed_by(m.clone(), Some(test_b.into())),
+            Some("stale".into()),
+            None,
+        );
+        let detail = format!("its killer {test_b} no longer covers it");
+        assert_eq!(
+            classify(&cfg, &files, &elsewhere),
+            ("killer_changed", detail)
+        );
+
+        // Coverage scope builds the coverage identity before probing.
+        cfg.cache_path = fx.root().join(".fermut/cache.json");
+        cfg.cache_scope = CacheScope::Coverage;
+        assert_eq!(probe(&cfg, None).unwrap().probes.len(), all.len());
+    }
+
     #[test]
     fn label_is_the_json_name() {
         for l in [

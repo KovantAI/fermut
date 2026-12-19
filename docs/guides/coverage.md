@@ -39,18 +39,20 @@ fewer lines can't leave behind phantom coverage.
 ### Faster full rebuilds with rstest
 
 pytest runs coverage in a single process: pytest-xdist workers race on
-the data file and lose the per-test contexts. With `runner = "rstest"`,
-`fermut coverage` runs the full rebuild on
+the data file and lose the per-test contexts. When the project's venv has
+the `rstest` binary (or `runner = "rstest"`), `fermut coverage` runs the
+full rebuild on
 [rstest](https://github.com/KovantAI/rstest)'s worker pool instead, whose
-merge keeps every test's context. On agent-library (569 source files) that
-took the rebuild from 831 s to 311 s with the same contexts. Incremental
+merge keeps every test's context. On a 569-file project that
+took the rebuild from 831 s to 262 s with the same contexts. Only coverage
+switches: mutants still run under your configured `runner`. Incremental
 refreshes still run in one process, since they touch a few files. pytest-cov
 is still required (and with it the `pytest` package): rstest loads it into
 its vendored pytest.
 
-```toml
-[tool.fermut]
-runner = "rstest"
+```sh
+uv add --dev rstest
+fermut coverage --full     # "Measuring coverage with rstest."
 ```
 
 The rest of this page covers the manual pytest-cov recipe (for CI

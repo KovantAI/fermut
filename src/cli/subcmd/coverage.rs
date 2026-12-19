@@ -174,13 +174,19 @@ pub(crate) fn coverage(opts: CoverageArgs) -> Result<Refreshed> {
             .map(|p| loaded.resolve_path(p));
         crate::runner::resolve_python(&source, explicit.as_deref())
     };
-    // `runner = "rstest"`: rstest keeps per-test contexts through its parallel
-    // merge, so the full rebuild runs on its worker pool instead of one
-    // pytest process (agent-library 831 s → 311 s, same contexts).
-    let exe = match loaded.file.runner {
-        Some(crate::config::RunnerKind::Rstest) => "rstest",
-        _ => "pytest",
+    // rstest keeps per-test contexts through its parallel merge, so the full
+    // rebuild runs on its worker pool instead of one pytest process
+    // (2.7× on a 569-file project, same contexts). Used whenever the
+    // project's venv has it, whatever runs the mutants: pytest is usually the
+    // better mutant runner, rstest the better coverage one.
+    let exe = if loaded.file.runner == Some(crate::config::RunnerKind::Rstest)
+        || rstest_beside(python.as_deref())
+    {
+        "rstest"
+    } else {
+        "pytest"
     };
+    eprintln!("Measuring coverage with {exe}.");
 
     // pytest-cov takes `--cov=<path-or-module>`; a path relative to the run
     // dir keeps recorded file keys short and stable. Fall back to the
@@ -1023,6 +1029,17 @@ fn files_with_dead_ids(
     Ok((files.into_iter().collect(), example))
 }
 
+/// Whether the interpreter's venv ships the `rstest` binary (beside it in
+/// `bin/`/`Scripts/`). Not PATH: a global rstest may have no worker in this
+/// interpreter.
+fn rstest_beside(python: Option<&Path>) -> bool {
+    python.and_then(Path::parent).is_some_and(|d| {
+        d.join("rstest")
+            .with_extension(std::env::consts::EXE_EXTENSION)
+            .is_file()
+    })
+}
+
 /// One test process. pytest-xdist (`-n auto` in addopts) crashes
 /// pytest-cov's per-test contexts (workers race on the data file: `no such
 /// table: context`, INTERNALERROR) and leaves an empty `.coverage`. Last `-n`
@@ -1407,6 +1424,20 @@ fn display_rel(path: &Path, base: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rstest_beside_finds_only_the_venv_binary() {
+        let venv = tempfile::tempdir().unwrap();
+        let py = venv.path().join("python");
+        assert!(!rstest_beside(Some(&py)));
+        assert!(!rstest_beside(None));
+        let rs = venv
+            .path()
+            .join("rstest")
+            .with_extension(std::env::consts::EXE_EXTENSION);
+        std::fs::write(&rs, "").unwrap();
+        assert!(rstest_beside(Some(&py)));
+    }
 
     #[test]
     fn rstest_coverage_launches_rstest_and_serial_pins_one_worker() {

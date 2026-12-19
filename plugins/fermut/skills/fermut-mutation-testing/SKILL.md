@@ -63,12 +63,13 @@ package (there is no pytest-free path, rstest included). Let `fermut
 coverage` do it rather than calling pytest-cov yourself: it pins the
 coverage core, records import-time lines, and refreshes incrementally.
 
-- **Slow full rebuild? Use rstest.** With `runner = "rstest"` under
-  `[tool.fermut]` (and `rstest` in the venv: `uv add --dev rstest`),
-  `fermut coverage` measures on rstest's worker pool, which keeps per-test
-  contexts through its merge. pytest has to run coverage in one process
-  (xdist corrupts contexts). agent-library: 831 s → 311 s, same contexts.
-  Incremental refreshes still run in one process; they touch few files.
+- **Slow full rebuild? Install rstest.** When the project's venv has
+  `rstest` (`uv add --dev rstest`), `fermut coverage` measures on rstest's
+  worker pool, which keeps per-test contexts through its merge; pytest has
+  to run coverage in one process (xdist corrupts contexts). A 569-file project:
+  831 s → 262 s, same contexts. Keep `runner = "pytest"` for the mutants:
+  only coverage switches. Incremental refreshes still run in one process;
+  they touch few files. The first line of output names the tool used.
 - **Never `COVERAGE_CORE=sysmon`** (3.14's default): it keeps one test per
   line, so mutants survive tests that would kill them. fermut sets `ctrace`
   when unset.

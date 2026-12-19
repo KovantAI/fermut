@@ -9,10 +9,11 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
 ## [Unreleased]
 
 ### Added
-- `fermut coverage` uses rstest when `runner = "rstest"`: the full rebuild
-  runs on rstest's worker pool, which keeps per-test contexts, instead of a
-  single pytest process (agent-library 831 s → 311 s). Incremental refreshes
-  stay single-process. See [Coverage](docs/guides/coverage.md).
+- `fermut coverage` uses rstest when the project's venv has it (or
+  `runner = "rstest"`): the full rebuild runs on rstest's worker pool,
+  which keeps per-test contexts, instead of a single pytest process
+  (a 569-file project: 831 s → 262 s). Mutants still run under the configured
+  runner. Incremental refreshes stay single-process. See [Coverage](docs/guides/coverage.md).
 - `fermut ledger remove <KEY>...` and `fermut ledger prune --stale` remove
   ledger entries, so cleaning up no longer means hand-editing
   `.fermut/ledger.toml`. `prune --stale` drops the entries `fermut run`

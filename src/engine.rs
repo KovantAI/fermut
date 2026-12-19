@@ -2220,12 +2220,12 @@ mod tests {
     /// tests/b/conftest.py
     /// tests/b/test_b.py
     /// ```
-    struct ScopeFixture {
+    pub(super) struct ScopeFixture {
         tmp: tempfile::TempDir,
     }
 
     impl ScopeFixture {
-        fn new() -> Self {
+        pub(super) fn new() -> Self {
             let tmp = tempfile::tempdir().unwrap();
             let fx = Self { tmp };
             fx.write("pyproject.toml", "");
@@ -2243,11 +2243,11 @@ mod tests {
             fx
         }
 
-        fn root(&self) -> &Path {
+        pub(super) fn root(&self) -> &Path {
             self.tmp.path()
         }
 
-        fn write(&self, rel: &str, body: &str) {
+        pub(super) fn write(&self, rel: &str, body: &str) {
             let p = self.root().join(rel);
             std::fs::create_dir_all(p.parent().unwrap()).unwrap();
             std::fs::write(p, body).unwrap();
@@ -2267,7 +2267,7 @@ mod tests {
             self.write("coverage.json", &doc.to_string());
         }
 
-        fn config(&self, runner: RunnerKind, with_coverage: bool) -> Config {
+        pub(super) fn config(&self, runner: RunnerKind, with_coverage: bool) -> Config {
             use crate::filter::coverage::CoverageContexts;
             let coverage = with_coverage.then(|| {
                 CoverageContexts::from_json(

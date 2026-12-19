@@ -502,9 +502,14 @@ mod tests {
             [key.as_str()]
         );
 
-        let mut argv = vec!["prune"];
+        let mut argv = vec!["stats", "--format", "json"];
         argv.extend(common);
-        run(args(&argv)).unwrap();
+        let stats: serde_json::Value =
+            serde_json::from_str(&text(|o| run_to(args(&argv), o))).unwrap();
+        assert_eq!(stats["orphans"], 1);
+
+        let argv = ["fermut", "cache", "prune"].into_iter().chain(common);
+        Cli::try_parse_from(argv).unwrap().run().unwrap();
         assert_eq!(Cache::load_with_key(&cache_path, None).len(), 0);
     }
 }

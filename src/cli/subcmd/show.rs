@@ -5,7 +5,7 @@
 use std::io::Write;
 use std::path::Path;
 
-use anyhow::{bail, Result};
+use anyhow::{bail, Context, Result};
 
 use crate::report::{unified_diff_for, MutantOutcome, Report};
 
@@ -92,6 +92,35 @@ pub(crate) fn show(report_path: &Path, target: Option<&str>, filter: &ListFilter
         }
         Some(t) => print_detail(&report, t),
     }
+}
+
+/// `mutmut apply`: write the selected mutant into the working tree. Refuses
+/// when the file no longer holds `original` at the mutant's byte range, i.e.
+/// it changed at or before the site since the run.
+// ponytail: the report stores no file hashes, so an edit after the site goes
+// unnoticed; harmless, the splice only touches bytes the check just matched.
+pub(crate) fn apply(report_path: &Path, target: &str) -> Result<()> {
+    let report = crate::report::load(report_path)?;
+    let m = locate_outcome(&report, target)?.mutant();
+    let source = std::fs::read_to_string(&m.file)
+        .with_context(|| format!("reading {}", m.file.display()))?;
+    let (start, end) = (usize::from(m.range.start()), usize::from(m.range.end()));
+    if source.get(start..end) != Some(m.original.as_str()) {
+        bail!(
+            "{} changed since the run: `{}` is no longer at byte {start}; re-run fermut first",
+            m.file.display(),
+            m.original
+        );
+    }
+    let diff = unified_diff_for(m)?;
+    std::fs::write(
+        &m.file,
+        crate::emit::patch_source(&source, m.range, &m.replacement),
+    )
+    .with_context(|| format!("writing {}", m.file.display()))?;
+    print!("{diff}");
+    eprintln!("applied {} to {}", m.id, m.file.display());
+    Ok(())
 }
 
 /// [`print_list`], but `fermut show --format ids | head` closing the pipe
@@ -262,6 +291,12 @@ pub(crate) struct ShowArgs {
     /// List format. `ids` prints one key per line for `fermut run --mutant`.
     #[arg(long, value_enum, default_value_t)]
     pub(crate) format: Format,
+
+    /// Write the selected mutant into the working tree (`mutmut apply`).
+    /// Refuses if the source changed at the mutant's site since the run.
+    /// Undo with `git checkout -- <file>`.
+    #[arg(long)]
+    pub(crate) apply: bool,
 }
 
 /// Dispatch handler: unpacks [`ShowArgs`] and runs the inspector.
@@ -274,8 +309,15 @@ pub(crate) fn run(args: ShowArgs) -> Result<()> {
         file,
         op,
         format,
+        apply: apply_it,
     } = args;
     let (report, target) = crate::cli::report_and_target(report, target);
+    if apply_it {
+        let Some(t) = target else {
+            bail!("--apply needs a mutant selector, e.g. `fermut show 3 --apply`");
+        };
+        return apply(&report, &t);
+    }
     let filter = ListFilter {
         all,
         status,
@@ -323,6 +365,7 @@ mod tests {
                 file: None,
                 op: Vec::new(),
                 format,
+                apply: false,
             })
             .unwrap();
         }
@@ -435,6 +478,40 @@ mod tests {
             row.starts_with("1\tsurvived\tsrc/a.py::f@1:op:\\t->x\tsrc/a.py\t"),
             "{row}"
         );
+    }
+
+    #[test]
+    fn apply_splices_the_mutant_and_refuses_a_changed_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let src = tmp.path().join("t.py");
+        std::fs::write(&src, "x = a + b\n").unwrap();
+        let mut m = make_mutant();
+        m.file = src.clone();
+        m.range = ruff_text_size::TextRange::new(6.into(), 7.into());
+        m.original = "+".into();
+        m.replacement = "-".into();
+        let path = tmp.path().join("r.json");
+        let report = Report::new(vec![MutantOutcome::survived(m)]);
+        std::fs::write(&path, serde_json::to_string(&report).unwrap()).unwrap();
+
+        let args = |target: Option<&str>| ShowArgs {
+            report: Some(path.clone()),
+            target: target.map(Into::into),
+            all: false,
+            status: Vec::new(),
+            file: None,
+            op: Vec::new(),
+            format: Format::Text,
+            apply: true,
+        };
+        assert!(run(args(None)).is_err(), "--apply needs a selector");
+        run(args(Some("1"))).unwrap();
+        assert_eq!(std::fs::read_to_string(&src).unwrap(), "x = a - b\n");
+        // Applied once: `+` is gone, so a second apply refuses.
+        assert!(apply(&path, "1").is_err());
+        std::fs::write(&src, "x\n").unwrap();
+        assert!(apply(&path, "1").is_err(), "range past EOF");
+        assert_eq!(std::fs::read_to_string(&src).unwrap(), "x\n");
     }
 
     #[test]

@@ -886,11 +886,6 @@ fn parse_isolation_env(s: String) -> Option<IsolationMode> {
     }
 }
 
-/// CLI list (when present) overrides file list. Empty CLI list = no allowlist.
-///
-/// Under `value_delimiter = ','`, clap turns `--ops ""` into `vec![""]`, not
-/// `vec![]`. Filter blanks before the empty-check so `--ops ""` clears the
-/// list (intended escape hatch) instead of erroring on an unknown operator.
 /// Resolve `[[overrides]]`: validate globs and fill each entry's unset keys
 /// (and keys a CLI flag set, `cli_sets` = operators/ops/skip_ops) from the
 /// global values, so the first match decides alone.
@@ -940,6 +935,11 @@ fn resolve_overrides(
     Ok(out)
 }
 
+/// CLI list (when present) overrides file list. Empty CLI list = no allowlist.
+///
+/// Under `value_delimiter = ','`, clap turns `--ops ""` into `vec![""]`, not
+/// `vec![]`. Filter blanks before the empty-check so `--ops ""` clears the
+/// list (intended escape hatch) instead of erroring on an unknown operator.
 fn merge_op_list(
     cli: Option<Vec<String>>,
     file: &Option<Vec<String>>,
@@ -1494,6 +1494,38 @@ mod tests {
                 "resolve_smart_order({cli_no}, {cli_yes}, {file:?})"
             );
         }
+    }
+
+    #[test]
+    fn resolve_overrides_takes_each_key_unless_its_cli_flag_is_set() {
+        use crate::config::{file::FileOverride, OperatorProfile};
+        let entry = FileOverride {
+            paths: vec!["legacy/**".into()],
+            operators: Some(OperatorProfile::Classic),
+            ops: Some(vec!["bool-op-swap".into()]),
+            skip_ops: Some(vec!["number-shift".into()]),
+        };
+        let allow = Some(HashSet::from([Operator::ArithOpSwap]));
+        let deny = HashSet::from([Operator::CompareOpSwap]);
+        let resolve = |cli| {
+            resolve_overrides(
+                std::slice::from_ref(&entry),
+                &[],
+                cli,
+                (OperatorProfile::Minimal, &allow, &deny),
+            )
+            .unwrap()
+            .entries
+            .remove(0)
+        };
+        let own = resolve((false, false, false));
+        assert_eq!(own.operator_profile, OperatorProfile::Classic);
+        assert_eq!(own.ops_allow, Some(HashSet::from([Operator::BoolOpSwap])));
+        assert_eq!(own.ops_deny, HashSet::from([Operator::NumberShift]));
+        let cli = resolve((true, true, true));
+        assert_eq!(cli.operator_profile, OperatorProfile::Minimal);
+        assert_eq!(cli.ops_allow, allow);
+        assert_eq!(cli.ops_deny, deny);
     }
 
     #[test]

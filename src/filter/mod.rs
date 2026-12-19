@@ -468,6 +468,19 @@ mod chain_order_tests {
     }
 
     #[test]
+    fn overrides_alone_add_the_operator_filter() {
+        let mut cfg = empty_config();
+        cfg.overrides.entries.push(crate::config::PathOverride {
+            paths: vec!["legacy/**".into()],
+            globs: globset::GlobSet::empty(),
+            operator_profile: Default::default(),
+            ops_allow: None,
+            ops_deny: Default::default(),
+        });
+        assert_eq!(names(&cfg).last(), Some(&"operator"));
+    }
+
+    #[test]
     fn all_system_dep_free_filters_in_canonical_order() {
         // Enable every filter that builds without needing git, ruff, or
         // ty on PATH. Asserts the exact emitted order, which catches both

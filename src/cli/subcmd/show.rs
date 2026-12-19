@@ -494,7 +494,18 @@ mod tests {
         let report = Report::new(vec![MutantOutcome::survived(m)]);
         std::fs::write(&path, serde_json::to_string(&report).unwrap()).unwrap();
 
-        apply(&path, "1").unwrap();
+        let args = |target: Option<&str>| ShowArgs {
+            report: Some(path.clone()),
+            target: target.map(Into::into),
+            all: false,
+            status: Vec::new(),
+            file: None,
+            op: Vec::new(),
+            format: Format::Text,
+            apply: true,
+        };
+        assert!(run(args(None)).is_err(), "--apply needs a selector");
+        run(args(Some("1"))).unwrap();
         assert_eq!(std::fs::read_to_string(&src).unwrap(), "x = a - b\n");
         // Applied once: `+` is gone, so a second apply refuses.
         assert!(apply(&path, "1").is_err());

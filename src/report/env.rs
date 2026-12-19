@@ -88,6 +88,10 @@ pub fn redact_home(s: &str) -> String {
     let home = std::env::var("HOME")
         .or_else(|_| std::env::var("USERPROFILE"))
         .unwrap_or_default();
+    redact_prefix(s, &home)
+}
+
+fn redact_prefix(s: &str, home: &str) -> String {
     let home = home.trim_end_matches(['/', '\\']);
     if home.is_empty() {
         s.to_string()
@@ -225,15 +229,17 @@ mod tests {
 
     #[test]
     fn home_becomes_tilde() {
-        let Ok(home) = std::env::var("HOME").or_else(|_| std::env::var("USERPROFILE")) else {
-            return;
-        };
-        if home.trim_end_matches(['/', '\\']).is_empty() {
-            return;
-        }
-        let p = format!("{}/proj/.venv/bin/python", home.trim_end_matches('/'));
-        assert_eq!(redact_home(&p), "~/proj/.venv/bin/python");
-        assert_eq!(redact_command([p]), strs(&["~/proj/.venv/bin/python"]));
+        let p = "/home/u/proj/.venv/bin/python";
+        assert_eq!(redact_prefix(p, "/home/u/"), "~/proj/.venv/bin/python");
+        assert_eq!(redact_prefix(p, "/"), p, "a root home redacts nothing");
+        assert_eq!(redact_prefix(p, ""), p);
+        // The live environment's home, through the public entry points.
+        let home = std::env::var("HOME")
+            .or_else(|_| std::env::var("USERPROFILE"))
+            .unwrap();
+        let p = format!("{}/proj", home.trim_end_matches(['/', '\\']));
+        assert_eq!(redact_home(&p), "~/proj");
+        assert_eq!(redact_command([p]), strs(&["~/proj"]));
     }
 
     #[test]

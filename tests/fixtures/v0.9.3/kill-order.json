@@ -1,0 +1,34 @@
+{
+  "calculator.py": {
+    "compare-op-swap": {
+      "tests/test_calculator.py::test_is_none_or_member": 4,
+      "tests/test_calculator.py::test_in_range": 4
+    },
+    "return-value-to-none": {
+      "tests/test_calculator.py::test_in_range": 2,
+      "tests/test_calculator.py::test_is_none_or_member": 2,
+      "tests/test_calculator.py::test_is_positive": 2,
+      "tests/test_calculator.py::test_squared_lambda": 2,
+      "tests/test_calculator.py::test_double_if_truthy": 4,
+      "tests/test_calculator.py::test_greet": 2,
+      "tests/test_calculator.py::test_sum_all": 2,
+      "tests/test_calculator.py::test_stride_take": 2,
+      "tests/test_calculator.py::test_first_neg": 4,
+      "tests/test_calculator.py::test_trim": 2,
+      "tests/test_calculator.py::test_absval": 4,
+      "tests/test_calculator.py::test_safe_div": 4,
+      "tests/test_calculator.py::test_add": 2,
+      "tests/test_calculator.py::test_negate": 6,
+      "tests/test_calculator.py::test_sub": 2
+    },
+    "arith-op-swap": {
+      "tests/test_calculator.py::test_add": 2,
+      "tests/test_calculator.py::test_greet": 4,
+      "tests/test_calculator.py::test_squared_lambda": 2,
+      "tests/test_calculator.py::test_sub": 2
+    },
+    "boundary-shift": {
+      "tests/test_calculator.py::test_is_positive": 2
+    }
+  }
+}

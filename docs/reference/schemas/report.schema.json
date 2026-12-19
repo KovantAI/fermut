@@ -736,6 +736,15 @@
           "format": "uint",
           "minimum": 0
         },
+        "skipped_by_filter": {
+          "description": "`skipped` split by the filter that dropped each mutant (`ty`,\n`coverage`, `operator`, ...). Absent when nothing was skipped.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0
+          }
+        },
         "survived": {
           "description": "Mutants with status `survived`.",
           "type": "integer",

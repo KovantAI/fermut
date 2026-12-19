@@ -388,18 +388,13 @@ pub fn run(opts: RunOpts) -> Result<()> {
                 }
             }
         }
+        eprint!("{}", suppressions_note(&report));
         // A zero-denominator run has no score. Say so, so a green
         // gate is never mistaken for a genuine 100% (an all-errored
         // run fails below; nothing-to-score with no errors passes as
         // a legitimate N/A). Under `--no-fail` the exit is suppressed
         // regardless, so the errored case reports N/A too — claiming
         // "the gate fails" would contradict the exit-0 that follows.
-        if !report.suppressions.is_empty() {
-            eprintln!("suppressions this diff adds (each can raise the score without a test):");
-            for s in &report.suppressions {
-                eprintln!("  {}", s.replace('`', ""));
-            }
-        }
         if report.is_scoreless() {
             eprintln!("{}", scoreless_note(&report, no_fail));
         }
@@ -591,6 +586,20 @@ fn gate_exits_nonzero(no_fail: bool, result_fails: bool, gate_failed: bool) -> b
     !no_fail && (result_fails || gate_failed)
 }
 
+/// The suppressions this diff adds, for stderr (backticks are Markdown-only);
+/// empty when there are none.
+fn suppressions_note(report: &Report) -> String {
+    if report.suppressions.is_empty() {
+        return String::new();
+    }
+    let mut note =
+        "suppressions this diff adds (each can raise the score without a test):\n".to_string();
+    for s in &report.suppressions {
+        note.push_str(&format!("  {}\n", s.replace('`', "")));
+    }
+    note
+}
+
 /// Human note for a scoreless (zero-denominator) run — its score is undefined
 /// (N/A), never a vacuous 100%. Distinguishes the causes so the message is
 /// actionable: all-errored (which fails the gate unless `--no-fail`), a
@@ -699,6 +708,18 @@ mod tests {
         assert!(note.contains("--max-time budget expired"), "got: {note}");
         assert!(note.contains("2 skipped"), "reports the count: {note}");
         assert!(!note.contains("nothing to mutate"));
+    }
+
+    #[test]
+    fn suppressions_note_lists_each_without_backticks() {
+        let mut r = Report::new(vec![]);
+        assert_eq!(suppressions_note(&r), "");
+        r.suppressions = vec!["`fermut.toml`: `fail_under` `90` → `80`".into()];
+        assert_eq!(
+            suppressions_note(&r),
+            "suppressions this diff adds (each can raise the score without a test):\n  \
+             fermut.toml: fail_under 90 → 80\n"
+        );
     }
 
     #[test]

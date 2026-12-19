@@ -314,9 +314,11 @@ mod tests {
             .collect();
         let live = all[0].relative_key(&root);
         let mut cache = Cache::default();
+        // Keys carry the native separator (`pkg\\m.py` on Windows).
+        let gone = format!("{}::f@0:gone:+->*", key_file(&live)); // mutated file, mutant gone
         for key in [
             live.as_str(),
-            "pkg/m.py::f@0:gone:+->*",     // mutated file, mutant gone
+            gone.as_str(),
             "other.py::<module>@0:x:1->2", // file not mutated this run: kept
             "pkg/deleted.py::f@0:x:1->2",  // file deleted
         ] {
@@ -329,7 +331,332 @@ mod tests {
         }
         assert_eq!(
             orphans(&cache, &all, &root),
-            ["pkg/deleted.py::f@0:x:1->2", "pkg/m.py::f@0:gone:+->*"]
+            ["pkg/deleted.py::f@0:x:1->2", gone.as_str()]
         );
+    }
+
+    /// The causes `probe_classifies_each_entry_shape_as_a_run_would` can't
+    /// reach with one config: each is one entry, classified directly.
+    #[test]
+    fn classify_names_the_remaining_causes() {
+        use crate::config::RunnerKind;
+        use crate::engine::tests::ScopeFixture;
+
+        let fx = ScopeFixture::new();
+        let mut cfg = fx.config(RunnerKind::Pytest, true);
+        let all: Vec<Arc<Mutant>> = mutator::collect_from_tree(&cfg.source_root, &[], &[])
+            .unwrap()
+            .into_iter()
+            .map(Arc::new)
+            .collect();
+        let mut files = analyze_unique_files(&all, false, false);
+        files.root = crate::history::resolve_root(&cfg.source_root);
+        let prefix = compute_scope_prefix(&cfg);
+        let tree = TestTree::walk(&cfg.tests_path());
+        let m = all.iter().find(|m| m.line == 1).unwrap();
+        let key = m.relative_key(&files.root);
+        let hash = mutant_identity_hash(&cfg, m, &files.hashes, &files.scope_maps, None).unwrap();
+        let basis = survivor_basis(&prefix, &cfg, &tree, m).unwrap();
+        let one = |hash: &str, outcome, killer_scope, basis| {
+            let mut c = Cache::default();
+            c.insert_checked(
+                key.clone(),
+                hash.into(),
+                "stale".into(),
+                outcome,
+                false,
+                killer_scope,
+                basis,
+            );
+            c
+        };
+        let classify = |cfg: &Config, files: &FileArtifacts, cache: &Cache| {
+            let p = classify(cfg, cache, files, &prefix, &tree, m);
+            (p.cause, p.detail)
+        };
+
+        let mut bare = analyze_unique_files(&[], false, false);
+        bare.root = files.root.clone();
+        assert_eq!(classify(&cfg, &bare, &Cache::default()).0, "no_hash");
+
+        let edited = one("old", MutantOutcome::killed(m.clone()), None, None);
+        for (scope, what) in [
+            (CacheScope::Scope, "its enclosing scope"),
+            (CacheScope::Coverage, "the code its covering tests run"),
+        ] {
+            let c = Config {
+                cache_scope: scope,
+                ..cfg.clone()
+            };
+            let detail = format!("source changed: {what} was edited");
+            assert_eq!(classify(&c, &files, &edited), ("source_changed", detail));
+        }
+
+        let same = one(&hash, MutantOutcome::survived(m.clone()), None, Some(basis));
+        let removed = "covering tests were only removed; nothing to re-run".to_string();
+        assert_eq!(classify(&cfg, &files, &same), ("tests_changed", removed));
+        // Recording kill sets re-runs survivors in full.
+        let rec = Config {
+            record_kill_sets: Some("ks.json".into()),
+            ..cfg.clone()
+        };
+        let (cause, detail) = classify(&rec, &files, &same);
+        assert_eq!(cause, "tests_changed");
+        assert!(detail.starts_with("covering tests changed: "), "{detail}");
+
+        let test_b = "tests/b/test_b.py::test_b";
+        let elsewhere = one(
+            &hash,
+            MutantOutcome::killed_by(m.clone(), Some(test_b.into())),
+            Some("stale".into()),
+            None,
+        );
+        let detail = format!("its killer {test_b} no longer covers it");
+        assert_eq!(
+            classify(&cfg, &files, &elsewhere),
+            ("killer_changed", detail)
+        );
+
+        // Coverage scope builds the coverage identity before probing.
+        cfg.cache_path = fx.root().join(".fermut/cache.json");
+        cfg.cache_scope = CacheScope::Coverage;
+        assert_eq!(probe(&cfg, None).unwrap().probes.len(), all.len());
+    }
+
+    #[test]
+    fn label_is_the_json_name() {
+        for l in [
+            Lookup::Hit,
+            Lookup::KillerHit,
+            Lookup::SurvivorDelta,
+            Lookup::Miss,
+            Lookup::Filtered,
+        ] {
+            assert_eq!(serde_json::to_value(l).unwrap(), l.label());
+        }
+    }
+
+    #[test]
+    fn list_shows_five_then_a_count() {
+        let ids = |n: usize| (0..n).map(|i| format!("t{i}")).collect::<Vec<_>>();
+        assert_eq!(list(&ids(5)), "t0, t1, t2, t3, t4");
+        assert_eq!(list(&ids(7)), "t0, t1, t2, t3, t4 (+2 more)");
+    }
+
+    /// Each cached entry shape lands on the lookup and cause a run would
+    /// give it. `src/calc.py`: line 1 covered by test_a, line 2 by test_b,
+    /// line 3 by nothing (filtered).
+    #[test]
+    fn probe_classifies_each_entry_shape_as_a_run_would() {
+        use crate::config::RunnerKind;
+        use crate::engine::tests::ScopeFixture;
+        use std::collections::HashMap;
+
+        let fx = ScopeFixture::new();
+        let mut cfg = fx.config(RunnerKind::Pytest, true);
+        cfg.cache_path = fx.root().join(".fermut/cache.json");
+        let all: Vec<Arc<Mutant>> = mutator::collect_from_tree(&cfg.source_root, &[], &[])
+            .unwrap()
+            .into_iter()
+            .map(Arc::new)
+            .collect();
+        let root = crate::history::resolve_root(&cfg.source_root);
+        let files = analyze_unique_files(&all, false, false);
+        let prefix = compute_scope_prefix(&cfg);
+        let tree = TestTree::walk(&cfg.tests_path());
+        let on = |line: u32| all.iter().filter(move |m| m.line == line);
+        let (l1, l2): (Vec<_>, Vec<_>) = (on(1).collect(), on(2).collect());
+        assert!(l1.len() >= 8 && l2.len() >= 2 && on(3).count() > 0);
+        let hash = |m: &Mutant| {
+            mutant_identity_hash(&cfg, m, &files.hashes, &files.scope_maps, None).unwrap()
+        };
+        let key = |m: &Mutant| m.relative_key(&root);
+        let (test_a, test_b) = ("tests/a/test_a.py::test_a", "tests/b/test_b.py::test_b");
+
+        let mut cache = Cache::default();
+        let mut put = |m: &Arc<Mutant>, h: String, scope: &str, outcome, killer_scope, basis| {
+            cache.insert_checked(key(m), h, scope.into(), outcome, false, killer_scope, basis);
+        };
+        let basis = survivor_basis(&prefix, &cfg, &tree, l1[2]).unwrap();
+        let mut edited = basis.clone();
+        edited.files.values_mut().for_each(|fp| *fp = "old".into());
+        let mut other_shape = basis.clone();
+        other_shape.prefix = "other".into();
+        let killed = |m: &Arc<Mutant>, t: &str| MutantOutcome::killed_by(m.clone(), Some(t.into()));
+        put(
+            l1[0],
+            hash(l1[0]),
+            &compute_mutant_scope(&prefix, &cfg, &tree, l1[0]),
+            MutantOutcome::killed(l1[0].clone()),
+            None,
+            None,
+        );
+        let ks = compute_killer_scope(&prefix, &cfg, &tree, l1[1], test_a);
+        put(l1[1], hash(l1[1]), "stale", killed(l1[1], test_a), ks, None);
+        put(
+            l1[2],
+            hash(l1[2]),
+            "stale",
+            MutantOutcome::survived(l1[2].clone()),
+            None,
+            Some(edited),
+        );
+        put(
+            l1[3],
+            hash(l1[3]),
+            "stale",
+            MutantOutcome::survived(l1[3].clone()),
+            None,
+            Some(other_shape),
+        );
+        put(
+            l1[4],
+            "stale".into(),
+            "stale",
+            MutantOutcome::killed(l1[4].clone()),
+            None,
+            None,
+        );
+        put(
+            l1[5],
+            hash(l1[5]),
+            "stale",
+            MutantOutcome::killed(l1[5].clone()),
+            None,
+            None,
+        );
+        put(
+            l2[0],
+            hash(l2[0]),
+            "stale",
+            killed(l2[0], test_b),
+            Some("stale".into()),
+            None,
+        );
+        // Same basis as now: only removals, nothing to re-run.
+        let same = survivor_basis(&prefix, &cfg, &tree, l1[6]);
+        put(
+            l1[6],
+            hash(l1[6]),
+            "stale",
+            MutantOutcome::survived(l1[6].clone()),
+            None,
+            same,
+        );
+        // Killer test_b doesn't cover line 1.
+        put(
+            l1[7],
+            hash(l1[7]),
+            "stale",
+            killed(l1[7], test_b),
+            Some("stale".into()),
+            None,
+        );
+        let gone = format!("{}::gone", key_file(&key(l1[0])));
+        cache.insert(
+            gone.clone(),
+            "h".into(),
+            "s".into(),
+            MutantOutcome::killed(l1[0].clone()),
+        );
+        cache.save(&cfg.cache_path).unwrap();
+
+        let p = probe(&cfg, None).unwrap();
+        assert_eq!(p.cache.len(), 10);
+        assert_eq!(p.orphans, [gone]);
+        let got: HashMap<&str, (Lookup, &str, Option<&str>)> = p
+            .probes
+            .iter()
+            .map(|pr| (pr.key.as_str(), (pr.lookup, pr.cause, pr.cached)))
+            .collect();
+        let at = |m: &Mutant| got[key(m).as_str()];
+        assert_eq!(at(l1[0]), (Lookup::Hit, "unchanged", Some("killed")));
+        assert_eq!(
+            at(l1[1]),
+            (Lookup::KillerHit, "killer_unchanged", Some("killed"))
+        );
+        assert_eq!(
+            at(l1[2]),
+            (Lookup::SurvivorDelta, "tests_changed", Some("survived"))
+        );
+        assert_eq!(
+            at(l1[3]),
+            (Lookup::Miss, "run_shape_changed", Some("survived"))
+        );
+        assert_eq!(at(l1[4]), (Lookup::Miss, "source_changed", Some("killed")));
+        assert_eq!(at(l1[5]), (Lookup::Miss, "scope_changed", Some("killed")));
+        assert_eq!(at(l2[0]), (Lookup::Miss, "killer_changed", Some("killed")));
+        assert_eq!(at(l2[1]), (Lookup::Miss, "no_entry", None));
+        assert!(on(3).all(|m| at(m).0 == Lookup::Filtered));
+        let delta = p.probes.iter().find(|pr| pr.key == key(l1[2])).unwrap();
+        assert_eq!(
+            delta.detail,
+            format!("re-runs 1 of 1 covering tests: {test_a}")
+        );
+
+        let detail = |m: &Mutant| {
+            let pr = p.probes.iter().find(|pr| pr.key == key(m)).unwrap();
+            (pr.lookup, pr.cause, pr.detail.as_str())
+        };
+        assert_eq!(
+            detail(l1[6]),
+            (
+                Lookup::SurvivorDelta,
+                "tests_changed",
+                "covering tests were only removed; nothing to re-run"
+            )
+        );
+        assert_eq!(
+            detail(l1[7]),
+            (
+                Lookup::Miss,
+                "killer_changed",
+                format!("its killer {test_b} no longer covers it").as_str()
+            )
+        );
+
+        let no_hash = FileArtifacts {
+            root: root.clone(),
+            ..Default::default()
+        };
+        let pr = classify(&cfg, &p.cache, &no_hash, &prefix, &tree, l1[0]);
+        assert_eq!((pr.lookup, pr.cause), (Lookup::Miss, "no_hash"));
+
+        let sel = |m: &Mutant| Selection {
+            selectors: vec![key(m)],
+            ..Default::default()
+        };
+        let one = probe(&cfg, Some(&sel(l1[0]))).unwrap();
+        assert_eq!(one.probes.len(), 1);
+        assert_eq!(one.probes[0].key, key(l1[0]));
+
+        // Recording kill sets turns survivor deltas off: a plain miss.
+        let rec = Config {
+            record_kill_sets: Some(root.join("kill-sets.json")),
+            ..cfg.clone()
+        };
+        let one = probe(&rec, Some(&sel(l1[2]))).unwrap();
+        assert_eq!(
+            (one.probes[0].lookup, one.probes[0].detail.as_str()),
+            (
+                Lookup::Miss,
+                format!("covering tests changed: {test_a}").as_str()
+            )
+        );
+
+        for (scope, what) in [
+            (CacheScope::Scope, "its enclosing scope"),
+            (CacheScope::Coverage, "the code its covering tests run"),
+        ] {
+            let cfg = Config {
+                cache_scope: scope,
+                ..cfg.clone()
+            };
+            let one = probe(&cfg, Some(&sel(l1[4]))).unwrap();
+            assert_eq!(
+                one.probes[0].detail,
+                format!("source changed: {what} was edited")
+            );
+        }
     }
 }

@@ -253,6 +253,7 @@ fn merge_group(inputs: &[PathBuf], expect_shards: Option<u32>) -> Result<Report>
     let mut durations = Vec::with_capacity(inputs.len());
     let mut coverage = Vec::with_capacity(inputs.len());
     let mut envs = Vec::with_capacity(inputs.len());
+    let mut suppressions = std::collections::BTreeSet::new();
     let reports = inputs.iter().map(|path| -> Result<Vec<MutantOutcome>> {
         let report = crate::report::load(path)?;
         shards.add(path, report.shard)?;
@@ -260,6 +261,8 @@ fn merge_group(inputs: &[PathBuf], expect_shards: Option<u32>) -> Result<Report>
         durations.push(report.duration_ms);
         coverage.push(report.coverage_selection);
         envs.push(report.env);
+        // Shards of one run list the same diff: dedupe.
+        suppressions.extend(report.suppressions);
         Ok(report.outcomes)
     });
     let outcomes = combine_outcomes(reports)?;
@@ -272,6 +275,7 @@ fn merge_group(inputs: &[PathBuf], expect_shards: Option<u32>) -> Result<Report>
     merged.coverage_selection = any_coverage(&coverage);
     // The first shard that recorded one: shards of a run share a setup.
     merged.env = envs.into_iter().flatten().next();
+    merged.suppressions = suppressions.into_iter().collect();
     Ok(merged)
 }
 
@@ -334,6 +338,7 @@ fn aggregate(groups: Groups, expect_shards: Option<u32>) -> Result<Report> {
     let mut durations = Vec::with_capacity(groups.len());
     let mut coverage = Vec::with_capacity(groups.len());
     let mut env = None;
+    let mut suppressions = std::collections::BTreeSet::new();
     for (dir, paths) in groups {
         let report =
             merge_group(&paths, expect_shards).with_context(|| format!("project {dir}"))?;
@@ -371,6 +376,8 @@ fn aggregate(groups: Groups, expect_shards: Option<u32>) -> Result<Report> {
         if env.is_none() {
             env = report.env;
         }
+        // Paths are from the repository top, so projects of one diff agree.
+        suppressions.extend(report.suppressions);
         projects.push(ProjectSummary {
             dir,
             config_hash: report.config_hash,
@@ -388,6 +395,7 @@ fn aggregate(groups: Groups, expect_shards: Option<u32>) -> Result<Report> {
     merged.duration_ms = durations.into_iter().sum();
     merged.coverage_selection = any_coverage(&coverage);
     merged.env = env;
+    merged.suppressions = suppressions.into_iter().collect();
     merged.projects = projects;
     Ok(merged)
 }

@@ -69,6 +69,22 @@ impl Report {
             }
         }
 
+        let ledger = crate::report::suppressions::ledger_excluded(&self.outcomes);
+        if ledger > 0 || !self.suppressions.is_empty() {
+            md.push_str("\n### Suppressions\n\n");
+            if ledger > 0 {
+                md.push_str(&format!(
+                    "{ledger} mutant(s) excluded by `.fermut/ledger.toml`.\n\n"
+                ));
+            }
+            if !self.suppressions.is_empty() {
+                md.push_str("Added by this change (each can raise the score without a test):\n\n");
+                for s in &self.suppressions {
+                    md.push_str(&format!("- {s}\n"));
+                }
+            }
+        }
+
         let survivors: Vec<&MutantOutcome> = self
             .outcomes
             .iter()
@@ -197,6 +213,30 @@ mod tests {
             .unwrap();
         assert!(top < nested, "{md}");
         assert!(md.contains("also killed by a test that kills this one"));
+    }
+
+    #[test]
+    fn markdown_lists_suppressions_and_ledger_exclusions() {
+        let mut r = Report::new(vec![
+            MutantOutcome::killed(make_mutant()),
+            MutantOutcome::equivalent(make_mutant(), "r", "ledger:accepted"),
+        ]);
+        let tmp = tempfile::NamedTempFile::new().unwrap();
+        r.write_markdown(tmp.path()).unwrap();
+        let md = std::fs::read_to_string(tmp.path()).unwrap();
+        assert!(
+            md.contains("1 mutant(s) excluded by `.fermut/ledger.toml`"),
+            "{md}"
+        );
+        assert!(!md.contains("Added by this change"), "{md}");
+
+        r.suppressions = vec!["`fermut.toml`: `fail_under` `90` → `80`".into()];
+        r.write_markdown(tmp.path()).unwrap();
+        let md = std::fs::read_to_string(tmp.path()).unwrap();
+        assert!(
+            md.contains("- `fermut.toml`: `fail_under` `90` → `80`\n"),
+            "{md}"
+        );
     }
 
     #[test]

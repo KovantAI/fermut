@@ -17,6 +17,7 @@ The JSON report of one run, or of shards and projects merged by `fermut merge`.
 | `schema_version` | integer | yes | Version of this report shape, currently `1`. Raised only by a breaking change; new fields don't raise it. |
 | `shard` | Shard or null | no | The slice of a `--shard i/n` run this report covers; absent otherwise. |
 | `summary` | Summary | yes | Headline counts and the score, derived from `outcomes`. |
+| `suppressions` | array of string | no | On a `--diff-only`/`--since` run: what the diff adds that can raise the score without a test (ignore markers, ledger entries, changed `ops`/`skip_ops`/`exclude`/`fail_under`/... settings), one line each. |
 
 ### Mutant
 
@@ -139,11 +140,11 @@ One project's slice of an aggregated (`fermut merge DIR=REPORT`) report.
 |---|---|---|---|
 | `arch` | string | yes | CPU architecture, as Rust names it (`x86_64`, `aarch64`). |
 | `build` | string | yes | Git commit fermut was built from (`-dirty`, or `unknown` outside git). |
-| `command` | array of string | yes | fermut's own command line. |
+| `command` | array of string | yes | fermut's own command line, redacted: home directory as `~`, `--pytest-arg` values and `KEY=VALUE` arguments masked as `***`. |
 | `fermut_version` | string | yes | fermut release that ran. |
 | `os` | string | yes | Operating system, as Rust names it (`linux`, `macos`, `windows`). |
 | `packages` | object of string | no | Test-stack distributions and every installed pytest plugin, by distribution name. |
-| `python` | string | yes | Interpreter the tests ran on, as fermut spelled it. |
+| `python` | string | yes | Interpreter the tests ran on, as fermut spelled it (home as `~`). |
 | `python_version` | string or null | no | Version of that interpreter; absent when it couldn't be run. |
 | `ruff` | string | yes | ruff release the parser and embedded ty are pinned to. |
 | `runner` | string | yes | Test runner: `pytest`, `unittest` or `rstest`. |

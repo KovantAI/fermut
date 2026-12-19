@@ -16,7 +16,8 @@
 //! `equivalent` (source `ledger:<kind>`) and leaves the score's denominator.
 //! The cache keeps the real verdict, so deleting an entry takes effect on
 //! the next warm run. `fermut run` reports an entry as stale when its mutant
-//! was killed, or its key matches no mutant of a file the run covered.
+//! was killed, or its key matches no mutant of a file the run covered;
+//! `fermut ledger prune --stale` removes those, `ledger remove` any.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -68,7 +69,7 @@ impl Kind {
 
 /// Read the ledger; a missing file is an empty ledger. A malformed one is an
 /// error: silently ignoring it would change the score.
-fn load(path: &Path) -> Result<Vec<Entry>> {
+pub(crate) fn load(path: &Path) -> Result<Vec<Entry>> {
     let text = read(path)?;
     let mut ledger: Ledger =
         toml::from_str(&text).with_context(|| format!("parsing {}", path.display()))?;
@@ -131,6 +132,101 @@ pub(crate) fn add(path: &Path, new: Vec<Entry>) -> Result<()> {
     Ok(())
 }
 
+/// Remove the entries with these keys from the ledger at `path`, editing the
+/// text so other entries and their comments survive (comment lines right
+/// above a removed `[[mutant]]` go with it). Every key must be in the
+/// ledger, or nothing changes.
+pub(crate) fn remove(path: &Path, keys: &[String]) -> Result<()> {
+    let existing = load(path)?;
+    let gone: HashSet<String> = keys.iter().map(|k| slashed(k)).collect();
+    for k in &gone {
+        anyhow::ensure!(
+            existing.iter().any(|e| &e.key == k),
+            "{} has no entry for {k}",
+            path.display()
+        );
+    }
+    let text = read(path)?;
+    let lines: Vec<&str> = text.split_inclusive('\n').collect();
+    // Block starts: each `[[mutant]]` header, pulled up over the comment
+    // lines directly above it.
+    let mut starts: Vec<usize> = Vec::new();
+    for (i, l) in lines.iter().enumerate() {
+        if l.trim() == "[[mutant]]" {
+            let mut s = i;
+            while s > 0 && lines[s - 1].trim_start().starts_with('#') {
+                s -= 1;
+            }
+            starts.push(s);
+        }
+    }
+    let mut out = String::new();
+    let head = starts.first().copied().unwrap_or(lines.len());
+    out.extend(lines[..head].iter().copied());
+    for (n, &s) in starts.iter().enumerate() {
+        let e = starts.get(n + 1).copied().unwrap_or(lines.len());
+        let block: String = lines[s..e].concat();
+        let entry: Ledger = toml::from_str(&block)
+            .with_context(|| format!("parsing an entry of {}", path.display()))?;
+        if !entry.mutant.iter().any(|m| gone.contains(&slashed(&m.key))) {
+            out.push_str(&block);
+        }
+    }
+    let dir = path.parent().unwrap_or(Path::new("."));
+    let tmp = tempfile::NamedTempFile::new_in(dir)?;
+    std::fs::write(tmp.path(), &out)?;
+    let left = load(tmp.path()).context("the new ledger would not load")?;
+    anyhow::ensure!(
+        left.len() + gone.len() == existing.len(),
+        "{}: could not remove the entries cleanly; edit it by hand",
+        path.display()
+    );
+    tmp.persist(path)
+        .with_context(|| format!("writing {}", path.display()))?;
+    Ok(())
+}
+
+/// Entries `outcomes` (verdicts as run, before the ledger) prove stale, with
+/// why: the mutant is now detected, or its key matches no mutant of a file
+/// the run covered (a run scoped to other files says nothing about it).
+pub(crate) fn stale(
+    entries: &[Entry],
+    root: &Path,
+    outcomes: &[MutantOutcome],
+) -> Vec<(String, &'static str)> {
+    let by_key: HashMap<&str, &Entry> = entries.iter().map(|e| (e.key.as_str(), e)).collect();
+    let mut matched: HashSet<&str> = HashSet::new();
+    let mut files: HashSet<String> = HashSet::new();
+    let mut out = Vec::new();
+    for o in outcomes {
+        let m = o.mutant();
+        let rel = key_of(m, root);
+        files.insert(file_part(&rel).to_string());
+        let Some(entry) = by_key
+            .get(rel.as_str())
+            .or_else(|| by_key.get(slashed(&m.key).as_str()))
+        else {
+            continue;
+        };
+        matched.insert(entry.key.as_str());
+        if matches!(
+            o,
+            MutantOutcome::Killed { .. } | MutantOutcome::TimedOut { .. }
+        ) {
+            out.push((entry.key.clone(), DETECTED));
+        }
+    }
+    for e in entries {
+        if !matched.contains(e.key.as_str()) && files.contains(file_part(&e.key)) {
+            out.push((e.key.clone(), GONE));
+        }
+    }
+    out
+}
+
+const DETECTED: &str = "the mutant is now detected";
+const GONE: &str = "no such mutant (source edited?)";
+
 /// Rewrite `outcomes` by the ledger at `path`; keys are relative to `root`
 /// (absolute keys match too). Returns how many outcomes were rewritten.
 /// `warn_stale` logs stale entries: `fermut run` does, report readers don't.
@@ -144,21 +240,26 @@ pub fn apply(
     if entries.is_empty() {
         return Ok(0);
     }
+    if warn_stale {
+        for (key, why) in stale(&entries, root, outcomes) {
+            warn!(
+                key = %key,
+                path = %path.display(),
+                "ledger entry is stale: {why}; remove it with `fermut ledger prune --stale` \
+                 (or re-key it from `fermut show --format ids`)"
+            );
+        }
+    }
     let by_key: HashMap<&str, &Entry> = entries.iter().map(|e| (e.key.as_str(), e)).collect();
-    let mut matched: HashSet<&str> = HashSet::new();
-    let mut files: HashSet<String> = HashSet::new();
     let mut applied = 0;
     for o in outcomes.iter_mut() {
         let m = o.mutant();
-        let rel = key_of(m, root);
-        files.insert(file_part(&rel).to_string());
         let Some(entry) = by_key
-            .get(rel.as_str())
+            .get(key_of(m, root).as_str())
             .or_else(|| by_key.get(slashed(&m.key).as_str()))
         else {
             continue;
         };
-        matched.insert(entry.key.as_str());
         if ledgerable(o) {
             let reason = match &entry.author {
                 Some(a) => format!("{} ({a})", entry.reason),
@@ -167,29 +268,6 @@ pub fn apply(
             let source = format!("ledger:{}", entry.kind.label());
             *o = MutantOutcome::equivalent(Arc::clone(o.mutant_mut()), reason, source);
             applied += 1;
-        } else if warn_stale
-            && matches!(
-                o,
-                MutantOutcome::Killed { .. } | MutantOutcome::TimedOut { .. }
-            )
-        {
-            warn!(
-                key = %entry.key,
-                path = %path.display(),
-                "ledger entry is stale: the mutant is now detected; remove the entry"
-            );
-        }
-    }
-    for e in &entries {
-        // Only a file this run covered can prove a key gone: a run scoped to
-        // other files says nothing about it.
-        if warn_stale && !matched.contains(e.key.as_str()) && files.contains(file_part(&e.key)) {
-            warn!(
-                key = %e.key,
-                path = %path.display(),
-                "ledger entry is stale: no such mutant (source edited?); \
-                 re-key it from `fermut show --format ids` or remove it"
-            );
         }
     }
     Ok(applied)
@@ -368,6 +446,54 @@ reason = "stale"
             load(&path).unwrap().len(),
             2,
             "failed add left the file alone"
+        );
+    }
+
+    #[test]
+    fn remove_drops_blocks_with_their_comments_and_keeps_the_rest() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = ledger(
+            dir.path(),
+            "# header\n\n# about a\n[[mutant]]\nkey = \"src/m.py::a\"\nkind = \"accepted\"\nreason = \"r\"\n\n\
+             # about b\n[[mutant]]\nkey = 'src\\m.py::b'\nkind = \"accepted\"\nreason = \"r\"\n",
+        );
+        assert!(remove(&path, &["src/m.py::nope".into()]).is_err());
+        remove(&path, &["src/m.py::b".into()]).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(
+            text.starts_with("# header\n\n# about a\n[[mutant]]"),
+            "{text}"
+        );
+        assert!(!text.contains("about b"), "{text}");
+        let keys: Vec<String> = load(&path).unwrap().into_iter().map(|e| e.key).collect();
+        assert_eq!(keys, ["src/m.py::a"]);
+    }
+
+    #[test]
+    fn stale_finds_detected_and_gone_entries_only_in_covered_files() {
+        let entry = |key: &str| Entry {
+            key: key.into(),
+            kind: Kind::Accepted,
+            reason: "r".into(),
+            author: None,
+        };
+        let entries = [
+            entry("src/m.py::f@1:ror:<-><="),
+            entry("src/m.py::f@2:ror:<-><="),
+            entry("src/m.py::gone"),
+            entry("src/other.py::unseen"),
+        ];
+        let outcomes = [
+            MutantOutcome::survived(mutant("/p/src/m.py::f@1:ror:<-><=")),
+            MutantOutcome::killed(mutant("/p/src/m.py::f@2:ror:<-><=")),
+        ];
+        let got = stale(&entries, Path::new("/p"), &outcomes);
+        assert_eq!(
+            got,
+            [
+                ("src/m.py::f@2:ror:<-><=".to_string(), DETECTED),
+                ("src/m.py::gone".to_string(), GONE),
+            ]
         );
     }
 

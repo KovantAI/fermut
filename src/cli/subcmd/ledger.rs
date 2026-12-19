@@ -41,6 +41,24 @@ enum LedgerCmd {
         #[arg(long, value_name = "PATH")]
         report: Option<PathBuf>,
     },
+    /// Remove entries by key (as `fermut ledger add` printed them, or as
+    /// they appear in `.fermut/ledger.toml`).
+    Remove {
+        /// Keys to remove.
+        #[arg(required = true)]
+        keys: Vec<String>,
+    },
+    /// Remove stale entries: their mutant is now killed or timed out, or no
+    /// longer exists in a file the last report covered.
+    Prune {
+        /// Remove stale entries (the only criterion so far; required so a
+        /// bare `prune` never drops more than you meant).
+        #[arg(long, required = true)]
+        stale: bool,
+        /// JSON report to judge staleness by. Default `.fermut/last.json`.
+        #[arg(long, value_name = "PATH")]
+        report: Option<PathBuf>,
+    },
 }
 
 pub(crate) fn run(args: LedgerArgs) -> Result<()> {
@@ -48,14 +66,38 @@ pub(crate) fn run(args: LedgerArgs) -> Result<()> {
 }
 
 fn run_in(args: LedgerArgs, cwd: &Path) -> Result<()> {
-    let LedgerCmd::Add {
-        selectors,
-        kind,
-        reason,
-        author,
-        report,
-    } = args.cmd;
     let root = crate::history::resolve_root(cwd);
+    let path = crate::ledger::default_ledger_path(&root);
+    let (selectors, kind, reason, author, report) = match args.cmd {
+        LedgerCmd::Add {
+            selectors,
+            kind,
+            reason,
+            author,
+            report,
+        } => (selectors, kind, reason, author, report),
+        LedgerCmd::Remove { keys } => {
+            crate::ledger::remove(&path, &keys)?;
+            return removed(&keys, &path);
+        }
+        LedgerCmd::Prune { stale: _, report } => {
+            let report_path = report.unwrap_or_else(|| crate::cli::last_report_path(cwd));
+            // Verdicts as run, before the ledger rewrites any.
+            let report = crate::report::load_raw(&report_path)?;
+            let entries = crate::ledger::load(&path)?;
+            let stale = crate::ledger::stale(&entries, &root, &report.outcomes);
+            for (key, why) in &stale {
+                println!("{key}  ({why})");
+            }
+            let keys: Vec<String> = stale.into_iter().map(|(k, _)| k).collect();
+            if keys.is_empty() {
+                println!("no stale entries in {}", path.display());
+                return Ok(());
+            }
+            crate::ledger::remove(&path, &keys)?;
+            return removed(&keys, &path);
+        }
+    };
     let report_path = report.unwrap_or_else(|| crate::cli::last_report_path(cwd));
     let report = crate::report::load(&report_path)?;
     let entries = selectors
@@ -76,7 +118,6 @@ fn run_in(args: LedgerArgs, cwd: &Path) -> Result<()> {
             })
         })
         .collect::<Result<Vec<_>>>()?;
-    let path = crate::ledger::default_ledger_path(&root);
     let n = entries.len();
     let keys: Vec<String> = entries.iter().map(|e| e.key.clone()).collect();
     crate::ledger::add(&path, entries)?;
@@ -88,6 +129,16 @@ fn run_in(args: LedgerArgs, cwd: &Path) -> Result<()> {
         if n == 1 { "y" } else { "ies" },
         path.display(),
         if n == 1 { "it" } else { "them" }
+    );
+    Ok(())
+}
+
+fn removed(keys: &[String], path: &Path) -> Result<()> {
+    let n = keys.len();
+    println!(
+        "removed {n} entr{} from {}; `fermut show` sees it now, `fermut score` after the next run",
+        if n == 1 { "y" } else { "ies" },
+        path.display()
     );
     Ok(())
 }
@@ -156,5 +207,57 @@ mod tests {
         assert!(text.contains(r#"author = "ann""#), "{text}");
         let o = &crate::report::load(&last).unwrap().outcomes[0];
         assert_eq!(o.status_label(), "equivalent");
+    }
+
+    #[test]
+    fn prune_stale_removes_entries_whose_mutant_is_now_killed() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        std::fs::write(root.join("pyproject.toml"), "").unwrap();
+        let last = root.join(".fermut").join("last.json");
+        std::fs::create_dir_all(last.parent().unwrap()).unwrap();
+        let write = |outcomes| {
+            let r = Report::new(outcomes);
+            std::fs::write(&last, serde_json::to_string(&r).unwrap()).unwrap();
+        };
+        write(vec![
+            MutantOutcome::survived(mutant(&root, 1)),
+            MutantOutcome::survived(mutant(&root, 2)),
+        ]);
+        run_in(add(&["1", "2"], None), &root).unwrap();
+        let prune = || LedgerArgs {
+            cmd: LedgerCmd::Prune {
+                stale: true,
+                report: None,
+            },
+        };
+        run_in(prune(), &root).unwrap();
+        let path = root.join(".fermut/ledger.toml");
+        assert_eq!(
+            crate::ledger::load(&path).unwrap().len(),
+            2,
+            "nothing stale"
+        );
+
+        write(vec![
+            MutantOutcome::survived(mutant(&root, 1)),
+            MutantOutcome::killed(mutant(&root, 2)),
+        ]);
+        run_in(prune(), &root).unwrap();
+        let keys: Vec<String> = crate::ledger::load(&path)
+            .unwrap()
+            .into_iter()
+            .map(|e| e.key)
+            .collect();
+        assert_eq!(keys, ["src/m.py::f@1:ror:<-><="]);
+
+        run_in(
+            LedgerArgs {
+                cmd: LedgerCmd::Remove { keys: keys.clone() },
+            },
+            &root,
+        )
+        .unwrap();
+        assert!(crate::ledger::load(&path).unwrap().is_empty());
     }
 }

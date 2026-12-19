@@ -9,6 +9,7 @@ pub mod annotations;
 pub mod diff;
 pub mod env;
 pub mod fold;
+pub mod suppressions;
 pub mod writers;
 
 use std::collections::BTreeMap;
@@ -40,7 +41,7 @@ pub fn load(path: &std::path::Path) -> Result<Report> {
 }
 
 /// [`load`] without the ledger: the verdicts as the run recorded them.
-fn load_raw(path: &std::path::Path) -> Result<Report> {
+pub(crate) fn load_raw(path: &std::path::Path) -> Result<Report> {
     let text = std::fs::read_to_string(path)
         .with_context(|| format!("reading report {}", path.display()))?;
     serde_json::from_str(&text).with_context(|| format!("parsing report {}", path.display()))
@@ -597,6 +598,10 @@ pub struct Report {
     /// reports from before this field.
     #[serde(default)]
     pub env: Option<env::RunEnv>,
+    /// Suppressions the diff of a `--diff-only`/`--since` run adds (see
+    /// [`suppressions`]), one line each. Empty otherwise.
+    #[serde(default)]
+    pub suppressions: Vec<String>,
 }
 
 // Hand-written so JSON output carries a derived `summary` object alongside
@@ -614,6 +619,7 @@ impl Serialize for Report {
             projects: &self.projects,
             coverage_selection: self.coverage_selection,
             env: self.env.as_ref(),
+            suppressions: &self.suppressions,
             outcomes: &self.outcomes,
         }
         .serialize(serializer)
@@ -656,6 +662,11 @@ pub(crate) struct ReportView<'a> {
     /// Where the run happened. After `merge`, the first input's.
     #[serde(skip_serializing_if = "Option::is_none")]
     env: Option<&'a env::RunEnv>,
+    /// On a `--diff-only`/`--since` run: what the diff adds that can raise
+    /// the score without a test (ignore markers, ledger entries, changed
+    /// `ops`/`skip_ops`/`exclude`/`fail_under`/... settings), one line each.
+    #[serde(skip_serializing_if = "<[_]>::is_empty")]
+    suppressions: &'a [String],
     /// One entry per generated mutant.
     outcomes: &'a [MutantOutcome],
 }
@@ -673,6 +684,7 @@ impl Report {
             projects: Vec::new(),
             coverage_selection: None,
             env: None,
+            suppressions: Vec::new(),
         }
     }
 
@@ -716,6 +728,7 @@ impl Report {
             coverage_selection: prev.coverage_selection,
             // The run that just happened, not the one being amended.
             env: run.env.clone(),
+            suppressions: run.suppressions.clone(),
             ..Report::new(Vec::new())
         })
     }

@@ -65,7 +65,6 @@ use sha2::{Digest, Sha256};
 
 use crate::config::loader::LoadedConfig;
 use crate::filter::coverage::has_table;
-use crate::runner::python::absolute_program;
 
 /// Current fingerprint-sidecar schema version. `load_fingerprints` rejects any
 /// sidecar not stamped with exactly this value, so bumping it here genuinely
@@ -175,6 +174,13 @@ pub(crate) fn coverage(opts: CoverageArgs) -> Result<Refreshed> {
             .map(|p| loaded.resolve_path(p));
         crate::runner::resolve_python(&source, explicit.as_deref())
     };
+    // `runner = "rstest"`: rstest keeps per-test contexts through its parallel
+    // merge, so the full rebuild runs on its worker pool instead of one
+    // pytest process (agent-library 831 s → 311 s, same contexts).
+    let exe = match loaded.file.runner {
+        Some(crate::config::RunnerKind::Rstest) => "rstest",
+        _ => "pytest",
+    };
 
     // pytest-cov takes `--cov=<path-or-module>`; a path relative to the run
     // dir keeps recorded file keys short and stable. Fall back to the
@@ -238,6 +244,7 @@ pub(crate) fn coverage(opts: CoverageArgs) -> Result<Refreshed> {
             false,
             &opts.pytest_args,
             python.as_deref(),
+            exe,
             current.subprocess,
         )?;
         // Only record the baseline if the suite actually passed. A failed full
@@ -263,7 +270,7 @@ pub(crate) fn coverage(opts: CoverageArgs) -> Result<Refreshed> {
     // Recorded ids pytest no longer collects, whose test file didn't change.
     // Checked on every refresh: what changed them (a data file, an env var)
     // leaves no trace in the fingerprints.
-    let dead = match collect_ids(&base_dir, &tests, &opts.pytest_args, python.as_deref())? {
+    let dead = match collect_ids(&base_dir, &tests, &opts.pytest_args, python.as_deref(), exe)? {
         Some(live) => {
             let (files, example) = files_with_dead_ids(&db_path, &live, &base_dir, &tests)
                 .with_context(|| format!("reading test ids from {}", db_path.display()))?;
@@ -413,6 +420,7 @@ pub(crate) fn coverage(opts: CoverageArgs) -> Result<Refreshed> {
             true,
             &opts.pytest_args,
             python.as_deref(),
+            exe,
             current.subprocess,
         )?
     };
@@ -927,20 +935,13 @@ fn purge_import_time(db_path: &Path, file_rels: &[String]) -> Result<usize> {
     Ok(removed)
 }
 
-/// `pytest` run from `base_dir` with its coverage data going to `db_path`.
-/// With an interpreter, `<python> -m pytest`, so coverage runs on that
-/// interpreter's pytest-cov with no reliance on PATH; otherwise a bare
-/// `pytest` console script (historical behavior). The program is resolved
-/// here: `current_dir` would make a relative PATH entry miss.
-fn pytest_command(base_dir: &Path, db_path: &Path, python: Option<&Path>) -> Command {
-    let mut cmd = match python {
-        Some(py) => {
-            let mut c = Command::new(absolute_program(py));
-            c.arg("-m").arg("pytest");
-            c
-        }
-        None => Command::new(absolute_program(Path::new("pytest"))),
-    };
+/// `exe` (`pytest` or `rstest`) run from `base_dir` with its coverage data
+/// going to `db_path`. With an interpreter, `<python> -m pytest` (or the
+/// venv's `rstest --python <python>`), so coverage runs on that interpreter's
+/// pytest-cov with no reliance on PATH; otherwise a bare console script. See
+/// [`crate::runner::pytest::framework_command`].
+fn pytest_command(base_dir: &Path, db_path: &Path, python: Option<&Path>, exe: &str) -> Command {
+    let mut cmd = crate::runner::pytest::framework_command(python, exe);
     crate::runner::sanitize_python_env(&mut cmd);
     cmd.current_dir(base_dir);
     cmd.env("COVERAGE_FILE", db_path);
@@ -957,19 +958,18 @@ fn collect_ids(
     tests: &Path,
     extra: &[String],
     python: Option<&Path>,
+    exe: &str,
 ) -> Result<Option<std::collections::BTreeSet<String>>> {
     let scratch = tempfile::tempdir().context("creating collection scratch dir")?;
     let ids = scratch.path().join("collected.txt");
     // A `--cov` in `addopts` must not erase the real DB: `--no-cov` turns it
     // off, and the scratch `COVERAGE_FILE` catches anything left.
-    let mut cmd = pytest_command(base_dir, &scratch.path().join(".coverage"), python);
+    let mut cmd = pytest_command(base_dir, &scratch.path().join(".coverage"), python, exe);
     inject_collect_context(&mut cmd, scratch.path(), base_dir)?;
     cmd.env("FERMUT_COLLECTED", &ids);
     cmd.args(extra);
     cmd.args(["--collect-only", "--no-cov", "-p", "no:cacheprovider"]);
-    if crate::runner::pytest::importable(python, "xdist") {
-        cmd.arg("-n0");
-    }
+    serial(&mut cmd, python, exe);
     cmd.arg(rel_to(tests, base_dir).unwrap_or_else(|| tests.to_path_buf()));
     // Can't spawn is no worse than a failed collection: a refresh with nothing
     // to re-run needs no pytest at all.
@@ -1023,6 +1023,19 @@ fn files_with_dead_ids(
     Ok((files.into_iter().collect(), example))
 }
 
+/// One test process. pytest-xdist (`-n auto` in addopts) crashes
+/// pytest-cov's per-test contexts (workers race on the data file: `no such
+/// table: context`, INTERNALERROR) and leaves an empty `.coverage`. Last `-n`
+/// wins over addopts and user args; for pytest only passed when xdist is
+/// installed, or `-n` is unrecognized. rstest always owns `-n`.
+fn serial(cmd: &mut Command, python: Option<&Path>, exe: &str) {
+    if exe == "rstest" {
+        cmd.args(["-n", "0"]);
+    } else if crate::runner::pytest::importable(python, "xdist") {
+        cmd.arg("-n0");
+    }
+}
+
 /// Invoke `pytest <targets> --cov=<target> --cov-context=test [--cov-append]`
 /// from `base_dir`, inheriting stdio so the user sees the live test run.
 /// Coverage data goes to `db_path` (via `COVERAGE_FILE`), the same file every
@@ -1038,13 +1051,14 @@ fn run_pytest(
     append: bool,
     extra: &[String],
     python: Option<&Path>,
+    exe: &str,
     subprocess: bool,
 ) -> Result<bool> {
     // Without `COVERAGE_FILE` pytest-cov writes `<base_dir>/.coverage` (or the
     // project's `[run] data_file`) whatever `--output` says, so the data and
     // the file we purge, append to and fingerprint drift apart. coverage.py
     // lets the env var override the config file's `data_file`.
-    let mut cmd = pytest_command(base_dir, db_path, python);
+    let mut cmd = pytest_command(base_dir, db_path, python, exe);
     set_coverage_core(&mut cmd, std::env::var_os("COVERAGE_CORE").as_deref());
     cmd.arg(format!("--cov={}", cov_target.display()));
     cmd.arg("--cov-context=test");
@@ -1063,12 +1077,11 @@ fn run_pytest(
     for arg in extra {
         cmd.arg(arg);
     }
-    // pytest-xdist (`-n auto` in addopts) crashes pytest-cov's per-test
-    // contexts (workers race on the data file: `no such table: context`,
-    // INTERNALERROR) and leaves an empty `.coverage`. Last `-n` wins over
-    // addopts; only passed when xdist is installed, or `-n` is unrecognized.
-    if crate::runner::pytest::importable(python, "xdist") {
-        cmd.arg("-n0");
+    // rstest's pool keeps per-test contexts, but its parallel combine doesn't
+    // merge into an existing `.coverage`: an `--cov-append` refresh (a few
+    // test files) runs in one session, where pytest-cov appends itself.
+    if exe != "rstest" || append {
+        serial(&mut cmd, python, exe);
     }
     for t in targets {
         // Pass targets relative to base_dir so recorded pytest node ids stay
@@ -1080,7 +1093,7 @@ fn run_pytest(
     // server's JSON-RPC stream, both of which run this in-process.
     cmd.stdout(std::process::Stdio::from(std::io::stderr()));
     let status = crate::filter::retry_etxtbsy(|| cmd.status())
-        .context("spawning pytest (is pytest + pytest-cov installed?)")?;
+        .with_context(|| format!("spawning {exe} (is {exe} + pytest-cov installed?)"))?;
     // pytest exits non-zero when tests fail. Coverage data is still written for
     // the tests that ran, so warn rather than abort — the user wants the
     // `.coverage` either way. Returns whether it succeeded so the caller can
@@ -1394,6 +1407,18 @@ fn display_rel(path: &Path, base: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rstest_coverage_launches_rstest_and_serial_pins_one_worker() {
+        let mut cmd = pytest_command(Path::new("."), Path::new(".coverage"), None, "rstest");
+        serial(&mut cmd, None, "rstest");
+        assert!(cmd.get_program().to_string_lossy().ends_with("rstest"));
+        let args: Vec<_> = cmd
+            .get_args()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(args, ["-n", "0"]);
+    }
     use rusqlite::Connection;
 
     fn make_db(dir: &Path) -> PathBuf {

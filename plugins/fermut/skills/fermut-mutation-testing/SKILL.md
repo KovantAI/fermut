@@ -54,6 +54,31 @@ some sandboxes forbid that.
 
 Run commands from the project root.
 
+### Coverage: what it needs, how to make it fast
+
+`fermut coverage` builds `.coverage` with per-test contexts (which test ran
+each line); `run` uses it to pick the tests for each mutant. It needs
+**pytest-cov** in the project's environment, which needs the `pytest`
+package (there is no pytest-free path, rstest included). Let `fermut
+coverage` do it rather than calling pytest-cov yourself: it pins the
+coverage core, records import-time lines, and refreshes incrementally.
+
+- **Slow full rebuild? Use rstest.** With `runner = "rstest"` under
+  `[tool.fermut]` (and `rstest` in the venv: `uv add --dev rstest`),
+  `fermut coverage` measures on rstest's worker pool, which keeps per-test
+  contexts through its merge. pytest has to run coverage in one process
+  (xdist corrupts contexts). agent-library: 831 s → 311 s, same contexts.
+  Incremental refreshes still run in one process; they touch few files.
+- **Never `COVERAGE_CORE=sysmon`** (3.14's default): it keeps one test per
+  line, so mutants survive tests that would kill them. fermut sets `ctrace`
+  when unset.
+- **Tests that drive code through a subprocess** (CLI tests): add
+  `--subprocess` once, or those tests never get selected. It slows the
+  rebuild a lot (typer 55 → 236 min); only when survivors point there.
+- **`--cov` in `addopts`** is harmless to fermut, but under rstest put it on
+  the command line for your own runs: from `addopts` a parallel rstest run
+  never combines the data.
+
 ## 2. Baseline
 
 ```bash

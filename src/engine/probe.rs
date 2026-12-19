@@ -314,9 +314,11 @@ mod tests {
             .collect();
         let live = all[0].relative_key(&root);
         let mut cache = Cache::default();
+        // Keys carry the native separator (`pkg\\m.py` on Windows).
+        let gone = format!("{}::f@0:gone:+->*", key_file(&live)); // mutated file, mutant gone
         for key in [
             live.as_str(),
-            "pkg/m.py::f@0:gone:+->*",     // mutated file, mutant gone
+            gone.as_str(),
             "other.py::<module>@0:x:1->2", // file not mutated this run: kept
             "pkg/deleted.py::f@0:x:1->2",  // file deleted
         ] {
@@ -329,7 +331,168 @@ mod tests {
         }
         assert_eq!(
             orphans(&cache, &all, &root),
-            ["pkg/deleted.py::f@0:x:1->2", "pkg/m.py::f@0:gone:+->*"]
+            ["pkg/deleted.py::f@0:x:1->2", gone.as_str()]
         );
+    }
+
+    #[test]
+    fn label_is_the_json_name() {
+        for l in [
+            Lookup::Hit,
+            Lookup::KillerHit,
+            Lookup::SurvivorDelta,
+            Lookup::Miss,
+            Lookup::Filtered,
+        ] {
+            assert_eq!(serde_json::to_value(l).unwrap(), l.label());
+        }
+    }
+
+    #[test]
+    fn list_shows_five_then_a_count() {
+        let ids = |n: usize| (0..n).map(|i| format!("t{i}")).collect::<Vec<_>>();
+        assert_eq!(list(&ids(5)), "t0, t1, t2, t3, t4");
+        assert_eq!(list(&ids(7)), "t0, t1, t2, t3, t4 (+2 more)");
+    }
+
+    /// Each cached entry shape lands on the lookup and cause a run would
+    /// give it. `src/calc.py`: line 1 covered by test_a, line 2 by test_b,
+    /// line 3 by nothing (filtered).
+    #[test]
+    fn probe_classifies_each_entry_shape_as_a_run_would() {
+        use crate::config::RunnerKind;
+        use crate::engine::tests::ScopeFixture;
+        use std::collections::HashMap;
+
+        let fx = ScopeFixture::new();
+        let mut cfg = fx.config(RunnerKind::Pytest, true);
+        cfg.cache_path = fx.root().join(".fermut/cache.json");
+        let all: Vec<Arc<Mutant>> = mutator::collect_from_tree(&cfg.source_root, &[], &[])
+            .unwrap()
+            .into_iter()
+            .map(Arc::new)
+            .collect();
+        let root = crate::history::resolve_root(&cfg.source_root);
+        let files = analyze_unique_files(&all, false, false);
+        let prefix = compute_scope_prefix(&cfg);
+        let tree = TestTree::walk(&cfg.tests_path());
+        let on = |line: u32| all.iter().filter(move |m| m.line == line);
+        let (l1, l2): (Vec<_>, Vec<_>) = (on(1).collect(), on(2).collect());
+        assert!(l1.len() >= 6 && l2.len() >= 2 && on(3).count() > 0);
+        let hash = |m: &Mutant| {
+            mutant_identity_hash(&cfg, m, &files.hashes, &files.scope_maps, None).unwrap()
+        };
+        let key = |m: &Mutant| m.relative_key(&root);
+        let (test_a, test_b) = ("tests/a/test_a.py::test_a", "tests/b/test_b.py::test_b");
+
+        let mut cache = Cache::default();
+        let mut put = |m: &Arc<Mutant>, h: String, scope: &str, outcome, killer_scope, basis| {
+            cache.insert_checked(key(m), h, scope.into(), outcome, false, killer_scope, basis);
+        };
+        let basis = survivor_basis(&prefix, &cfg, &tree, l1[2]).unwrap();
+        let mut edited = basis.clone();
+        edited.files.values_mut().for_each(|fp| *fp = "old".into());
+        let mut other_shape = basis.clone();
+        other_shape.prefix = "other".into();
+        let killed = |m: &Arc<Mutant>, t: &str| MutantOutcome::killed_by(m.clone(), Some(t.into()));
+        put(
+            l1[0],
+            hash(l1[0]),
+            &compute_mutant_scope(&prefix, &cfg, &tree, l1[0]),
+            MutantOutcome::killed(l1[0].clone()),
+            None,
+            None,
+        );
+        let ks = compute_killer_scope(&prefix, &cfg, &tree, l1[1], test_a);
+        put(l1[1], hash(l1[1]), "stale", killed(l1[1], test_a), ks, None);
+        put(
+            l1[2],
+            hash(l1[2]),
+            "stale",
+            MutantOutcome::survived(l1[2].clone()),
+            None,
+            Some(edited),
+        );
+        put(
+            l1[3],
+            hash(l1[3]),
+            "stale",
+            MutantOutcome::survived(l1[3].clone()),
+            None,
+            Some(other_shape),
+        );
+        put(
+            l1[4],
+            "stale".into(),
+            "stale",
+            MutantOutcome::killed(l1[4].clone()),
+            None,
+            None,
+        );
+        put(
+            l1[5],
+            hash(l1[5]),
+            "stale",
+            MutantOutcome::killed(l1[5].clone()),
+            None,
+            None,
+        );
+        put(
+            l2[0],
+            hash(l2[0]),
+            "stale",
+            killed(l2[0], test_b),
+            Some("stale".into()),
+            None,
+        );
+        let gone = format!("{}::gone", key_file(&key(l1[0])));
+        cache.insert(
+            gone.clone(),
+            "h".into(),
+            "s".into(),
+            MutantOutcome::killed(l1[0].clone()),
+        );
+        cache.save(&cfg.cache_path).unwrap();
+
+        let p = probe(&cfg, None).unwrap();
+        assert_eq!(p.cache.len(), 8);
+        assert_eq!(p.orphans, [gone]);
+        let got: HashMap<&str, (Lookup, &str, Option<&str>)> = p
+            .probes
+            .iter()
+            .map(|pr| (pr.key.as_str(), (pr.lookup, pr.cause, pr.cached)))
+            .collect();
+        let at = |m: &Mutant| got[key(m).as_str()];
+        assert_eq!(at(l1[0]), (Lookup::Hit, "unchanged", Some("killed")));
+        assert_eq!(
+            at(l1[1]),
+            (Lookup::KillerHit, "killer_unchanged", Some("killed"))
+        );
+        assert_eq!(
+            at(l1[2]),
+            (Lookup::SurvivorDelta, "tests_changed", Some("survived"))
+        );
+        assert_eq!(
+            at(l1[3]),
+            (Lookup::Miss, "run_shape_changed", Some("survived"))
+        );
+        assert_eq!(at(l1[4]), (Lookup::Miss, "source_changed", Some("killed")));
+        assert_eq!(at(l1[5]), (Lookup::Miss, "scope_changed", Some("killed")));
+        assert_eq!(at(l2[0]), (Lookup::Miss, "killer_changed", Some("killed")));
+        assert_eq!(at(l2[1]), (Lookup::Miss, "no_entry", None));
+        assert!(on(3).all(|m| at(m).0 == Lookup::Filtered));
+        let delta = p.probes.iter().find(|pr| pr.key == key(l1[2])).unwrap();
+        assert_eq!(
+            delta.detail,
+            format!("re-runs 1 of 1 covering tests: {test_a}")
+        );
+
+        let sel = Selection {
+            selectors: vec![key(l1[0])],
+            ..Default::default()
+        };
+        let one = probe(&cfg, Some(&sel)).unwrap();
+        assert_eq!(one.probes.len(), 1);
+        assert_eq!(one.probes[0].key, key(l1[0]));
     }
 }

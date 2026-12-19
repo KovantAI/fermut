@@ -817,6 +817,18 @@ mod tests {
         }
     }
 
+    #[test]
+    fn retain_drops_rejected_keys_and_counts_them() {
+        let mut c = Cache::default();
+        for id in ["a", "b", "c"] {
+            insert_killed(&mut c, id);
+        }
+        assert_eq!(c.retain(|k| k == "b"), 2);
+        assert_eq!(c.len(), 1);
+        assert!(c.get("b").is_some() && c.get("a").is_none());
+        assert_eq!(c.retain(|_| true), 0);
+    }
+
     /// A run's cache: loaded under `key`, journaling to `path`'s journal.
     fn journaled(path: &Path, key: Option<&[u8]>) -> Cache {
         let mut c = Cache::load_with_key(path, key.map(<[u8]>::to_vec));

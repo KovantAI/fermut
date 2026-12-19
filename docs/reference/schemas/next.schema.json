@@ -1,0 +1,125 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Next",
+  "type": "array",
+  "items": {
+    "$ref": "#/definitions/NextEntry"
+  },
+  "definitions": {
+    "Ease": {
+      "description": "How directly a test can observe this operator's change.",
+      "type": "string",
+      "enum": [
+        "low",
+        "medium",
+        "high"
+      ]
+    },
+    "NextEntry": {
+      "description": "One cluster: a representative survivor and the other survivors in the same\n`(file, operator)`, each within 2 lines of a neighbour.",
+      "type": "object",
+      "properties": {
+        "cluster_size": {
+          "description": "How many survivors share this `(file, operator)` — the representative\nincluded. `1` means a lone survivor.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "coverage_selected": {
+          "description": "Whether the run used coverage selection. When `false`, the report had\nno coverage data, so a high-`ease` survivor may sit on an unexecuted\nline and need a brand-new test, not just a stronger assertion — the\nsame caveat the `human` format prints. Set per run, identical across\nentries; carried here so the JSON (default, agent-facing) format\ndoesn't drop the signal.",
+          "type": "boolean"
+        },
+        "ease": {
+          "description": "How directly a test can observe this operator's change.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/Ease"
+            }
+          ]
+        },
+        "file": {
+          "description": "Source file, as in the run report.",
+          "type": "string"
+        },
+        "hint": {
+          "description": "Operator-specific tip on how to kill it (shared with `fermut explain`).",
+          "type": "string"
+        },
+        "id": {
+          "description": "The representative survivor's id, as in the run report.",
+          "type": "string"
+        },
+        "key": {
+          "description": "The survivor's key, relative to the project root: survives edits\nelsewhere in the file. Pass it to `run --mutant`, `explain`, `show`.",
+          "type": "string"
+        },
+        "line": {
+          "description": "1-based line of the mutation.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "max_gain_pts": {
+          "description": "Points the score gains if one test kills every mutant in the cluster\n(`cluster_size / denom`). The ceiling — realised only if the co-kill\nguess holds. Equals `min_gain_pts` for a lone survivor. Rounded to one\ndecimal.",
+          "type": "number",
+          "format": "double"
+        },
+        "min_gain_pts": {
+          "description": "Points the run's score gains from killing the representative alone\n(`1 / denom`). The floor — one test, one guaranteed kill. Rounded to\none decimal.",
+          "type": "number",
+          "format": "double"
+        },
+        "operator": {
+          "description": "Operator name, keeping the `exp:` / `parity:` prefix (as `explain`\ndoes).",
+          "type": "string"
+        },
+        "original": {
+          "description": "The replaced text.",
+          "type": "string"
+        },
+        "rank": {
+          "description": "`1` = write this test first.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "replacement": {
+          "description": "What replaced it.",
+          "type": "string"
+        },
+        "sibling_ids": {
+          "description": "Other survivor ids in the same cluster (excludes `id`). A test\nwritten for the representative often kills these too.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "subsumed_ids": {
+          "description": "Survivors at the representative's compare / `and`-`or` site that it\nsubsumes: a test that kills the representative kills these too, by the\nregion model rather than by guess. Counted in both gain bounds.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "rank",
+        "id",
+        "key",
+        "file",
+        "line",
+        "operator",
+        "original",
+        "replacement",
+        "cluster_size",
+        "ease",
+        "min_gain_pts",
+        "max_gain_pts",
+        "hint",
+        "sibling_ids",
+        "subsumed_ids",
+        "coverage_selected"
+      ]
+    }
+  }
+}

@@ -286,6 +286,20 @@ uv pip install -r docs/requirements.txt
 zensical serve
 ```
 
+### Output schemas
+
+The JSON Schemas and field tables under `docs/reference/schemas/` are
+generated from the Rust output types (via `schemars`, test-only) and embedded
+into `docs/reference/output-schemas.md` via snippets. Field descriptions are
+the types' `///` doc comments, so write those for someone reading the JSON;
+keep Rust-only notes in `//` comments. `cargo test` fails when a type drifts
+from its committed files or a field has no description. Regenerate, then
+commit the result; never edit those files by hand:
+
+```sh
+FERMUT_BLESS_SCHEMAS=1 cargo test --lib schema
+```
+
 ## CHANGELOG
 
 User-visible changes go under `## [Unreleased]` in `CHANGELOG.md`. Internal

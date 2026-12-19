@@ -14,21 +14,26 @@ use crate::config::Config;
 /// additive fields keep it (see VERSIONING.md).
 pub const SCHEMA_VERSION: u32 = 1;
 
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RunEnv {
+    /// fermut release that ran.
     pub fermut_version: String,
     /// Git commit fermut was built from (`-dirty`, or `unknown` outside git).
     pub build: String,
     /// ruff release the parser and embedded ty are pinned to.
     pub ruff: String,
+    /// Operating system, as Rust names it (`linux`, `macos`, `windows`).
     pub os: String,
+    /// CPU architecture, as Rust names it (`x86_64`, `aarch64`).
     pub arch: String,
     /// fermut's own command line.
     pub command: Vec<String>,
+    /// Test runner: `pytest`, `unittest` or `rstest`.
     pub runner: String,
     /// Interpreter the tests ran on, as fermut spelled it.
     pub python: String,
-    /// `None` when the interpreter couldn't be probed.
+    /// Version of that interpreter; absent when it couldn't be run.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub python_version: Option<String>,
     /// Test-stack distributions and every installed pytest plugin, by

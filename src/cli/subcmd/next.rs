@@ -91,7 +91,8 @@ impl From<NextArgs> for NextOpts {
     }
 }
 
-/// Kill-ease tier for an operator. Higher = easier to write a killing test.
+/// How directly a test can observe this operator's change.
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "lowercase")]
 enum Ease {
@@ -120,23 +121,34 @@ fn ease(op: Operator) -> Ease {
     }
 }
 
-/// One ranked cluster: a representative survivor plus its same-`(file,
-/// operator)` siblings.
+/// One cluster: a representative survivor and the other survivors in the same
+/// `(file, operator)`, each within 2 lines of a neighbour.
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Debug, Serialize)]
 pub(crate) struct NextEntry {
+    /// `1` = write this test first.
     rank: usize,
+    /// The representative survivor's id, as in the run report.
     id: String,
-    /// [`Mutant::relative_key`]: survives edits elsewhere in the file; pass it
-    /// to `run --mutant`, `explain`, `show`.
+    /// The survivor's key, relative to the project root: survives edits
+    /// elsewhere in the file. Pass it to `run --mutant`, `explain`, `show`.
+    // `Mutant::relative_key`.
     key: String,
+    /// Source file, as in the run report.
     file: String,
+    /// 1-based line of the mutation.
     line: u32,
+    /// Operator name, keeping the `exp:` / `parity:` prefix (as `explain`
+    /// does).
     operator: String,
+    /// The replaced text.
     original: String,
+    /// What replaced it.
     replacement: String,
     /// How many survivors share this `(file, operator)` — the representative
     /// included. `1` means a lone survivor.
     cluster_size: usize,
+    /// How directly a test can observe this operator's change.
     ease: Ease,
     /// Points the run's score gains from killing the representative alone
     /// (`1 / denom`). The floor — one test, one guaranteed kill. Rounded to

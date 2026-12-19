@@ -16,91 +16,75 @@ use super::io::{current_git_branch, git_short_sha, iso8601_now};
 /// newer log degrades to "skip + warn" instead of misinterpreting data.
 pub const CURRENT_SCHEMA_V: u32 = 1;
 
-/// One entry per `fermut run`. Serialized as a single line in `history.jsonl`.
+/// One recorded run: one line of `.fermut/history.jsonl`, read by `trend`,
+/// `score` and `dashboard`.
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct HistoryEntry {
-    /// Schema version. Always written as `CURRENT_SCHEMA_V`; entries
-    /// from before this field existed deserialize as `0` (which the
-    /// loader treats as "untagged but compatible with v1 shape").
-    /// Future readers can branch on this when shape semantics change.
+    /// Entry schema version, currently `1`. Raised only by a breaking change.
+    // Always written as `CURRENT_SCHEMA_V`; entries from before this field
+    // deserialize as `0`, which the loader treats as v1-compatible.
     #[serde(default, rename = "v")]
     pub schema_version: u32,
-    /// Wall-clock when the run finished, encoded as ISO-8601 UTC.
+    /// When the run finished (RFC 3339, UTC).
     pub timestamp: String,
-    /// Mutation score, percent. Same definition as `Counts::mutation_score`.
+    /// `(killed + timed_out) / scored` in percent, not rounded. A placeholder
+    /// `100.0` when nothing was scored.
     pub mutation_score: f64,
+    /// Mutants with status `killed`.
     pub killed: usize,
+    /// Mutants with status `survived`.
     pub survived: usize,
+    /// Mutants with status `timed_out`.
     pub timed_out: usize,
+    /// Mutants with status `skipped`.
     pub skipped: usize,
+    /// Mutants with status `error`.
     pub errored: usize,
+    /// Mutants with status `equivalent`.
     #[serde(default)]
     pub equivalent: usize,
-    /// Total mutants in this run (sum of the five status buckets). Stored
-    /// explicitly so downstream consumers don't need to know the bucket set.
-    /// Optional for back-compat with entries written before this field
-    /// existed.
+    /// Mutants in the run, `equivalent` excluded. Absent from old entries.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub total: Option<usize>,
-    /// Wall-clock duration of the run, in milliseconds. Optional for
-    /// back-compat with entries written before this field existed.
+    /// Wall time of the run in milliseconds. Absent from old entries.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub duration_ms: Option<u64>,
-    /// Stable hex digest of the run-shape config: runner, timeout, hseed,
-    /// pytest_args, coverage on/off, operator allow/deny, experimental,
-    /// parity, diff scope (`--since`/`--diff-only`), `--sample`, `--exclude`,
-    /// `--shard`, the ruff/ty filters, equivalent-mutant detection, and the
-    /// test-suite / coverage-file selection (relative to `source_root`).
-    /// Entries with the same hash were generated from the same
-    /// shape *and the same mutant universe*, so their scores are comparable; a
-    /// mismatch in the trend window means the comparison spans configurations
-    /// or scopes, not just code. Optional for back-compat with entries written
-    /// before this field.
+    /// As in the run report: runs are compared only with runs of the same
+    /// hash and `fermut_version`.
+    // Digest of the run-shape config: runner, timeout, hseed, pytest_args,
+    // coverage on/off, operator allow/deny, experimental, parity, diff scope,
+    // `--sample`, `--exclude`, `--shard`, ruff/ty filters, equivalence
+    // detection and the test-suite / coverage-file selection.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub config_hash: Option<String>,
-    /// fermut version that produced this entry (`CARGO_PKG_VERSION`). fermut is
-    /// specified `>=`, not `==`, so a lockfile refresh can change the running
-    /// version between runs; recording it lets the trend attribute a score
-    /// shift to a tool upgrade rather than a code change. `None` for entries
-    /// written before this field existed. Removes the manual injection the
-    /// trend merge workflow used to do.
+    /// fermut release that produced this entry, so a score shift can be put
+    /// down to a tool upgrade rather than a code change.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fermut_version: Option<String>,
-    /// Short git sha, if the working tree is a git repo. `None` otherwise.
+    /// Short git sha of the checkout, when it is a git repo.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub git_sha: Option<String>,
-    /// Current branch name, if discoverable.
+    /// Current git branch, when known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub git_branch: Option<String>,
-    /// IDs of mutants that survived this run. Populated automatically
-    /// from the `Report`'s `Survived` outcomes. `None` for entries from
-    /// before this field existed; an empty `Some(vec![])` means the run
-    /// genuinely had zero survivors. Stored inline so trend can compute
-    /// new-survivor diffs without a sidecar file; size impact per entry
-    /// is roughly `survivors * 80 bytes`.
+    /// Ids of the surviving mutants, which `fermut score` diffs between runs.
+    /// Empty when the run had none; absent from old entries.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub survivor_ids: Option<Vec<String>>,
-    /// True for the entry written by `fermut baseline` — the day-one anchor
-    /// point for the trend graph. Lets `trend`/`dashboard` mark "run zero"
-    /// distinctly from ordinary `run` entries. Absent (defaults false) on
-    /// every `run`-written entry and on pre-field history.
+    /// `true` on the entry `fermut baseline` writes: run zero of the trend.
     #[serde(default, skip_serializing_if = "is_false")]
     pub baseline: bool,
-    /// True when a `--max-time` budget expired before every mutant was tested,
-    /// so this run scored over a *timing-nondeterministic subset* of the
-    /// mutant universe. Two such runs at identical test quality can report
-    /// different scores purely on which mutants beat the deadline, so trend and
-    /// regression must skip these — comparing against (or as) a partial run
-    /// fabricates spurious drops. Set from the report's `time-budget` skips;
-    /// a `--max-time` run whose budget never expired ran the whole catalogue
-    /// and is *not* partial. Absent (defaults false) on unbudgeted runs and on
-    /// pre-field history. See [`is_scoreless`](Self::is_scoreless) for the
-    /// sibling exclusion.
+    /// `true` when `--max-time` ran out before every mutant was tested.
+    /// Partial runs score a timing-dependent subset, so they are never
+    /// compared.
+    // Set from the report's `time-budget` skips; a `--max-time` run whose
+    // budget never expired is not partial. See `is_scoreless` for the sibling
+    // exclusion.
     #[serde(default, skip_serializing_if = "is_false")]
     pub partial: bool,
-    /// Per-project counts of an aggregated (`fermut merge DIR=REPORT`) run,
-    /// each with its own `config_hash` so one project's trend stays comparable
-    /// when another project's config changes. Empty otherwise.
+    /// On an aggregated merge's entry: per-project counts, each with its own
+    /// `config_hash` scoping that project's trend.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub projects: Vec<ProjectSummary>,
 }

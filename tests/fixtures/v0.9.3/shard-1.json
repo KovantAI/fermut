@@ -1,0 +1,2336 @@
+{
+  "summary": {
+    "total": 131,
+    "killed": 12,
+    "survived": 4,
+    "timed_out": 0,
+    "skipped": 115,
+    "equivalent": 0,
+    "errored": 0,
+    "mutation_score": 75.0,
+    "scored": 16,
+    "survivor_targets": 4
+  },
+  "shard": {
+    "index": 1,
+    "total": 2
+  },
+  "config_hash": "4cb9aa0758183e15711e07e57a18b3bd4aae1ff961b891d18f67bdec6bc1d71c",
+  "duration_ms": 750,
+  "coverage_selection": false,
+  "outcomes": [
+    {
+      "status": "killed",
+      "mutant": {
+        "id": "@ROOT@/src/calculator.py@43:return-value-to-none:a + b->None",
+        "file": "@ROOT@/src/calculator.py",
+        "operator": "return-value-to-none",
+        "range": [
+          43,
+          48
+        ],
+        "original": "a + b",
+        "replacement": "None",
+        "line": 2,
+        "stmt_line": 2
+      },
+      "killer": "tests/test_calculator.py::test_add",
+      "duration_ms": 4,
+      "test_ms": 0
+    },
+    {
+      "status": "killed",
+      "mutant": {
+        "id": "@ROOT@/src/calculator.py@45:arith-op-swap:+->-",
+        "file": "@ROOT@/src/calculator.py",
+        "operator": "arith-op-swap",
+        "range": [
+          45,
+          46
+        ],
+        "original": "+",
+        "replacement": "-",
+        "line": 2,
+        "stmt_line": 2
+      },
+      "killer": "tests/test_calculator.py::test_add",
+      "duration_ms": 4,
+      "test_ms": 0
+    },
+    {
+      "status": "skipped",
+      "mutant": {
+        "id": "@ROOT@/src/calculator.py@94:return-value-to-none:a - b->None",
+        "file": "@ROOT@/src/calculator.py",
+        "operator": "return-value-to-none",
+        "range": [
+          94,
+          99
+        ],
+        "original": "a - b",
+        "replacement": "None",
+        "line": 6,
+        "stmt_line": 6
+      },
+      "filter": "shard"
+    },
+    {
+      "status": "skipped",
+      "mutant": {
+        "id": "@ROOT@/src/calculator.py@96:arith-op-swap:-->+",
+        "file": "@ROOT@/src/calculator.py",
+        "operator": "arith-op-swap",
+        "range": [
+          96,
+          97
+        ],
+        "original": "-",
+        "replacement": "+",
+        "line": 6,
+        "stmt_line": 6
+      },
+      "filter": "shard"
+    },
+    {
+      "status": "skipped",
+      "mutant": {
+        "id": "@ROOT@/src/calculator.py@146:return-value-to-none:x > 0->None",
+        "file": "@ROOT@/src/calculator.py",
+        "operator": "return-value-to-none",
+        "range": [
+          146,
+          151
+        ],
+        "original": "x > 0",
+        "replacement": "None",
+        "line": 10,
+        "stmt_line": 10
+      },
+      "filter": "shard"
+    },
+    {
+      "status": "skipped",
+      "mutant": {
+        "id": "@ROOT@/src/calculator.py@148:boundary-shift:>->>=",
+        "file": "@ROOT@/src/calculator.py",
+        "operator": "boundary-shift",
+        "range": [
+          148,
+          149
+        ],
+        "original": ">",
+        "replacement": ">=",
+        "line": 10,
+        "stmt_line": 10,
+        "site": {
+          "start": 146,
+          "mask": 2,
+          "minimal": true
+        }
+      },
+      "filter": "shard"
+    },
+    {
+      "status": "skipped",
+      "mutant": {
+        "id": "@ROOT@/src/calculator.py@148:ror-equality:>->!=",
+        "file": "@ROOT@/src/calculator.py",
+        "operator": "ror-equality",
+        "range": [
+          148,
+          149
+        ],
+        "original": ">",
+        "replacement": "!=",
+        "line": 10,
+        "stmt_line": 10,
+        "site": {
+          "start": 146,
+          "mask": 1,
+          "minimal": true
+        }
+      },
+      "filter": "operator"
+    },
+    {
+      "status": "skipped",
+      "mutant": {
+        "id": "@ROOT@/src/calculator.py@146:ror-const:x > 0->False",
+        "file": "@ROOT@/src/calculator.py",
+        "operator": "ror-const",
+        "range": [
+          146,
+          151
+        ],
+        "original": "x > 0",
+        "replacement": "False",
+        "line": 10,
+        "stmt_line": 10,
+        "site": {
+          "start": 146,
+          "mask": 4,
+          "minimal": true
+        }
+      },
+      "filter": "operator"
+    },
+    {
+      "status": "skipped",
+      "mutant": {
+        "id": "@ROOT@/src/calculator.py@150:number-shift:0->1",
+        "file": "@ROOT@/src/calculator.py",
+        "operator": "number-shift",
+        "range": [
+          150,
+          151
+        ],
+        "original": "0",
+        "replacement": "1",
+        "line": 10,
+        "stmt_line": 10
+      },
+      "filter": "operator"
+    },
+    {
+      "status": "skipped",
+      "mutant": {
+        "id": "@ROOT@/src/calculator.py@150:number-shift:0->-1",
+        "file": "@ROOT@/src/calculator.py",
+        "operator": "number-shift",
+        "range": [
+          150,
+          151
+        ],
+        "original": "0",
+        "replacement": "-1",
+        "line": 10,
+        "stmt_line": 10
+      },
+      "filter": "operator"
+    },
+    {
+      "status": "killed",
+      "mutant": {
+        "id": "@ROOT@/src/calculator.py@213:return-value-to-none:lo <= x <= hi->None",
+        "file": "@ROOT@/src/calculator.py",
+        "operator": "return-value-to-none",
+        "range": [
+          213,
+          226
+        ],
+        "original": "lo <= x <= hi",
+        "replacement": "None",
+        "line": 14,
+        "stmt_line": 14
+      },
+      "killer": "tests/test_calculator.py::test_in_range",
+      "duration_ms": 5,
+      "test_ms": 0
+    },
+    {
+      "status": "skipped",
+      "mutant": {
+        "id": "@ROOT@/src/calculator.py@216:compare-op-swap:<=->>=",
+        "file": "@ROOT@/src/calculator.py",
+        "operator": "compare-op-swap",
+        "range": [
+          216,
+          218
+        ],
+        "original": "<=",
+        "replacement": ">=",
+        "line": 14,
+        "stmt_line": 14
+      },
+      "filter": "shard"
+    },
+    {
+      "status": "skipped",
+      "mutant": {
+        "id": "@ROOT@/src/calculator.py@216:boundary-shift:<=-><",
+        "file": "@ROOT@/src/calculator.py",
+        "operator": "boundary-shift",
+        "range": [
+          216,
+          218
+        ],
+        "original": "<=",
+        "replacement": "<",
+        "line": 14,
+        "stmt_line": 14
+      },
+      "filter": "shard"
+    },
+    {
+      "status": "skipped",
+      "mutant": {
+        "id": "@ROOT@/src/calculator.py@221:compare-op-swap:<=->>=",
+        "file": "@ROOT@/src/calculator.py",
+        "operator": "compare-op-swap",
+        "range": [
+          221,
+          223
+        ],
+        "original": "<=",
+        "replacement": ">=",
+        "line": 14,
+        "stmt_line": 14
+      },
+      "filter": "shard"
+    },
+    {
+      "status": "skipped",
+      "mutant": {
+        "id": "@ROOT@/src/calculator.py@221:boundary-shift:<=-><",
+        "file": "@ROOT@/src/calculator.py",
+        "operator": "boundary-shift",
+        "range": [
+          221,
+          223
+        ],
+        "original": "<=",
+        "replacement": "<",
+        "line": 14,
+        "stmt_line": 14
+      },
+      "filter": "shard"
+    },
+    {
+      "status": "skipped",
+      "mutant": {
+        "id": "@ROOT@/src/calculator.py@263:not-insertion:x < 0->not (x < 0)",
+        "file": "@ROOT@/src/calculator.py",
+        "operator": "not-insertion",
+        "range": [
+          263,
+          268
+        ],
+        "original": "x < 0",
+        "replacement": "not (x < 0)",
+        "line": 18,
+        "stmt_line": 18
+      },
+      "filter": "operator"
+    },
+    {
+      "status": "survived",
+      "mutant": {
+        "id": "@ROOT@/src/calculator.py@265:boundary-shift:<-><=",
+        "file": "@ROOT@/src/calculator.py",
+        "operator": "boundary-shift",
+        "range": [
+          265,
+          266
+        ],
+        "original": "<",
+        "replacement": "<=",
+        "line": 18,
+        "stmt_line": 18,
+        "site": {
+          "start": 263,
+          "mask": 2,
+          "minimal": true
+        }
+      },
+      "duration_ms": 111,
+      "test_ms": 0
+    },
+    {
+      "status": "skipped",
+      "mutant": {
+        "id": "@ROOT@/src/calculator.py@265:ror-equality:<->!=",
+        "file": "@ROOT@/src/calculator.py",
+        "operator": "ror-equality",
+        "range": [
+          265,
+          266
+        ],
+        "original": "<",
+        "replacement": "!=",
+        "line": 18,
+        "stmt_line": 18,
+        "site": {
+          "start": 263,
+          "mask": 4,
+          "minimal": true
+        }
+      },
+      "filter": "operator"
+    },
+    {
+      "status": "skipped",
+      "mutant": {
+        "id": "@ROOT@/src/calculator.py@263:ror-const:x < 0->False",
+        "file": "@ROOT@/src/calculator.py",
+        "operator": "ror-const",
+        "range": [
+          263,
+          268
+        ],
+        "original": "x < 0",
+        "replacement": "False",
+        "line": 18,
+        "stmt_line": 18,
+        "site": {
+          "start": 263,
+          "mask": 1,
+          "minimal": true
+        }
+      },
+      "filter": "operator"
+    },
+    {
+      "status": "skipped",
+      "mutant": {
+        "id": "@ROOT@/src/calculator.py@267:number-shift:0->1",
+        "file": "@ROOT@/src/calculator.py",
+        "operator": "number-shift",
+        "range": [
+          267,
+          268
+        ],
+        "original": "0",
+        "replacement": "1",
+        "line": 18,
+        "stmt_line": 18
+      },
+      "filter": "operator"
+    },
+    {
+      "status": "skipped",
+      "mutant": {
+        "id": "@ROOT@/src/calculator.py@267:number-shift:0->-1",
+        "file": "@ROOT@/src/calculator.py",
+        "operator": "number-shift",
+        "range": [
+          267,
+          268
+        ],
+        "original": "0",
+        "replacement": "-1",
+        "line": 18,
+        "stmt_line": 18
+      },
+      "filter": "operator"
+    },
+    {
+      "status": "skipped",
+      "mutant": {
+        "id": "@ROOT@/src/calculator.py@285:return-value-to-none:-x->None",
+        "file": "@ROOT@/src/calculator.py",
+        "operator": "return-value-to-none",
+        "range": [
+          285,
+          287
+        ],
+        "original": "-x",
+        "replacement": "None",
+        "line": 19,
+        "stmt_line": 19
+      },
+      "filter": "shard"
+    },
+    {
+      "status": "skipped",
+      "mutant": {
+        "id": "@ROOT@/src/calculator.py@285:unary-op-swap:-->+",
+        "file": "@ROOT@/src/calculator.py",
+        "operator": "unary-op-swap",
+        "range": [
+          285,
+          286
+        ],
+        "original": "-",
+        "replacement": "+",
+        "line": 19,
+        "stmt_line": 19
+      },
+      "filter": "operator"
+    },
+    {
+      "status": "killed",
+      "mutant": {
+        "id": "@ROOT@/src/calculator.py@299:return-value-to-none:x->None",
+        "file": "@ROOT@/src/calculator.py",
+        "operator": "return-value-to-none",
+        "range": [
+          299,
+          300
+        ],
+        "original": "x",
+        "replacement": "None",
+        "line": 20,
+        "stmt_line": 20
+      },
+      "killer": "tests/test_calculator.py::test_absval",
+      "duration_ms": 6,
+      "test_ms": 1
+    },
+    {
+      "status": "skipped",
+      "mutant": {
+        "id": "@ROOT@/src/calculator.py@359:not-insertion:not flag->not (not flag)",
+        "file": "@ROOT@/src/calculator.py",
+        "operator": "not-insertion",
+        "range": [
+          359,
+          367
+        ],
+        "original": "not flag",
+        "replacement": "not (not flag)",
+        "line": 24,
+        "stmt_line": 24
+      },
+      "filter": "operator"
+    },
+    {
+      "status": "skipped",
+      "mutant": {
+        "id": "@ROOT@/src/calculator.py@359:unary-op-swap:not ->",
+        "file": "@ROOT@/src/calculator.py",
+        "operator": "unary-op-swap",
+        "range": [
+          359,
+          363
+        ],
+        "original": "not ",
+        "replacement": "",
+        "line": 24,
+        "stmt_line": 24
+      },
+      "filter": "operator"
+    },
+    {
+      "status": "skipped",
+      "mutant": {
+        "id": "@ROOT@/src/calculator.py@384:return-value-to-none:0->None",
+        "file": "@ROOT@/src/calculator.py",
+        "operator": "return-value-to-none",
+        "range": [
+          384,
+          385
+        ],
+        "original": "0",
+        "replacement": "None",
+        "line": 25,
+        "stmt_line": 25
+      },
+      "filter": "shard"
+    },
+    {
+      "status": "skipped",
+      "mutant": {
+        "id": "@ROOT@/src/calculator.py@384:number-shift:0->1",
+        "file": "@ROOT@/src/calculator.py",
+        "operator": "number-shift",
+        "range": [
+          384,
+          385
+        ],
+        "original": "0",
+        "replacement": "1",
+        "line": 25,
+        "stmt_line": 25
+      },
+      "filter": "operator"
+    },
+    {
+      "status": "skipped",
+      "mutant": {
+        "id": "@ROOT@/src/calculator.py@384:number-shift:0->-1",
+        "file": "@ROOT@/src/calculator.py",
+        "operator": "number-shift",
+        "range": [
+          384,
+          385
+        ],
+        "original": "0",
+        "replacement": "-1",
+        "line": 25,
+        "stmt_line": 25
+      },
+      "filter": "operator"
+    },
+    {
+      "status": "skipped",
+      "mutant": {
+        "id": "@ROOT@/src/calculator.py@398:assign-value-to-none:0->None",
+        "file": "@ROOT@/src/calculator.py",
+        "operator": "assign-value-to-none",
+        "range": [
+          398,
+          399
+        ],
+        "original": "0",
+        "replacement": "None",
+        "line": 26,
+        "stmt_line": 26
+      },
+      "filter": "operator"
+    },
+    {
+      "status": "skipped",
+      "mutant": {
+        "id": "@ROOT@/src/calculator.py@398:number-shift:0->1",
+        "file": "@ROOT@/src/calculator.py",
+        "operator": "number-shift",
+        "range": [
+          398,
+          399
+        ],
+        "original": "0",
+        "replacement": "1",
+        "line": 26,
+        "stmt_line": 26
+      },
+      "filter": "operator"
+    },
+    {
+      "status": "skipped",
+      "mutant": {
+        "id": "@ROOT@/src/calculator.py@398:number-shift:0->-1",
+        "file": "@ROOT@/src/calculator.py",
+        "operator": "number-shift",
+        "range": [
+          398,
+          399
+        ],
+        "original": "0",
+        "replacement": "-1",
+        "line": 26,
+        "stmt_line": 26
+      },
+      "filter": "operator"
+    },
+    {
+      "status": "skipped",
+      "mutant": {
+        "id": "@ROOT@/src/calculator.py@410:aug-assign-swap:+=->-=",
+        "file": "@ROOT@/src/calculator.py",
+        "operator": "aug-assign-swap",
+        "range": [
+          410,
+          412
+        ],
+        "original": "+=",
+        "replacement": "-=",
+        "line": 27,
+        "stmt_line": 27
+      },
+      "filter": "operator"
+    },
+    {
+      "status": "skipped",
+      "mutant": {
+        "id": "@ROOT@/src/calculator.py@425:aug-assign-swap:+=->-=",
+        "file": "@ROOT@/src/calculator.py",
+        "operator": "aug-assign-swap",
+        "range": [
+          425,
+          427
+        ],
+        "original": "+=",
+        "replacement": "-=",
+        "line": 28,
+        "stmt_line": 28
+      },
+      "filter": "operator"
+    },
+    {
+      "status": "killed",
+      "mutant": {
+        "id": "@ROOT@/src/calculator.py@441:return-value-to-none:total->None",
+        "file": "@ROOT@/src/calculator.py",
+        "operator": "return-value-to-none",
+        "range": [
+          441,
+          446
+        ],
+        "original": "total",
+        "replacement": "None",
+        "line": 29,
+        "stmt_line": 29
+      },
+      "killer": "tests/test_calculator.py::test_double_if_truthy",
+      "duration_ms": 120,
+      "test_ms": 0
+    },
+    {
+      "status": "skipped",
+      "mutant": {
+        "id": "@ROOT@/src/calculator.py@512:return-value-to-none:x is None or x in items->None",
+        "file": "@ROOT@/src/calculator.py",
+        "operator": "return-value-to-none",
+        "range": [
+          512,
+          535
+        ],
+        "original": "x is None or x in items",
+        "replacement": "None",
+        "line": 33,
+        "stmt_line": 33
+      },
+      "filter": "shard"
+    },
+    {
+      "status": "skipped",
+      "mutant": {
+        "id": "@ROOT@/src/calculator.py@522:bool-op-swap:or->and",
+        "file": "@ROOT@/src/calculator.py",
+        "operator": "bool-op-swap",
+        "range": [
+          522,
+          524
+        ],
+        "original": "or",
+        "replacement": "and",
+        "line": 33,
+        "stmt_line": 33
+      },
+      "filter": "operator"
+    },
+    {
+      "status": "skipped",
+      "mutant": {
+        "id": "@ROOT@/src/calculator.py@514:compare-op-swap:is->is not",
+        "file": "@ROOT@/src/calculator.py",
+        "operator": "compare-op-swap",
+        "range": [
+          514,
+          516
+        ],
+        "original": "is",
+        "replacement": "is not",
+        "line": 33,
+        "stmt_line": 33
+      },
+      "filter": "shard"
+    },
+    {
+      "status": "skipped",
+      "mutant": {
+        "id": "@ROOT@/src/calculator.py@517:none-to-value:None->str()",
+        "file": "@ROOT@/src/calculator.py",
+        "operator": "none-to-value",
+        "range": [
+          517,
+          521
+        ],
+        "original": "None",
+        "replacement": "str()",
+        "line": 33,
+        "stmt_line": 33
+      },
+      "filter": "operator"
+    },
+    {
+      "status": "killed",
+      "mutant": {
+        "id": "@ROOT@/src/calculator.py@527:compare-op-swap:in->not in",
+        "file": "@ROOT@/src/calculator.py",
+        "operator": "compare-op-swap",
+        "range": [
+          527,
+          529
+        ],
+        "original": "in",
+        "replacement": "not in",
+        "line": 33,
+        "stmt_line": 33
+      },
+      "killer": "tests/test_calculator.py::test_is_none_or_member",
+      "duration_ms": 119,
+      "test_ms": 0
+    },
+    {
+      "status": "skipped",
+      "mutant": {
+        "id": "@ROOT@/src/calculator.py@598:return-value-to-none:fn(*args, **kw)->None",
+        "file": "@ROOT@/src/calculator.py",
+        "operator": "return-value-to-none",
+        "range": [
+          598,
+          613
+        ],
+        "original": "fn(*args, **kw)",
+        "replacement": "None",
+        "line": 38,
+        "stmt_line": 38
+      },
+      "filter": "shard"
+    },
+    {
+      "status": "skipped",
+      "mutant": {
+        "id": "@ROOT@/src/calculator.py@626:return-value-to-none:wrapper->None",
+        "file": "@ROOT@/src/calculator.py",
+        "operator": "return-value-to-none",
+        "range": [
+          626,
+          633
+        ],
+        "original": "wrapper",
+        "replacement": "None",
+        "line": 40,
+        "stmt_line": 40
+      },
+      "filter": "shard"
+    },
+    {
+      "status": "skipped",
+      "mutant": {
+        "id": "@ROOT@/src/calculator.py@636:remove-decorator:@trace\n->",
+        "file": "@ROOT@/src/calculator.py",
+        "operator": "remove-decorator",
+        "range": [
+          636,
+          643
+        ],
+        "original": "@trace\n",
+        "replacement": "",
+        "line": 43,
+        "stmt_line": 43,
+        "body_line": 45
+      },
+      "filter": "operator"
+    },
+    {
+      "status": "skipped",
+      "mutant": {
+        "id": "@ROOT@/src/calculator.py@681:return-value-to-none:-x->None",
+        "file": "@ROOT@/src/calculator.py",
+        "operator": "return-value-to-none",
+        "range": [
+          681,
+          683
+        ],
+        "original": "-x",
+        "replacement": "None",
+        "line": 45,
+        "stmt_line": 45
+      },
+      "filter": "shard"
+    },
+    {
+      "status": "skipped",
+      "mutant": {
+        "id": "@ROOT@/src/calculator.py@681:unary-op-swap:-->+",
+        "file": "@ROOT@/src/calculator.py",
+        "operator": "unary-op-swap",
+        "range": [
+          681,
+          682
+        ],
+        "original": "-",
+        "replacement": "+",
+        "line": 45,
+        "stmt_line": 45
+      },
+      "filter": "operator"
+    },
+    {
+      "status": "skipped",
+      "mutant": {
+        "id": "@ROOT@/src/calculator.py@722:default-arg-to-none:5->None",
+        "file": "@ROOT@/src/calculator.py",
+        "operator": "default-arg-to-none",
+        "range": [
+          722,
+          723
+        ],
+        "original": "5",
+        "replacement": "None",
+        "line": 48,
+        "stmt_line": 48,
+        "body_line": 49
+      },
+      "filter": "operator"
+    },
+    {
+      "status": "skipped",
+      "mutant": {
+        "id": "@ROOT@/src/calculator.py@722:number-shift:5->6",
+        "file": "@ROOT@/src/calculator.py",
+        "operator": "number-shift",
+        "range": [
+          722,
+          723
+        ],
+        "original": "5",
+        "replacement": "6",
+        "line": 48,
+        "stmt_line": 48,
+        "body_line": 49
+      },
+      "filter": "operator"
+    },
+    {
+      "status": "skipped",
+      "mutant": {
+        "id": "@ROOT@/src/calculator.py@722:number-shift:5->4",
+        "file": "@ROOT@/src/calculator.py",
+        "operator": "number-shift",
+        "range": [
+          722,
+          723
+        ],
+        "original": "5",
+        "replacement": "4",
+        "line": 48,
+        "stmt_line": 48,
+        "body_line": 49
+      },
+      "filter": "operator"
+    },
+    {
+      "status": "skipped",
+      "mutant": {
+        "id": "@ROOT@/src/calculator.py@722:number-to-zero:5->0",
+        "file": "@ROOT@/src/calculator.py",
+        "operator": "number-to-zero",
+        "range": [
+          722,
+          723
+        ],
+        "original": "5",
+        "replacement": "0",
+        "line": 48,
+        "stmt_line": 48,
+        "body_line": 49
+      },
+      "filter": "operator"
+    },
+    {
+      "status": "skipped",
+      "mutant": {
+        "id": "@ROOT@/src/calculator.py@722:number-to-neg:5->-5",
+        "file": "@ROOT@/src/calculator.py",
+        "operator": "number-to-neg",
+        "range": [
+          722,
+          723
+        ],
+        "original": "5",
+        "replacement": "-5",
+        "line": 48,
+        "stmt_line": 48,
+        "body_line": 49
+      },
+      "filter": "operator"
+    },
+    {
+      "status": "killed",
+      "mutant": {
+        "id": "@ROOT@/src/calculator.py@750:return-value-to-none:items[:n]->None",
+        "file": "@ROOT@/src/calculator.py",
+        "operator": "return-value-to-none",
+        "range": [
+          750,
+          759
+        ],
+        "original": "items[:n]",
+        "replacement": "None",
+        "line": 49,
+        "stmt_line": 49
+      },
+      "killer": "tests/test_calculator.py::test_trim",
+      "duration_ms": 124,
+      "test_ms": 0
+    },
+    {
+      "status": "skipped",
+      "mutant": {
+        "id": "@ROOT@/src/calculator.py@757:slice-bound-drop:n->",
+        "file": "@ROOT@/src/calculator.py",
+        "operator": "slice-bound-drop",
+        "range": [
+          757,
+          758
+        ],
+        "original": "n",
+        "replacement": "",
+        "line": 49,
+        "stmt_line": 49
+      },
+      "filter": "operator"
+    },
+    {
+      "status": "skipped",
+      "mutant": {
+        "id": "@ROOT@/src/calculator.py@833:not-insertion:x < 0->not (x < 0)",
+        "file": "@ROOT@/src/calculator.py",
+        "operator": "not-insertion",
+        "range": [
+          833,
+          838
+        ],
+        "original": "x < 0",
+        "replacement": "not (x < 0)",
+        "line": 54,
+        "stmt_line": 54
+      },
+      "filter": "operator"
+    },
+    {
+      "status": "survived",
+      "mutant": {
+        "id": "@ROOT@/src/calculator.py@835:boundary-shift:<-><=",
+        "file": "@ROOT@/src/calculator.py",
+        "operator": "boundary-shift",
+        "range": [
+          835,
+          836
+        ],
+        "original": "<",
+        "replacement": "<=",
+        "line": 54,
+        "stmt_line": 54,
+        "site": {
+          "start": 833,
+          "mask": 2,
+          "minimal": true
+        }
+      },
+      "duration_ms": 121,
+      "test_ms": 0
+    },
+    {
+      "status": "skipped",
+      "mutant": {
+        "id": "@ROOT@/src/calculator.py@835:ror-equality:<->!=",
+        "file": "@ROOT@/src/calculator.py",
+        "operator": "ror-equality",
+        "range": [
+          835,
+          836
+        ],
+        "original": "<",
+        "replacement": "!=",
+        "line": 54,
+        "stmt_line": 54,
+        "site": {
+          "start": 833,
+          "mask": 4,
+          "minimal": true
+        }
+      },
+      "filter": "operator"
+    },
+    {
+      "status": "skipped",
+      "mutant": {
+        "id": "@ROOT@/src/calculator.py@833:ror-const:x < 0->False",
+        "file": "@ROOT@/src/calculator.py",
+        "operator": "ror-const",
+        "range": [
+          833,
+          838
+        ],
+        "original": "x < 0",
+        "replacement": "False",
+        "line": 54,
+        "stmt_line": 54,
+        "site": {
+          "start": 833,
+          "mask": 1,
+          "minimal": true
+        }
+      },
+      "filter": "operator"
+    },
+    {
+      "status": "skipped",
+      "mutant": {
+        "id": "@ROOT@/src/calculator.py@837:number-shift:0->1",
+        "file": "@ROOT@/src/calculator.py",
+        "operator": "number-shift",
+        "range": [
+          837,
+          838
+        ],
+        "original": "0",
+        "replacement": "1",
+        "line": 54,
+        "stmt_line": 54
+      },
+      "filter": "operator"
+    },
+    {
+      "status": "skipped",
+      "mutant": {
+        "id": "@ROOT@/src/calculator.py@837:number-shift:0->-1",
+        "file": "@ROOT@/src/calculator.py",
+        "operator": "number-shift",
+        "range": [
+          837,
+          838
+        ],
+        "original": "0",
+        "replacement": "-1",
+        "line": 54,
+        "stmt_line": 54
+      },
+      "filter": "operator"
+    },
+    {
+      "status": "killed",
+      "mutant": {
+        "id": "@ROOT@/src/calculator.py@859:return-value-to-none:x->None",
+        "file": "@ROOT@/src/calculator.py",
+        "operator": "return-value-to-none",
+        "range": [
+          859,
+          860
+        ],
+        "original": "x",
+        "replacement": "None",
+        "line": 55,
+        "stmt_line": 55
+      },
+      "killer": "tests/test_calculator.py::test_first_neg",
+      "duration_ms": 7,
+      "test_ms": 1
+    },
+    {
+      "status": "skipped",
+      "mutant": {
+        "id": "@ROOT@/src/calculator.py@869:break-continue-swap:continue->break",
+        "file": "@ROOT@/src/calculator.py",
+        "operator": "break-continue-swap",
+        "range": [
+          869,
+          877
+        ],
+        "original": "continue",
+        "replacement": "break",
+        "line": 56,
+        "stmt_line": 56
+      },
+      "filter": "operator"
+    },
+    {
+      "status": "skipped",
+      "mutant": {
+        "id": "@ROOT@/src/calculator.py@889:return-value-to-none:-1->None",
+        "file": "@ROOT@/src/calculator.py",
+        "operator": "return-value-to-none",
+        "range": [
+          889,
+          891
+        ],
+        "original": "-1",
+        "replacement": "None",
+        "line": 57,
+        "stmt_line": 57
+      },
+      "filter": "shard"
+    },
+    {
+      "status": "skipped",
+      "mutant": {
+        "id": "@ROOT@/src/calculator.py@889:unary-op-swap:-->+",
+        "file": "@ROOT@/src/calculator.py",
+        "operator": "unary-op-swap",
+        "range": [
+          889,
+          890
+        ],
+        "original": "-",
+        "replacement": "+",
+        "line": 57,
+        "stmt_line": 57
+      },
+      "filter": "operator"
+    },
+    {
+      "status": "skipped",
+      "mutant": {
+        "id": "@ROOT@/src/calculator.py@890:number-shift:1->2",
+        "file": "@ROOT@/src/calculator.py",
+        "operator": "number-shift",
+        "range": [
+          890,
+          891
+        ],
+        "original": "1",
+        "replacement": "2",
+        "line": 57,
+        "stmt_line": 57
+      },
+      "filter": "operator"
+    },
+    {
+      "status": "skipped",
+      "mutant": {
+        "id": "@ROOT@/src/calculator.py@890:number-shift:1->0",
+        "file": "@ROOT@/src/calculator.py",
+        "operator": "number-shift",
+        "range": [
+          890,
+          891
+        ],
+        "original": "1",
+        "replacement": "0",
+        "line": 57,
+        "stmt_line": 57
+      },
+      "filter": "operator"
+    },
+    {
+      "status": "skipped",
+      "mutant": {
+        "id": "@ROOT@/src/calculator.py@890:number-to-zero:1->0",
+        "file": "@ROOT@/src/calculator.py",
+        "operator": "number-to-zero",
+        "range": [
+          890,
+          891
+        ],
+        "original": "1",
+        "replacement": "0",
+        "line": 57,
+        "stmt_line": 57
+      },
+      "filter": "operator"
+    },
+    {
+      "status": "skipped",
+      "mutant": {
+        "id": "@ROOT@/src/calculator.py@890:number-to-neg:1->-1",
+        "file": "@ROOT@/src/calculator.py",
+        "operator": "number-to-neg",
+        "range": [
+          890,
+          891
+        ],
+        "original": "1",
+        "replacement": "-1",
+        "line": 57,
+        "stmt_line": 57
+      },
+      "filter": "operator"
+    },
+    {
+      "status": "skipped",
+      "mutant": {
+        "id": "@ROOT@/src/calculator.py@932:assign-value-to-none:lambda x: x * x->None",
+        "file": "@ROOT@/src/calculator.py",
+        "operator": "assign-value-to-none",
+        "range": [
+          932,
+          947
+        ],
+        "original": "lambda x: x * x",
+        "replacement": "None",
+        "line": 61,
+        "stmt_line": 61
+      },
+      "filter": "operator"
+    },
+    {
+      "status": "skipped",
+      "mutant": {
+        "id": "@ROOT@/src/calculator.py@942:lambda-body-to-none:x * x->None",
+        "file": "@ROOT@/src/calculator.py",
+        "operator": "lambda-body-to-none",
+        "range": [
+          942,
+          947
+        ],
+        "original": "x * x",
+        "replacement": "None",
+        "line": 61,
+        "stmt_line": 61
+      },
+      "filter": "operator"
+    },
+    {
+      "status": "killed",
+      "mutant": {
+        "id": "@ROOT@/src/calculator.py@944:arith-op-swap:*->/",
+        "file": "@ROOT@/src/calculator.py",
+        "operator": "arith-op-swap",
+        "range": [
+          944,
+          945
+        ],
+        "original": "*",
+        "replacement": "/",
+        "line": 61,
+        "stmt_line": 61
+      },
+      "killer": "tests/test_calculator.py::test_squared_lambda",
+      "duration_ms": 127,
+      "test_ms": 0
+    },
+    {
+      "status": "killed",
+      "mutant": {
+        "id": "@ROOT@/src/calculator.py@959:return-value-to-none:sq(3)->None",
+        "file": "@ROOT@/src/calculator.py",
+        "operator": "return-value-to-none",
+        "range": [
+          959,
+          964
+        ],
+        "original": "sq(3)",
+        "replacement": "None",
+        "line": 62,
+        "stmt_line": 62
+      },
+      "killer": "tests/test_calculator.py::test_squared_lambda",
+      "duration_ms": 116,
+      "test_ms": 0
+    },
+    {
+      "status": "skipped",
+      "mutant": {
+        "id": "@ROOT@/src/calculator.py@962:arg-to-none:3->None",
+        "file": "@ROOT@/src/calculator.py",
+        "operator": "arg-to-none",
+        "range": [
+          962,
+          963
+        ],
+        "original": "3",
+        "replacement": "None",
+        "line": 62,
+        "stmt_line": 62
+      },
+      "filter": "operator"
+    },
+    {
+      "status": "skipped",
+      "mutant": {
+        "id": "@ROOT@/src/calculator.py@962:number-shift:3->4",
+        "file": "@ROOT@/src/calculator.py",
+        "operator": "number-shift",
+        "range": [
+          962,
+          963
+        ],
+        "original": "3",
+        "replacement": "4",
+        "line": 62,
+        "stmt_line": 62
+      },
+      "filter": "operator"
+    },
+    {
+      "status": "skipped",
+      "mutant": {
+        "id": "@ROOT@/src/calculator.py@962:number-shift:3->2",
+        "file": "@ROOT@/src/calculator.py",
+        "operator": "number-shift",
+        "range": [
+          962,
+          963
+        ],
+        "original": "3",
+        "replacement": "2",
+        "line": 62,
+        "stmt_line": 62
+      },
+      "filter": "operator"
+    },
+    {
+      "status": "skipped",
+      "mutant": {
+        "id": "@ROOT@/src/calculator.py@962:number-to-zero:3->0",
+        "file": "@ROOT@/src/calculator.py",
+        "operator": "number-to-zero",
+        "range": [
+          962,
+          963
+        ],
+        "original": "3",
+        "replacement": "0",
+        "line": 62,
+        "stmt_line": 62
+      },
+      "filter": "operator"
+    },
+    {
+      "status": "skipped",
+      "mutant": {
+        "id": "@ROOT@/src/calculator.py@962:number-to-neg:3->-3",
+        "file": "@ROOT@/src/calculator.py",
+        "operator": "number-to-neg",
+        "range": [
+          962,
+          963
+        ],
+        "original": "3",
+        "replacement": "-3",
+        "line": 62,
+        "stmt_line": 62
+      },
+      "filter": "operator"
+    },
+    {
+      "status": "skipped",
+      "mutant": {
+        "id": "@ROOT@/src/calculator.py@1028:return-value-to-none:a // b->None",
+        "file": "@ROOT@/src/calculator.py",
+        "operator": "return-value-to-none",
+        "range": [
+          1028,
+          1034
+        ],
+        "original": "a // b",
+        "replacement": "None",
+        "line": 67,
+        "stmt_line": 67
+      },
+      "filter": "shard"
+    },
+    {
+      "status": "skipped",
+      "mutant": {
+        "id": "@ROOT@/src/calculator.py@1030:arith-op-swap://->/",
+        "file": "@ROOT@/src/calculator.py",
+        "operator": "arith-op-swap",
+        "range": [
+          1030,
+          1032
+        ],
+        "original": "//",
+        "replacement": "/",
+        "line": 67,
+        "stmt_line": 67
+      },
+      "filter": "shard"
+    },
+    {
+      "status": "killed",
+      "mutant": {
+        "id": "@ROOT@/src/calculator.py@1080:return-value-to-none:0->None",
+        "file": "@ROOT@/src/calculator.py",
+        "operator": "return-value-to-none",
+        "range": [
+          1080,
+          1081
+        ],
+        "original": "0",
+        "replacement": "None",
+        "line": 69,
+        "stmt_line": 69
+      },
+      "killer": "tests/test_calculator.py::test_safe_div",
+      "duration_ms": 7,
+      "test_ms": 1
+    },
+    {
+      "status": "skipped",
+      "mutant": {
+        "id": "@ROOT@/src/calculator.py@1080:number-shift:0->1",
+        "file": "@ROOT@/src/calculator.py",
+        "operator": "number-shift",
+        "range": [
+          1080,
+          1081
+        ],
+        "original": "0",
+        "replacement": "1",
+        "line": 69,
+        "stmt_line": 69
+      },
+      "filter": "operator"
+    },
+    {
+      "status": "skipped",
+      "mutant": {
+        "id": "@ROOT@/src/calculator.py@1080:number-shift:0->-1",
+        "file": "@ROOT@/src/calculator.py",
+        "operator": "number-shift",
+        "range": [
+          1080,
+          1081
+        ],
+        "original": "0",
+        "replacement": "-1",
+        "line": 69,
+        "stmt_line": 69
+      },
+      "filter": "operator"
+    },
+    {
+      "status": "skipped",
+      "mutant": {
+        "id": "@ROOT@/src/calculator.py@1134:assign-value-to-none:0->None",
+        "file": "@ROOT@/src/calculator.py",
+        "operator": "assign-value-to-none",
+        "range": [
+          1134,
+          1135
+        ],
+        "original": "0",
+        "replacement": "None",
+        "line": 73,
+        "stmt_line": 73
+      },
+      "filter": "operator"
+    },
+    {
+      "status": "skipped",
+      "mutant": {
+        "id": "@ROOT@/src/calculator.py@1134:number-shift:0->1",
+        "file": "@ROOT@/src/calculator.py",
+        "operator": "number-shift",
+        "range": [
+          1134,
+          1135
+        ],
+        "original": "0",
+        "replacement": "1",
+        "line": 73,
+        "stmt_line": 73
+      },
+      "filter": "operator"
+    },
+    {
+      "status": "skipped",
+      "mutant": {
+        "id": "@ROOT@/src/calculator.py@1134:number-shift:0->-1",
+        "file": "@ROOT@/src/calculator.py",
+        "operator": "number-shift",
+        "range": [
+          1134,
+          1135
+        ],
+        "original": "0",
+        "replacement": "-1",
+        "line": 73,
+        "stmt_line": 73
+      },
+      "filter": "operator"
+    },
+    {
+      "status": "skipped",
+      "mutant": {
+        "id": "@ROOT@/src/calculator.py@1170:aug-assign-swap:+=->-=",
+        "file": "@ROOT@/src/calculator.py",
+        "operator": "aug-assign-swap",
+        "range": [
+          1170,
+          1172
+        ],
+        "original": "+=",
+        "replacement": "-=",
+        "line": 75,
+        "stmt_line": 75
+      },
+      "filter": "operator"
+    },
+    {
+      "status": "skipped",
+      "mutant": {
+        "id": "@ROOT@/src/calculator.py@1186:return-value-to-none:total->None",
+        "file": "@ROOT@/src/calculator.py",
+        "operator": "return-value-to-none",
+        "range": [
+          1186,
+          1191
+        ],
+        "original": "total",
+        "replacement": "None",
+        "line": 76,
+        "stmt_line": 76
+      },
+      "filter": "shard"
+    },
+    {
+      "status": "skipped",
+      "mutant": {
+        "id": "@ROOT@/src/calculator.py@1253:return-value-to-none:items[::2]->None",
+        "file": "@ROOT@/src/calculator.py",
+        "operator": "return-value-to-none",
+        "range": [
+          1253,
+          1263
+        ],
+        "original": "items[::2]",
+        "replacement": "None",
+        "line": 80,
+        "stmt_line": 80
+      },
+      "filter": "shard"
+    },
+    {
+      "status": "skipped",
+      "mutant": {
+        "id": "@ROOT@/src/calculator.py@1261:slice-step-mutate:2->1",
+        "file": "@ROOT@/src/calculator.py",
+        "operator": "slice-step-mutate",
+        "range": [
+          1261,
+          1262
+        ],
+        "original": "2",
+        "replacement": "1",
+        "line": 80,
+        "stmt_line": 80
+      },
+      "filter": "operator"
+    },
+    {
+      "status": "skipped",
+      "mutant": {
+        "id": "@ROOT@/src/calculator.py@1261:number-shift:2->3",
+        "file": "@ROOT@/src/calculator.py",
+        "operator": "number-shift",
+        "range": [
+          1261,
+          1262
+        ],
+        "original": "2",
+        "replacement": "3",
+        "line": 80,
+        "stmt_line": 80
+      },
+      "filter": "operator"
+    },
+    {
+      "status": "skipped",
+      "mutant": {
+        "id": "@ROOT@/src/calculator.py@1261:number-shift:2->1",
+        "file": "@ROOT@/src/calculator.py",
+        "operator": "number-shift",
+        "range": [
+          1261,
+          1262
+        ],
+        "original": "2",
+        "replacement": "1",
+        "line": 80,
+        "stmt_line": 80
+      },
+      "filter": "operator"
+    },
+    {
+      "status": "skipped",
+      "mutant": {
+        "id": "@ROOT@/src/calculator.py@1261:number-to-zero:2->0",
+        "file": "@ROOT@/src/calculator.py",
+        "operator": "number-to-zero",
+        "range": [
+          1261,
+          1262
+        ],
+        "original": "2",
+        "replacement": "0",
+        "line": 80,
+        "stmt_line": 80
+      },
+      "filter": "operator"
+    },
+    {
+      "status": "skipped",
+      "mutant": {
+        "id": "@ROOT@/src/calculator.py@1261:number-to-neg:2->-2",
+        "file": "@ROOT@/src/calculator.py",
+        "operator": "number-to-neg",
+        "range": [
+          1261,
+          1262
+        ],
+        "original": "2",
+        "replacement": "-2",
+        "line": 80,
+        "stmt_line": 80
+      },
+      "filter": "operator"
+    },
+    {
+      "status": "skipped",
+      "mutant": {
+        "id": "@ROOT@/src/calculator.py@1363:assign-value-to-none:\"hello\"->None",
+        "file": "@ROOT@/src/calculator.py",
+        "operator": "assign-value-to-none",
+        "range": [
+          1363,
+          1370
+        ],
+        "original": "\"hello\"",
+        "replacement": "None",
+        "line": 85,
+        "stmt_line": 85
+      },
+      "filter": "operator"
+    },
+    {
+      "status": "skipped",
+      "mutant": {
+        "id": "@ROOT@/src/calculator.py@1363:string-to-empty:\"hello\"->\"\"",
+        "file": "@ROOT@/src/calculator.py",
+        "operator": "string-to-empty",
+        "range": [
+          1363,
+          1370
+        ],
+        "original": "\"hello\"",
+        "replacement": "\"\"",
+        "line": 85,
+        "stmt_line": 85
+      },
+      "filter": "operator"
+    },
+    {
+      "status": "skipped",
+      "mutant": {
+        "id": "@ROOT@/src/calculator.py@1363:string-sentinel:\"hello\"->\"XXhelloXX\"",
+        "file": "@ROOT@/src/calculator.py",
+        "operator": "string-sentinel",
+        "range": [
+          1363,
+          1370
+        ],
+        "original": "\"hello\"",
+        "replacement": "\"XXhelloXX\"",
+        "line": 85,
+        "stmt_line": 85
+      },
+      "filter": "operator"
+    },
+    {
+      "status": "skipped",
+      "mutant": {
+        "id": "@ROOT@/src/calculator.py@1382:return-value-to-none:msg + \", \" + name->None",
+        "file": "@ROOT@/src/calculator.py",
+        "operator": "return-value-to-none",
+        "range": [
+          1382,
+          1399
+        ],
+        "original": "msg + \", \" + name",
+        "replacement": "None",
+        "line": 86,
+        "stmt_line": 86
+      },
+      "filter": "shard"
+    },
+    {
+      "status": "skipped",
+      "mutant": {
+        "id": "@ROOT@/src/calculator.py@1393:arith-op-swap:+->-",
+        "file": "@ROOT@/src/calculator.py",
+        "operator": "arith-op-swap",
+        "range": [
+          1393,
+          1394
+        ],
+        "original": "+",
+        "replacement": "-",
+        "line": 86,
+        "stmt_line": 86
+      },
+      "filter": "shard"
+    },
+    {
+      "status": "killed",
+      "mutant": {
+        "id": "@ROOT@/src/calculator.py@1386:arith-op-swap:+->-",
+        "file": "@ROOT@/src/calculator.py",
+        "operator": "arith-op-swap",
+        "range": [
+          1386,
+          1387
+        ],
+        "original": "+",
+        "replacement": "-",
+        "line": 86,
+        "stmt_line": 86
+      },
+      "killer": "tests/test_calculator.py::test_greet",
+      "duration_ms": 7,
+      "test_ms": 0
+    },
+    {
+      "status": "skipped",
+      "mutant": {
+        "id": "@ROOT@/src/calculator.py@1388:string-to-empty:\", \"->\"\"",
+        "file": "@ROOT@/src/calculator.py",
+        "operator": "string-to-empty",
+        "range": [
+          1388,
+          1392
+        ],
+        "original": "\", \"",
+        "replacement": "\"\"",
+        "line": 86,
+        "stmt_line": 86
+      },
+      "filter": "operator"
+    },
+    {
+      "status": "skipped",
+      "mutant": {
+        "id": "@ROOT@/src/calculator.py@1388:string-sentinel:\", \"->\"XX, XX\"",
+        "file": "@ROOT@/src/calculator.py",
+        "operator": "string-sentinel",
+        "range": [
+          1388,
+          1392
+        ],
+        "original": "\", \"",
+        "replacement": "\"XX, XX\"",
+        "line": 86,
+        "stmt_line": 86
+      },
+      "filter": "operator"
+    },
+    {
+      "status": "survived",
+      "mutant": {
+        "id": "@ROOT@/src/calculator.py@1441:return-value-to-none:b\"Bearer \"->None",
+        "file": "@ROOT@/src/calculator.py",
+        "operator": "return-value-to-none",
+        "range": [
+          1441,
+          1451
+        ],
+        "original": "b\"Bearer \"",
+        "replacement": "None",
+        "line": 90,
+        "stmt_line": 90
+      },
+      "duration_ms": 6,
+      "test_ms": 1
+    },
+    {
+      "status": "skipped",
+      "mutant": {
+        "id": "@ROOT@/src/calculator.py@1441:bytes-sentinel:b\"Bearer \"->b\"XXBearer XX\"",
+        "file": "@ROOT@/src/calculator.py",
+        "operator": "bytes-sentinel",
+        "range": [
+          1441,
+          1451
+        ],
+        "original": "b\"Bearer \"",
+        "replacement": "b\"XXBearer XX\"",
+        "line": 90,
+        "stmt_line": 90
+      },
+      "filter": "operator"
+    },
+    {
+      "status": "skipped",
+      "mutant": {
+        "id": "@ROOT@/src/calculator.py@1496:default-arg-to-none:False->None",
+        "file": "@ROOT@/src/calculator.py",
+        "operator": "default-arg-to-none",
+        "range": [
+          1496,
+          1501
+        ],
+        "original": "False",
+        "replacement": "None",
+        "line": 93,
+        "stmt_line": 93,
+        "body_line": 94
+      },
+      "filter": "operator"
+    },
+    {
+      "status": "skipped",
+      "mutant": {
+        "id": "@ROOT@/src/calculator.py@1518:default-arg-to-none:3->None",
+        "file": "@ROOT@/src/calculator.py",
+        "operator": "default-arg-to-none",
+        "range": [
+          1518,
+          1519
+        ],
+        "original": "3",
+        "replacement": "None",
+        "line": 93,
+        "stmt_line": 93,
+        "body_line": 94
+      },
+      "filter": "operator"
+    },
+    {
+      "status": "skipped",
+      "mutant": {
+        "id": "@ROOT@/src/calculator.py@1496:constant-replace:False->True",
+        "file": "@ROOT@/src/calculator.py",
+        "operator": "constant-replace",
+        "range": [
+          1496,
+          1501
+        ],
+        "original": "False",
+        "replacement": "True",
+        "line": 93,
+        "stmt_line": 93,
+        "body_line": 94
+      },
+      "filter": "operator"
+    },
+    {
+      "status": "skipped",
+      "mutant": {
+        "id": "@ROOT@/src/calculator.py@1518:number-shift:3->4",
+        "file": "@ROOT@/src/calculator.py",
+        "operator": "number-shift",
+        "range": [
+          1518,
+          1519
+        ],
+        "original": "3",
+        "replacement": "4",
+        "line": 93,
+        "stmt_line": 93,
+        "body_line": 94
+      },
+      "filter": "operator"
+    },
+    {
+      "status": "skipped",
+      "mutant": {
+        "id": "@ROOT@/src/calculator.py@1518:number-shift:3->2",
+        "file": "@ROOT@/src/calculator.py",
+        "operator": "number-shift",
+        "range": [
+          1518,
+          1519
+        ],
+        "original": "3",
+        "replacement": "2",
+        "line": 93,
+        "stmt_line": 93,
+        "body_line": 94
+      },
+      "filter": "operator"
+    },
+    {
+      "status": "skipped",
+      "mutant": {
+        "id": "@ROOT@/src/calculator.py@1518:number-to-zero:3->0",
+        "file": "@ROOT@/src/calculator.py",
+        "operator": "number-to-zero",
+        "range": [
+          1518,
+          1519
+        ],
+        "original": "3",
+        "replacement": "0",
+        "line": 93,
+        "stmt_line": 93,
+        "body_line": 94
+      },
+      "filter": "operator"
+    },
+    {
+      "status": "skipped",
+      "mutant": {
+        "id": "@ROOT@/src/calculator.py@1518:number-to-neg:3->-3",
+        "file": "@ROOT@/src/calculator.py",
+        "operator": "number-to-neg",
+        "range": [
+          1518,
+          1519
+        ],
+        "original": "3",
+        "replacement": "-3",
+        "line": 93,
+        "stmt_line": 93,
+        "body_line": 94
+      },
+      "filter": "operator"
+    },
+    {
+      "status": "skipped",
+      "mutant": {
+        "id": "@ROOT@/src/calculator.py@1541:return-value-to-none:{\"name\": name, \"debug\": debug, \"retries\": retries}->None",
+        "file": "@ROOT@/src/calculator.py",
+        "operator": "return-value-to-none",
+        "range": [
+          1541,
+          1591
+        ],
+        "original": "{\"name\": name, \"debug\": debug, \"retries\": retries}",
+        "replacement": "None",
+        "line": 94,
+        "stmt_line": 94
+      },
+      "filter": "shard"
+    },
+    {
+      "status": "skipped",
+      "mutant": {
+        "id": "@ROOT@/src/calculator.py@1542:dict-item-drop:\"name\": name, ->",
+        "file": "@ROOT@/src/calculator.py",
+        "operator": "dict-item-drop",
+        "range": [
+          1542,
+          1556
+        ],
+        "original": "\"name\": name, ",
+        "replacement": "",
+        "line": 94,
+        "stmt_line": 94
+      },
+      "filter": "operator"
+    },
+    {
+      "status": "skipped",
+      "mutant": {
+        "id": "@ROOT@/src/calculator.py@1554:dict-item-drop:, \"debug\": debug->",
+        "file": "@ROOT@/src/calculator.py",
+        "operator": "dict-item-drop",
+        "range": [
+          1554,
+          1570
+        ],
+        "original": ", \"debug\": debug",
+        "replacement": "",
+        "line": 94,
+        "stmt_line": 94
+      },
+      "filter": "operator"
+    },
+    {
+      "status": "skipped",
+      "mutant": {
+        "id": "@ROOT@/src/calculator.py@1570:dict-item-drop:, \"retries\": retries->",
+        "file": "@ROOT@/src/calculator.py",
+        "operator": "dict-item-drop",
+        "range": [
+          1570,
+          1590
+        ],
+        "original": ", \"retries\": retries",
+        "replacement": "",
+        "line": 94,
+        "stmt_line": 94
+      },
+      "filter": "operator"
+    },
+    {
+      "status": "skipped",
+      "mutant": {
+        "id": "@ROOT@/src/calculator.py@1542:string-to-empty:\"name\"->\"\"",
+        "file": "@ROOT@/src/calculator.py",
+        "operator": "string-to-empty",
+        "range": [
+          1542,
+          1548
+        ],
+        "original": "\"name\"",
+        "replacement": "\"\"",
+        "line": 94,
+        "stmt_line": 94
+      },
+      "filter": "operator"
+    },
+    {
+      "status": "skipped",
+      "mutant": {
+        "id": "@ROOT@/src/calculator.py@1542:string-sentinel:\"name\"->\"XXnameXX\"",
+        "file": "@ROOT@/src/calculator.py",
+        "operator": "string-sentinel",
+        "range": [
+          1542,
+          1548
+        ],
+        "original": "\"name\"",
+        "replacement": "\"XXnameXX\"",
+        "line": 94,
+        "stmt_line": 94
+      },
+      "filter": "operator"
+    },
+    {
+      "status": "skipped",
+      "mutant": {
+        "id": "@ROOT@/src/calculator.py@1556:string-to-empty:\"debug\"->\"\"",
+        "file": "@ROOT@/src/calculator.py",
+        "operator": "string-to-empty",
+        "range": [
+          1556,
+          1563
+        ],
+        "original": "\"debug\"",
+        "replacement": "\"\"",
+        "line": 94,
+        "stmt_line": 94
+      },
+      "filter": "operator"
+    },
+    {
+      "status": "skipped",
+      "mutant": {
+        "id": "@ROOT@/src/calculator.py@1556:string-sentinel:\"debug\"->\"XXdebugXX\"",
+        "file": "@ROOT@/src/calculator.py",
+        "operator": "string-sentinel",
+        "range": [
+          1556,
+          1563
+        ],
+        "original": "\"debug\"",
+        "replacement": "\"XXdebugXX\"",
+        "line": 94,
+        "stmt_line": 94
+      },
+      "filter": "operator"
+    },
+    {
+      "status": "skipped",
+      "mutant": {
+        "id": "@ROOT@/src/calculator.py@1572:string-to-empty:\"retries\"->\"\"",
+        "file": "@ROOT@/src/calculator.py",
+        "operator": "string-to-empty",
+        "range": [
+          1572,
+          1581
+        ],
+        "original": "\"retries\"",
+        "replacement": "\"\"",
+        "line": 94,
+        "stmt_line": 94
+      },
+      "filter": "operator"
+    },
+    {
+      "status": "skipped",
+      "mutant": {
+        "id": "@ROOT@/src/calculator.py@1572:string-sentinel:\"retries\"->\"XXretriesXX\"",
+        "file": "@ROOT@/src/calculator.py",
+        "operator": "string-sentinel",
+        "range": [
+          1572,
+          1581
+        ],
+        "original": "\"retries\"",
+        "replacement": "\"XXretriesXX\"",
+        "line": 94,
+        "stmt_line": 94
+      },
+      "filter": "operator"
+    },
+    {
+      "status": "survived",
+      "mutant": {
+        "id": "@ROOT@/src/calculator.py@1633:return-value-to-none:configure(\"api\", debug=True, retries=5)->None",
+        "file": "@ROOT@/src/calculator.py",
+        "operator": "return-value-to-none",
+        "range": [
+          1633,
+          1672
+        ],
+        "original": "configure(\"api\", debug=True, retries=5)",
+        "replacement": "None",
+        "line": 98,
+        "stmt_line": 98
+      },
+      "duration_ms": 7,
+      "test_ms": 0
+    },
+    {
+      "status": "skipped",
+      "mutant": {
+        "id": "@ROOT@/src/calculator.py@1648:keyword-arg-drop:, debug=True->",
+        "file": "@ROOT@/src/calculator.py",
+        "operator": "keyword-arg-drop",
+        "range": [
+          1648,
+          1660
+        ],
+        "original": ", debug=True",
+        "replacement": "",
+        "line": 98,
+        "stmt_line": 98
+      },
+      "filter": "operator"
+    },
+    {
+      "status": "skipped",
+      "mutant": {
+        "id": "@ROOT@/src/calculator.py@1656:arg-to-none:True->None",
+        "file": "@ROOT@/src/calculator.py",
+        "operator": "arg-to-none",
+        "range": [
+          1656,
+          1660
+        ],
+        "original": "True",
+        "replacement": "None",
+        "line": 98,
+        "stmt_line": 98
+      },
+      "filter": "operator"
+    },
+    {
+      "status": "skipped",
+      "mutant": {
+        "id": "@ROOT@/src/calculator.py@1660:keyword-arg-drop:, retries=5->",
+        "file": "@ROOT@/src/calculator.py",
+        "operator": "keyword-arg-drop",
+        "range": [
+          1660,
+          1671
+        ],
+        "original": ", retries=5",
+        "replacement": "",
+        "line": 98,
+        "stmt_line": 98
+      },
+      "filter": "operator"
+    },
+    {
+      "status": "skipped",
+      "mutant": {
+        "id": "@ROOT@/src/calculator.py@1670:arg-to-none:5->None",
+        "file": "@ROOT@/src/calculator.py",
+        "operator": "arg-to-none",
+        "range": [
+          1670,
+          1671
+        ],
+        "original": "5",
+        "replacement": "None",
+        "line": 98,
+        "stmt_line": 98
+      },
+      "filter": "operator"
+    },
+    {
+      "status": "skipped",
+      "mutant": {
+        "id": "@ROOT@/src/calculator.py@1643:arg-to-none:\"api\"->None",
+        "file": "@ROOT@/src/calculator.py",
+        "operator": "arg-to-none",
+        "range": [
+          1643,
+          1648
+        ],
+        "original": "\"api\"",
+        "replacement": "None",
+        "line": 98,
+        "stmt_line": 98
+      },
+      "filter": "operator"
+    },
+    {
+      "status": "skipped",
+      "mutant": {
+        "id": "@ROOT@/src/calculator.py@1643:string-to-empty:\"api\"->\"\"",
+        "file": "@ROOT@/src/calculator.py",
+        "operator": "string-to-empty",
+        "range": [
+          1643,
+          1648
+        ],
+        "original": "\"api\"",
+        "replacement": "\"\"",
+        "line": 98,
+        "stmt_line": 98
+      },
+      "filter": "operator"
+    },
+    {
+      "status": "skipped",
+      "mutant": {
+        "id": "@ROOT@/src/calculator.py@1643:string-sentinel:\"api\"->\"XXapiXX\"",
+        "file": "@ROOT@/src/calculator.py",
+        "operator": "string-sentinel",
+        "range": [
+          1643,
+          1648
+        ],
+        "original": "\"api\"",
+        "replacement": "\"XXapiXX\"",
+        "line": 98,
+        "stmt_line": 98
+      },
+      "filter": "operator"
+    },
+    {
+      "status": "skipped",
+      "mutant": {
+        "id": "@ROOT@/src/calculator.py@1656:constant-replace:True->False",
+        "file": "@ROOT@/src/calculator.py",
+        "operator": "constant-replace",
+        "range": [
+          1656,
+          1660
+        ],
+        "original": "True",
+        "replacement": "False",
+        "line": 98,
+        "stmt_line": 98
+      },
+      "filter": "operator"
+    },
+    {
+      "status": "skipped",
+      "mutant": {
+        "id": "@ROOT@/src/calculator.py@1670:number-shift:5->6",
+        "file": "@ROOT@/src/calculator.py",
+        "operator": "number-shift",
+        "range": [
+          1670,
+          1671
+        ],
+        "original": "5",
+        "replacement": "6",
+        "line": 98,
+        "stmt_line": 98
+      },
+      "filter": "operator"
+    },
+    {
+      "status": "skipped",
+      "mutant": {
+        "id": "@ROOT@/src/calculator.py@1670:number-shift:5->4",
+        "file": "@ROOT@/src/calculator.py",
+        "operator": "number-shift",
+        "range": [
+          1670,
+          1671
+        ],
+        "original": "5",
+        "replacement": "4",
+        "line": 98,
+        "stmt_line": 98
+      },
+      "filter": "operator"
+    },
+    {
+      "status": "skipped",
+      "mutant": {
+        "id": "@ROOT@/src/calculator.py@1670:number-to-zero:5->0",
+        "file": "@ROOT@/src/calculator.py",
+        "operator": "number-to-zero",
+        "range": [
+          1670,
+          1671
+        ],
+        "original": "5",
+        "replacement": "0",
+        "line": 98,
+        "stmt_line": 98
+      },
+      "filter": "operator"
+    },
+    {
+      "status": "skipped",
+      "mutant": {
+        "id": "@ROOT@/src/calculator.py@1670:number-to-neg:5->-5",
+        "file": "@ROOT@/src/calculator.py",
+        "operator": "number-to-neg",
+        "range": [
+          1670,
+          1671
+        ],
+        "original": "5",
+        "replacement": "-5",
+        "line": 98,
+        "stmt_line": 98
+      },
+      "filter": "operator"
+    }
+  ]
+}

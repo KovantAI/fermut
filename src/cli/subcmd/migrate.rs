@@ -217,7 +217,94 @@ fn translate_mutmut(project_root: &Path, explicit: Option<&Path>) -> Result<Tran
         translate_mutmut_key(key, value, &mut out);
     }
     normalize_excludes_against_source_root(&mut out);
+    out.notes.push(
+        "comparing against mutmut's numbers? run the first fermut pass with `--parity` (or `parity = true`): it adds operators covering ~99% of the lines mutmut mutates.".into(),
+    );
+    scan_mutmut_ci(project_root, &mut out.notes);
     Ok(out)
+}
+
+/// mutmut CLI invocations → fermut. First match wins, so subcommands
+/// precede bare `mutmut`. Mirrors the CLI table in `migrate-from-mutmut.md`.
+const MUTMUT_CI_TRANSLATIONS: &[(&str, &str)] = &[
+    (
+        "export-cicd-stats",
+        "`fermut run --json out.json`; read `.summary` (jq recipe in the migrate guide)",
+    ),
+    (
+        "mutmut-cicd-stats.json",
+        "read `.summary` of `fermut run --json out.json` (jq recipe in the migrate guide)",
+    ),
+    ("print-time-estimates", "`fermut list` (no time estimate)"),
+    ("tests-for-mutant", "`fermut explain <id>`"),
+    ("results", "`fermut results`"),
+    ("browse", "`fermut show` or `fermut dashboard`"),
+    ("apply", "no equivalent: `fermut show <id>` prints the diff"),
+    ("show", "`fermut show <id>`"),
+    ("badge", "`fermut badge`"),
+    ("html", "`fermut run --html out.html`"),
+    ("junitxml", "`fermut run --junit out.xml`"),
+    (
+        "--max-children",
+        "`fermut run --jobs N` (`--max-children` → `--jobs`)",
+    ),
+    (
+        "run",
+        "`fermut run` (`--shard i/n` to split across CI jobs)",
+    ),
+    (
+        "mutmut",
+        "mutmut reference: see the migrate guide's CLI table",
+    ),
+];
+
+/// Report (never rewrite) lines in CI/automation files that still call
+/// mutmut or ignore its `mutants/` dir, each with its fermut translation.
+fn scan_mutmut_ci(project_root: &Path, notes: &mut Vec<String>) {
+    let mut files: Vec<PathBuf> = [
+        "tox.ini",
+        "noxfile.py",
+        "Makefile",
+        ".pre-commit-config.yaml",
+        ".gitlab-ci.yml",
+        ".gitignore",
+    ]
+    .iter()
+    .map(|f| project_root.join(f))
+    .collect();
+    if let Ok(rd) = fs::read_dir(project_root.join(".github/workflows")) {
+        let mut wf: Vec<PathBuf> = rd
+            .filter_map(|e| e.ok().map(|e| e.path()))
+            .filter(|p| matches!(p.extension().and_then(OsStr::to_str), Some("yml" | "yaml")))
+            .collect();
+        wf.sort();
+        files.extend(wf);
+    }
+    for path in files {
+        let Ok(text) = fs::read_to_string(&path) else {
+            continue;
+        };
+        let rel = path.strip_prefix(project_root).unwrap_or(&path).display();
+        let gitignore = path.file_name() == Some(OsStr::new(".gitignore"));
+        for (i, line) in text.lines().enumerate() {
+            let t = line.trim();
+            let hint = if gitignore {
+                matches!(t, "mutants" | "mutants/" | "/mutants" | "/mutants/").then_some(
+                    "fermut writes to `.fermut/`; ignore that instead of (or beside) `mutants/`",
+                )
+            } else if t.contains("mutmut") {
+                MUTMUT_CI_TRANSLATIONS
+                    .iter()
+                    .find(|(needle, _)| t.contains(needle))
+                    .map(|(_, to)| *to)
+            } else {
+                None
+            };
+            if let Some(hint) = hint {
+                notes.push(format!("{rel}:{}: `{t}` → {hint}", i + 1));
+            }
+        }
+    }
 }
 
 /// mutmut config can live in three places:
@@ -370,6 +457,20 @@ fn translate_mutmut_key(key: &str, raw: &str, out: &mut Translation) {
         "simple_output" => out.unmapped.push((
             key.into(),
             "use `--format json` for machine output, or default human output.".into(),
+        )),
+        "timeout_multiplier" | "timeout_constant" => out.unmapped.push((
+            key.into(),
+            format!(
+                "value was `{raw}`. mutmut times each mutant out at (its tests' estimated time + timeout_constant) × timeout_multiplier; fermut uses whole-baseline × `timeout_factor` + 5 s (default factor 3). Not translated: set `timeout_factor` only if the default times out too early or late."
+            ),
+        )),
+        "max_stack_depth" => out.unmapped.push((
+            key.into(),
+            "no equivalent: fermut selects tests per mutated line from coverage, not by call-stack depth. Drop this key.".into(),
+        )),
+        "debug" | "use_setproctitle" => out.unmapped.push((
+            key.into(),
+            "mutmut process/log setting; no fermut equivalent. Drop this key.".into(),
         )),
         "mypy" | "type_check_command" => out.unmapped.push((
             key.into(),
@@ -1206,6 +1307,49 @@ y = 2
         assert!(keys.contains(&"dict_synonyms"));
         assert!(keys.contains(&"pre_mutation"));
         assert!(keys.contains(&"nonsense_key"));
+    }
+
+    #[test]
+    fn mutmut_3_runtime_keys_surface_specific_reasons_not_unknown() {
+        let mut tx = Translation::default();
+        for k in [
+            "timeout_multiplier",
+            "timeout_constant",
+            "max_stack_depth",
+            "debug",
+            "use_setproctitle",
+        ] {
+            translate_mutmut_key(k, "1", &mut tx);
+        }
+        assert_eq!(tx.unmapped.len(), 5);
+        assert!(tx.unmapped.iter().all(|(_, why)| !why.contains("unknown")));
+        assert!(tx.unmapped[0].1.contains("timeout_factor"));
+        assert!(tx.config.is_empty(), "notes only, no config written");
+    }
+
+    #[test]
+    fn mutmut_ci_scan_reports_translations_without_rewriting() {
+        let tmp = tempdir().unwrap();
+        let wf = tmp.path().join(".github/workflows");
+        fs::create_dir_all(&wf).unwrap();
+        let ci = "steps:\n  - run: mutmut run --max-children 4\n  - run: mutmut export-cicd-stats\n  - run: jq .survived mutants/mutmut-cicd-stats.json\n  - run: echo ok\n";
+        fs::write(wf.join("ci.yml"), ci).unwrap();
+        fs::write(wf.join("notes.txt"), "mutmut run\n").unwrap();
+        fs::write(tmp.path().join(".gitignore"), "mutants/\nmutmut.log\n").unwrap();
+        fs::write(
+            tmp.path().join("Makefile"),
+            "mut:\n\tuv run mutmut results\n",
+        )
+        .unwrap();
+        let mut notes = Vec::new();
+        scan_mutmut_ci(tmp.path(), &mut notes);
+        assert_eq!(notes.len(), 5, "{notes:#?}");
+        assert!(notes[0].starts_with("Makefile:2:") && notes[0].contains("fermut results"));
+        assert!(notes[1].starts_with(".gitignore:1:") && notes[1].contains(".fermut/"));
+        assert!(notes[2].contains("ci.yml:2:") && notes[2].contains("--jobs"));
+        assert!(notes[3].contains("ci.yml:3:") && notes[3].contains(".summary"));
+        assert!(notes[4].contains("ci.yml:4:") && notes[4].contains(".summary"));
+        assert_eq!(fs::read_to_string(wf.join("ci.yml")).unwrap(), ci);
     }
 
     #[test]

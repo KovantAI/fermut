@@ -136,15 +136,16 @@ fn render_md(o: &Output, shared: &HashSet<String>) -> String {
     let root = o.schema.as_object().expect("root schema is an object");
     render_object(&mut s, "##", o.title, o.source, root);
     if let Some(Value::Object(defs)) = root.get("definitions") {
-        for (name, sch) in sorted(defs) {
-            if let Value::Object(obj) = sch {
-                let heading = if shared.contains(name) {
-                    format!("{name} ({})", o.title)
-                } else {
-                    name.clone()
-                };
-                render_object(&mut s, "###", &heading, "", obj);
-            }
+        let objects = sorted(defs)
+            .into_iter()
+            .filter_map(|(name, sch)| Some((name, sch.as_object()?)));
+        for (name, obj) in objects {
+            let heading = if shared.contains(name) {
+                format!("{name} ({})", o.title)
+            } else {
+                name.clone()
+            };
+            render_object(&mut s, "###", &heading, "", obj);
         }
     }
     let trimmed = s.trim_end().len();
@@ -375,30 +376,35 @@ fn generated_schemas_match_committed() {
     );
 }
 
-/// Every published field explains itself, in words for a JSON reader: no
-/// empty Description cell, and no rustdoc link syntax leaking through.
+/// A rendered markdown line a JSON reader can't use: a table row with an
+/// empty Description cell, or rustdoc link syntax leaking through.
+fn badly_documented(line: &str) -> bool {
+    let undocumented = line.starts_with("| `") && line.trim_end().ends_with("|  |");
+    undocumented
+        || ["crate::", "Self::", "`]", "](Self", "](crate"]
+            .iter()
+            .any(|p| line.contains(p))
+}
+
+/// Every published field explains itself, in words for a JSON reader.
 #[test]
 fn every_schema_field_has_a_user_facing_description() {
-    let mut bad = Vec::new();
-    for f in generated_files()
+    let files = generated_files();
+    let bad: Vec<_> = files
         .iter()
         .filter(|f| f.rel_path.ends_with(".md"))
-    {
-        for line in f.contents.lines() {
-            let undocumented = line.starts_with("| `") && line.trim_end().ends_with("|  |");
-            let rustdoc = ["crate::", "Self::", "`]", "](Self", "](crate"]
-                .iter()
-                .any(|p| line.contains(p));
-            if undocumented || rustdoc {
-                bad.push(format!("{}: {line}", f.rel_path));
-            }
-        }
-    }
-    assert!(
-        bad.is_empty(),
-        "fix these `///` doc comments:\n{}",
-        bad.join("\n")
-    );
+        .flat_map(|f| f.contents.lines().map(move |l| (&f.rel_path, l)))
+        .filter(|(_, l)| badly_documented(l))
+        .collect();
+    assert!(bad.is_empty(), "fix these `///` doc comments: {bad:#?}");
+}
+
+#[test]
+fn badly_documented_flags_blank_descriptions_and_rustdoc_links() {
+    assert!(badly_documented("| `x` | integer | no |  |"));
+    assert!(badly_documented("| `x` | integer | no | See [`Foo`]. |"));
+    assert!(badly_documented("Uses crate::report."));
+    assert!(!badly_documented("| `x` | integer | no | X. |"));
 }
 
 #[test]
@@ -488,6 +494,12 @@ fn type_label_covers_every_schema_shape() {
     );
     assert_eq!(label(json!({"type": "object"})), "object");
     assert_eq!(label(json!({})), "object");
+    assert_eq!(label(json!({"anyOf": []})), "object");
+    assert_eq!(
+        label(json!({"additionalProperties": {"type": "integer"}})),
+        "object of integer"
+    );
+    assert_eq!(label(json!({"type": "array", "items": []})), "array");
 }
 
 #[test]
@@ -523,6 +535,15 @@ fn render_object_lists_enums_and_splits_tagged_variants() {
         "{s}"
     );
     assert!(s.contains("| `x` | integer | no | X. |"), "{s}");
+
+    let mut s = String::new();
+    let untagged = json!({"oneOf": [{"type": "object"}]});
+    render_object(&mut s, "###", "Odd", "", &obj(untagged));
+    assert_eq!(s, "### Odd\n\n", "untagged variants are skipped");
+
+    let mut s = String::new();
+    render_object(&mut s, "###", "Bare", "", &obj(json!({"type": "object"})));
+    assert_eq!(s, "### Bare\n\n", "no properties, no table");
 }
 
 #[test]

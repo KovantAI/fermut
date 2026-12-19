@@ -50,6 +50,9 @@ pub struct Config {
     pub operator_profile: OperatorProfile,
     pub ops_allow: Option<HashSet<Operator>>,
     pub ops_deny: HashSet<Operator>,
+    /// `[[overrides]]`: per-path operator settings that replace the three
+    /// above for the files they match.
+    pub overrides: PathOverrides,
     pub diff_base: Option<String>,
     pub since: Option<String>,
     pub coverage_path: Option<PathBuf>,
@@ -393,6 +396,37 @@ pub fn default_tests_dir(source_root: &Path) -> PathBuf {
         .map(|root| root.join("tests"))
         .filter(|t| t.is_dir())
         .unwrap_or(near)
+}
+
+/// One resolved `[[overrides]]` entry: the full operator settings for files
+/// its `paths` match. Keys the entry left out hold the global value, so the
+/// first matching entry decides alone.
+#[derive(Debug, Clone)]
+pub struct PathOverride {
+    pub paths: Vec<String>,
+    pub globs: globset::GlobSet,
+    pub operator_profile: OperatorProfile,
+    pub ops_allow: Option<HashSet<Operator>>,
+    pub ops_deny: HashSet<Operator>,
+}
+
+/// The `[[overrides]]` entries, in file order, and the roots their globs are
+/// relative to (the config's directory and the configured `source_root`).
+#[derive(Debug, Clone, Default)]
+pub struct PathOverrides {
+    pub roots: Vec<PathBuf>,
+    pub entries: Vec<PathOverride>,
+}
+
+impl PathOverrides {
+    /// The first entry matching `file` (absolute), if any.
+    pub fn get(&self, file: &Path) -> Option<&PathOverride> {
+        self.entries.iter().find(|o| {
+            self.roots
+                .iter()
+                .any(|r| file.strip_prefix(r).is_ok_and(|rel| o.globs.is_match(rel)))
+        })
+    }
 }
 
 impl Config {

@@ -81,6 +81,7 @@ TOML primitives: `string`, `bool`, `int`, `float`, `array<string>`.
 | `max_time`         | `int`           | unset (whole catalogue)                         | Wall-clock ceiling (seconds) on the testing phase. Mutants are evaluated highest-value first (covered before uncovered); once the deadline passes, mutants that would still have run are recorded as `skipped`/`time-budget` and excluded from the score (shard- and coverage-skipped mutants keep those filters). Bounds the testing phase only — not baseline, generation, or the `ty` pre-filter. CLI `--max-time` overrides. See [Time-boxed runs](cli/run.md#time-boxed-runs-max-time). |
 | `timeout_factor`   | `float`         | `3.0` (`0` = flat `timeout`)                    | Per-mutant timeout of `timeout_factor × baseline wall + 5 s`, capped at `timeout` when set (flag or config), else at `baseline_timeout`. At least 2, or 0 to turn it off. Needs the baseline run, or with it skipped `--baseline-secs` / `FERMUT_BASELINE_SECS` (which `pytest --fermut` sets). CLI `--timeout-factor` overrides. See [Timeout budgets](cli/run.md#timeout-budgets). |
 | `max_memory`       | `string`        | auto                                            | Per-mutant memory cap, e.g. `"4G"`, `"512M"`; `"0"` = off. Unset = 4 × the baseline's peak memory, at least 2 GiB; off when no baseline ran. Linux, macOS and Windows. CLI `--max-memory` / `--no-max-memory` override. See [Memory cap](cli/run.md#memory-cap). |
+| `overrides`        | `array<table>`  | `[]`                                            | Per-path `operators` / `ops` / `skip_ops`. See [Per-path overrides](#per-path-overrides). |
 
 ## Examples
 
@@ -130,6 +131,31 @@ ops = ["arith-op-swap", "compare-op-swap", "boundary-shift", "ror-equality", "ro
 diff_only = "main"
 coverage = ".coverage"
 ```
+
+### Per-path overrides
+
+Give a subtree its own operator settings in one run with `[[overrides]]`
+(`[[tool.fermut.overrides]]` in `pyproject.toml`):
+
+```toml
+operators = "full"
+
+[[overrides]]
+paths = ["src/legacy/**", "src/generated/**"]
+operators = "minimal"
+skip_ops = ["number-shift"]
+```
+
+- `paths` (required): globs, written like `exclude` — relative to the
+  project root or to `source_root`.
+- `operators`, `ops`, `skip_ops`: replace the global value for matching
+  files. A key left out keeps the global value. No other keys are accepted.
+- The first entry whose `paths` match a file decides it; later entries are
+  not merged in.
+- A CLI flag (`--operators`, `--ops`, `--skip-ops`) beats every entry for
+  its key.
+- Overrides are part of the config hash, so adding one shows in `trend` as
+  a config change, not a score move.
 
 ### Per-profile starter configs
 

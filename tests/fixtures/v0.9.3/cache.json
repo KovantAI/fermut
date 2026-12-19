@@ -1,0 +1,947 @@
+{
+  "entries": {
+    "src/calculator.py::in_range@62:compare-op-swap:<=->>=": {
+      "file_hash": "c68b88078f89dd04c1d03899339d57c2df680fdd6709b01b981d16b04b503119",
+      "scope": "1e3b5f509da571892586f0f19cf67bc1231ebfdc9cd2b05ea7dc89e99f56cdce",
+      "outcome": {
+        "status": "killed",
+        "mutant": {
+          "id": "@ROOT@/src/calculator.py@216:compare-op-swap:<=->>=",
+          "file": "@ROOT@/src/calculator.py",
+          "operator": "compare-op-swap",
+          "range": [
+            216,
+            218
+          ],
+          "original": "<=",
+          "replacement": ">=",
+          "line": 14,
+          "stmt_line": 14
+        },
+        "killer": "tests/test_calculator.py::test_in_range",
+        "duration_ms": 5,
+        "test_ms": 0
+      },
+      "equiv_checked": true
+    },
+    "src/calculator.py::trace@60:return-value-to-none:fn(*args, **kw)->None": {
+      "file_hash": "c68b88078f89dd04c1d03899339d57c2df680fdd6709b01b981d16b04b503119",
+      "scope": "1e3b5f509da571892586f0f19cf67bc1231ebfdc9cd2b05ea7dc89e99f56cdce",
+      "outcome": {
+        "status": "killed",
+        "mutant": {
+          "id": "@ROOT@/src/calculator.py@598:return-value-to-none:fn(*args, **kw)->None",
+          "file": "@ROOT@/src/calculator.py",
+          "operator": "return-value-to-none",
+          "range": [
+            598,
+            613
+          ],
+          "original": "fn(*args, **kw)",
+          "replacement": "None",
+          "line": 38,
+          "stmt_line": 38
+        },
+        "killer": "tests/test_calculator.py::test_negate",
+        "duration_ms": 5,
+        "test_ms": 1
+      },
+      "equiv_checked": true
+    },
+    "src/calculator.py::is_none_or_member@78:compare-op-swap:in->not in": {
+      "file_hash": "c68b88078f89dd04c1d03899339d57c2df680fdd6709b01b981d16b04b503119",
+      "scope": "1e3b5f509da571892586f0f19cf67bc1231ebfdc9cd2b05ea7dc89e99f56cdce",
+      "outcome": {
+        "status": "killed",
+        "mutant": {
+          "id": "@ROOT@/src/calculator.py@527:compare-op-swap:in->not in",
+          "file": "@ROOT@/src/calculator.py",
+          "operator": "compare-op-swap",
+          "range": [
+            527,
+            529
+          ],
+          "original": "in",
+          "replacement": "not in",
+          "line": 33,
+          "stmt_line": 33
+        },
+        "killer": "tests/test_calculator.py::test_is_none_or_member",
+        "duration_ms": 6,
+        "test_ms": 0
+      },
+      "equiv_checked": true
+    },
+    "src/calculator.py::in_range@59:return-value-to-none:lo <= x <= hi->None": {
+      "file_hash": "c68b88078f89dd04c1d03899339d57c2df680fdd6709b01b981d16b04b503119",
+      "scope": "1e3b5f509da571892586f0f19cf67bc1231ebfdc9cd2b05ea7dc89e99f56cdce",
+      "outcome": {
+        "status": "killed",
+        "mutant": {
+          "id": "@ROOT@/src/calculator.py@213:return-value-to-none:lo <= x <= hi->None",
+          "file": "@ROOT@/src/calculator.py",
+          "operator": "return-value-to-none",
+          "range": [
+            213,
+            226
+          ],
+          "original": "lo <= x <= hi",
+          "replacement": "None",
+          "line": 14,
+          "stmt_line": 14
+        },
+        "killer": "tests/test_calculator.py::test_in_range",
+        "duration_ms": 5,
+        "test_ms": 0
+      },
+      "equiv_checked": true
+    },
+    "src/calculator.py::safe_div@61:return-value-to-none:a // b->None": {
+      "file_hash": "c68b88078f89dd04c1d03899339d57c2df680fdd6709b01b981d16b04b503119",
+      "scope": "1e3b5f509da571892586f0f19cf67bc1231ebfdc9cd2b05ea7dc89e99f56cdce",
+      "outcome": {
+        "status": "killed",
+        "mutant": {
+          "id": "@ROOT@/src/calculator.py@1028:return-value-to-none:a // b->None",
+          "file": "@ROOT@/src/calculator.py",
+          "operator": "return-value-to-none",
+          "range": [
+            1028,
+            1034
+          ],
+          "original": "a // b",
+          "replacement": "None",
+          "line": 67,
+          "stmt_line": 67
+        },
+        "killer": "tests/test_calculator.py::test_safe_div",
+        "duration_ms": 6,
+        "test_ms": 1
+      },
+      "equiv_checked": true
+    },
+    "src/calculator.py::trim@64:return-value-to-none:items[:n]->None": {
+      "file_hash": "c68b88078f89dd04c1d03899339d57c2df680fdd6709b01b981d16b04b503119",
+      "scope": "1e3b5f509da571892586f0f19cf67bc1231ebfdc9cd2b05ea7dc89e99f56cdce",
+      "outcome": {
+        "status": "killed",
+        "mutant": {
+          "id": "@ROOT@/src/calculator.py@750:return-value-to-none:items[:n]->None",
+          "file": "@ROOT@/src/calculator.py",
+          "operator": "return-value-to-none",
+          "range": [
+            750,
+            759
+          ],
+          "original": "items[:n]",
+          "replacement": "None",
+          "line": 49,
+          "stmt_line": 49
+        },
+        "killer": "tests/test_calculator.py::test_trim",
+        "duration_ms": 117,
+        "test_ms": 0
+      },
+      "equiv_checked": true
+    },
+    "src/calculator.py::add@43:return-value-to-none:a + b->None": {
+      "file_hash": "c68b88078f89dd04c1d03899339d57c2df680fdd6709b01b981d16b04b503119",
+      "scope": "1e3b5f509da571892586f0f19cf67bc1231ebfdc9cd2b05ea7dc89e99f56cdce",
+      "outcome": {
+        "status": "killed",
+        "mutant": {
+          "id": "@ROOT@/src/calculator.py@43:return-value-to-none:a + b->None",
+          "file": "@ROOT@/src/calculator.py",
+          "operator": "return-value-to-none",
+          "range": [
+            43,
+            48
+          ],
+          "original": "a + b",
+          "replacement": "None",
+          "line": 2,
+          "stmt_line": 2
+        },
+        "killer": "tests/test_calculator.py::test_add",
+        "duration_ms": 117,
+        "test_ms": 0
+      },
+      "equiv_checked": true
+    },
+    "src/calculator.py::safe_div@63:arith-op-swap://->/": {
+      "file_hash": "c68b88078f89dd04c1d03899339d57c2df680fdd6709b01b981d16b04b503119",
+      "scope": "1e3b5f509da571892586f0f19cf67bc1231ebfdc9cd2b05ea7dc89e99f56cdce",
+      "outcome": {
+        "status": "survived",
+        "mutant": {
+          "id": "@ROOT@/src/calculator.py@1030:arith-op-swap://->/",
+          "file": "@ROOT@/src/calculator.py",
+          "operator": "arith-op-swap",
+          "range": [
+            1030,
+            1032
+          ],
+          "original": "//",
+          "replacement": "/",
+          "line": 67,
+          "stmt_line": 67
+        },
+        "duration_ms": 128,
+        "test_ms": 0
+      },
+      "equiv_checked": true
+    },
+    "src/calculator.py::trace@88:return-value-to-none:wrapper->None": {
+      "file_hash": "c68b88078f89dd04c1d03899339d57c2df680fdd6709b01b981d16b04b503119",
+      "scope": "1e3b5f509da571892586f0f19cf67bc1231ebfdc9cd2b05ea7dc89e99f56cdce",
+      "outcome": {
+        "status": "killed",
+        "mutant": {
+          "id": "@ROOT@/src/calculator.py@626:return-value-to-none:wrapper->None",
+          "file": "@ROOT@/src/calculator.py",
+          "operator": "return-value-to-none",
+          "range": [
+            626,
+            633
+          ],
+          "original": "wrapper",
+          "replacement": "None",
+          "line": 40,
+          "stmt_line": 40
+        },
+        "killer": "tests/test_calculator.py::test_negate",
+        "duration_ms": 120,
+        "test_ms": 0
+      },
+      "equiv_checked": true
+    },
+    "src/calculator.py::is_positive@44:return-value-to-none:x > 0->None": {
+      "file_hash": "c68b88078f89dd04c1d03899339d57c2df680fdd6709b01b981d16b04b503119",
+      "scope": "1e3b5f509da571892586f0f19cf67bc1231ebfdc9cd2b05ea7dc89e99f56cdce",
+      "outcome": {
+        "status": "killed",
+        "mutant": {
+          "id": "@ROOT@/src/calculator.py@146:return-value-to-none:x > 0->None",
+          "file": "@ROOT@/src/calculator.py",
+          "operator": "return-value-to-none",
+          "range": [
+            146,
+            151
+          ],
+          "original": "x > 0",
+          "replacement": "None",
+          "line": 10,
+          "stmt_line": 10
+        },
+        "killer": "tests/test_calculator.py::test_is_positive",
+        "duration_ms": 10,
+        "test_ms": 0
+      },
+      "equiv_checked": true
+    },
+    "src/calculator.py::squared_lambda@50:arith-op-swap:*->/": {
+      "file_hash": "c68b88078f89dd04c1d03899339d57c2df680fdd6709b01b981d16b04b503119",
+      "scope": "1e3b5f509da571892586f0f19cf67bc1231ebfdc9cd2b05ea7dc89e99f56cdce",
+      "outcome": {
+        "status": "killed",
+        "mutant": {
+          "id": "@ROOT@/src/calculator.py@944:arith-op-swap:*->/",
+          "file": "@ROOT@/src/calculator.py",
+          "operator": "arith-op-swap",
+          "range": [
+            944,
+            945
+          ],
+          "original": "*",
+          "replacement": "/",
+          "line": 61,
+          "stmt_line": 61
+        },
+        "killer": "tests/test_calculator.py::test_squared_lambda",
+        "duration_ms": 117,
+        "test_ms": 0
+      },
+      "equiv_checked": true
+    },
+    "src/calculator.py::absval@70:return-value-to-none:x->None": {
+      "file_hash": "c68b88078f89dd04c1d03899339d57c2df680fdd6709b01b981d16b04b503119",
+      "scope": "1e3b5f509da571892586f0f19cf67bc1231ebfdc9cd2b05ea7dc89e99f56cdce",
+      "outcome": {
+        "status": "killed",
+        "mutant": {
+          "id": "@ROOT@/src/calculator.py@299:return-value-to-none:x->None",
+          "file": "@ROOT@/src/calculator.py",
+          "operator": "return-value-to-none",
+          "range": [
+            299,
+            300
+          ],
+          "original": "x",
+          "replacement": "None",
+          "line": 20,
+          "stmt_line": 20
+        },
+        "killer": "tests/test_calculator.py::test_absval",
+        "duration_ms": 5,
+        "test_ms": 0
+      },
+      "equiv_checked": true
+    },
+    "src/calculator.py::sub@43:return-value-to-none:a - b->None": {
+      "file_hash": "c68b88078f89dd04c1d03899339d57c2df680fdd6709b01b981d16b04b503119",
+      "scope": "1e3b5f509da571892586f0f19cf67bc1231ebfdc9cd2b05ea7dc89e99f56cdce",
+      "outcome": {
+        "status": "killed",
+        "mutant": {
+          "id": "@ROOT@/src/calculator.py@94:return-value-to-none:a - b->None",
+          "file": "@ROOT@/src/calculator.py",
+          "operator": "return-value-to-none",
+          "range": [
+            94,
+            99
+          ],
+          "original": "a - b",
+          "replacement": "None",
+          "line": 6,
+          "stmt_line": 6
+        },
+        "killer": "tests/test_calculator.py::test_sub",
+        "duration_ms": 5,
+        "test_ms": 1
+      },
+      "equiv_checked": true
+    },
+    "src/calculator.py::absval@56:return-value-to-none:-x->None": {
+      "file_hash": "c68b88078f89dd04c1d03899339d57c2df680fdd6709b01b981d16b04b503119",
+      "scope": "1e3b5f509da571892586f0f19cf67bc1231ebfdc9cd2b05ea7dc89e99f56cdce",
+      "outcome": {
+        "status": "killed",
+        "mutant": {
+          "id": "@ROOT@/src/calculator.py@285:return-value-to-none:-x->None",
+          "file": "@ROOT@/src/calculator.py",
+          "operator": "return-value-to-none",
+          "range": [
+            285,
+            287
+          ],
+          "original": "-x",
+          "replacement": "None",
+          "line": 19,
+          "stmt_line": 19
+        },
+        "killer": "tests/test_calculator.py::test_absval",
+        "duration_ms": 6,
+        "test_ms": 1
+      },
+      "equiv_checked": true
+    },
+    "src/calculator.py::is_none_or_member@65:compare-op-swap:is->is not": {
+      "file_hash": "c68b88078f89dd04c1d03899339d57c2df680fdd6709b01b981d16b04b503119",
+      "scope": "1e3b5f509da571892586f0f19cf67bc1231ebfdc9cd2b05ea7dc89e99f56cdce",
+      "outcome": {
+        "status": "killed",
+        "mutant": {
+          "id": "@ROOT@/src/calculator.py@514:compare-op-swap:is->is not",
+          "file": "@ROOT@/src/calculator.py",
+          "operator": "compare-op-swap",
+          "range": [
+            514,
+            516
+          ],
+          "original": "is",
+          "replacement": "is not",
+          "line": 33,
+          "stmt_line": 33
+        },
+        "killer": "tests/test_calculator.py::test_is_none_or_member",
+        "duration_ms": 5,
+        "test_ms": 0
+      },
+      "equiv_checked": true
+    },
+    "src/calculator.py::squared_lambda@65:return-value-to-none:sq(3)->None": {
+      "file_hash": "c68b88078f89dd04c1d03899339d57c2df680fdd6709b01b981d16b04b503119",
+      "scope": "1e3b5f509da571892586f0f19cf67bc1231ebfdc9cd2b05ea7dc89e99f56cdce",
+      "outcome": {
+        "status": "killed",
+        "mutant": {
+          "id": "@ROOT@/src/calculator.py@959:return-value-to-none:sq(3)->None",
+          "file": "@ROOT@/src/calculator.py",
+          "operator": "return-value-to-none",
+          "range": [
+            959,
+            964
+          ],
+          "original": "sq(3)",
+          "replacement": "None",
+          "line": 62,
+          "stmt_line": 62
+        },
+        "killer": "tests/test_calculator.py::test_squared_lambda",
+        "duration_ms": 120,
+        "test_ms": 0
+      },
+      "equiv_checked": true
+    },
+    "src/calculator.py::first_neg@73:boundary-shift:<-><=": {
+      "file_hash": "c68b88078f89dd04c1d03899339d57c2df680fdd6709b01b981d16b04b503119",
+      "scope": "1e3b5f509da571892586f0f19cf67bc1231ebfdc9cd2b05ea7dc89e99f56cdce",
+      "outcome": {
+        "status": "survived",
+        "mutant": {
+          "id": "@ROOT@/src/calculator.py@835:boundary-shift:<-><=",
+          "file": "@ROOT@/src/calculator.py",
+          "operator": "boundary-shift",
+          "range": [
+            835,
+            836
+          ],
+          "original": "<",
+          "replacement": "<=",
+          "line": 54,
+          "stmt_line": 54,
+          "site": {
+            "start": 833,
+            "mask": 2,
+            "minimal": true
+          }
+        },
+        "duration_ms": 118,
+        "test_ms": 0
+      },
+      "equiv_checked": true
+    },
+    "src/calculator.py::greet@120:arith-op-swap:+->-": {
+      "file_hash": "c68b88078f89dd04c1d03899339d57c2df680fdd6709b01b981d16b04b503119",
+      "scope": "1e3b5f509da571892586f0f19cf67bc1231ebfdc9cd2b05ea7dc89e99f56cdce",
+      "outcome": {
+        "status": "killed",
+        "mutant": {
+          "id": "@ROOT@/src/calculator.py@1386:arith-op-swap:+->-",
+          "file": "@ROOT@/src/calculator.py",
+          "operator": "arith-op-swap",
+          "range": [
+            1386,
+            1387
+          ],
+          "original": "+",
+          "replacement": "-",
+          "line": 86,
+          "stmt_line": 86
+        },
+        "killer": "tests/test_calculator.py::test_greet",
+        "duration_ms": 7,
+        "test_ms": 0
+      },
+      "equiv_checked": true
+    },
+    "src/calculator.py::is_none_or_member@63:return-value-to-none:x is None or x in items->None": {
+      "file_hash": "c68b88078f89dd04c1d03899339d57c2df680fdd6709b01b981d16b04b503119",
+      "scope": "1e3b5f509da571892586f0f19cf67bc1231ebfdc9cd2b05ea7dc89e99f56cdce",
+      "outcome": {
+        "status": "killed",
+        "mutant": {
+          "id": "@ROOT@/src/calculator.py@512:return-value-to-none:x is None or x in items->None",
+          "file": "@ROOT@/src/calculator.py",
+          "operator": "return-value-to-none",
+          "range": [
+            512,
+            535
+          ],
+          "original": "x is None or x in items",
+          "replacement": "None",
+          "line": 33,
+          "stmt_line": 33
+        },
+        "killer": "tests/test_calculator.py::test_is_none_or_member",
+        "duration_ms": 5,
+        "test_ms": 0
+      },
+      "equiv_checked": true
+    },
+    "src/calculator.py::negate@45:return-value-to-none:-x->None": {
+      "file_hash": "c68b88078f89dd04c1d03899339d57c2df680fdd6709b01b981d16b04b503119",
+      "scope": "1e3b5f509da571892586f0f19cf67bc1231ebfdc9cd2b05ea7dc89e99f56cdce",
+      "outcome": {
+        "status": "killed",
+        "mutant": {
+          "id": "@ROOT@/src/calculator.py@681:return-value-to-none:-x->None",
+          "file": "@ROOT@/src/calculator.py",
+          "operator": "return-value-to-none",
+          "range": [
+            681,
+            683
+          ],
+          "original": "-x",
+          "replacement": "None",
+          "line": 45,
+          "stmt_line": 45
+        },
+        "killer": "tests/test_calculator.py::test_negate",
+        "duration_ms": 5,
+        "test_ms": 1
+      },
+      "equiv_checked": true
+    },
+    "src/calculator.py::sub@45:arith-op-swap:-->+": {
+      "file_hash": "c68b88078f89dd04c1d03899339d57c2df680fdd6709b01b981d16b04b503119",
+      "scope": "1e3b5f509da571892586f0f19cf67bc1231ebfdc9cd2b05ea7dc89e99f56cdce",
+      "outcome": {
+        "status": "killed",
+        "mutant": {
+          "id": "@ROOT@/src/calculator.py@96:arith-op-swap:-->+",
+          "file": "@ROOT@/src/calculator.py",
+          "operator": "arith-op-swap",
+          "range": [
+            96,
+            97
+          ],
+          "original": "-",
+          "replacement": "+",
+          "line": 6,
+          "stmt_line": 6
+        },
+        "killer": "tests/test_calculator.py::test_sub",
+        "duration_ms": 4,
+        "test_ms": 0
+      },
+      "equiv_checked": true
+    },
+    "src/calculator.py::stride_take@59:return-value-to-none:items[::2]->None": {
+      "file_hash": "c68b88078f89dd04c1d03899339d57c2df680fdd6709b01b981d16b04b503119",
+      "scope": "1e3b5f509da571892586f0f19cf67bc1231ebfdc9cd2b05ea7dc89e99f56cdce",
+      "outcome": {
+        "status": "killed",
+        "mutant": {
+          "id": "@ROOT@/src/calculator.py@1253:return-value-to-none:items[::2]->None",
+          "file": "@ROOT@/src/calculator.py",
+          "operator": "return-value-to-none",
+          "range": [
+            1253,
+            1263
+          ],
+          "original": "items[::2]",
+          "replacement": "None",
+          "line": 80,
+          "stmt_line": 80
+        },
+        "killer": "tests/test_calculator.py::test_stride_take",
+        "duration_ms": 7,
+        "test_ms": 1
+      },
+      "equiv_checked": true
+    },
+    "src/calculator.py::auth_prefix@39:return-value-to-none:b\"Bearer \"->None": {
+      "file_hash": "c68b88078f89dd04c1d03899339d57c2df680fdd6709b01b981d16b04b503119",
+      "scope": "1e3b5f509da571892586f0f19cf67bc1231ebfdc9cd2b05ea7dc89e99f56cdce",
+      "outcome": {
+        "status": "survived",
+        "mutant": {
+          "id": "@ROOT@/src/calculator.py@1441:return-value-to-none:b\"Bearer \"->None",
+          "file": "@ROOT@/src/calculator.py",
+          "operator": "return-value-to-none",
+          "range": [
+            1441,
+            1451
+          ],
+          "original": "b\"Bearer \"",
+          "replacement": "None",
+          "line": 90,
+          "stmt_line": 90
+        },
+        "duration_ms": 6,
+        "test_ms": 0
+      },
+      "equiv_checked": true
+    },
+    "src/calculator.py::greet@116:return-value-to-none:msg + \", \" + name->None": {
+      "file_hash": "c68b88078f89dd04c1d03899339d57c2df680fdd6709b01b981d16b04b503119",
+      "scope": "1e3b5f509da571892586f0f19cf67bc1231ebfdc9cd2b05ea7dc89e99f56cdce",
+      "outcome": {
+        "status": "killed",
+        "mutant": {
+          "id": "@ROOT@/src/calculator.py@1382:return-value-to-none:msg + \", \" + name->None",
+          "file": "@ROOT@/src/calculator.py",
+          "operator": "return-value-to-none",
+          "range": [
+            1382,
+            1399
+          ],
+          "original": "msg + \", \" + name",
+          "replacement": "None",
+          "line": 86,
+          "stmt_line": 86
+        },
+        "killer": "tests/test_calculator.py::test_greet",
+        "duration_ms": 7,
+        "test_ms": 1
+      },
+      "equiv_checked": true
+    },
+    "src/calculator.py::first_neg@127:return-value-to-none:-1->None": {
+      "file_hash": "c68b88078f89dd04c1d03899339d57c2df680fdd6709b01b981d16b04b503119",
+      "scope": "1e3b5f509da571892586f0f19cf67bc1231ebfdc9cd2b05ea7dc89e99f56cdce",
+      "outcome": {
+        "status": "killed",
+        "mutant": {
+          "id": "@ROOT@/src/calculator.py@889:return-value-to-none:-1->None",
+          "file": "@ROOT@/src/calculator.py",
+          "operator": "return-value-to-none",
+          "range": [
+            889,
+            891
+          ],
+          "original": "-1",
+          "replacement": "None",
+          "line": 57,
+          "stmt_line": 57
+        },
+        "killer": "tests/test_calculator.py::test_first_neg",
+        "duration_ms": 6,
+        "test_ms": 1
+      },
+      "equiv_checked": true
+    },
+    "src/calculator.py::double_if_truthy@81:return-value-to-none:0->None": {
+      "file_hash": "c68b88078f89dd04c1d03899339d57c2df680fdd6709b01b981d16b04b503119",
+      "scope": "1e3b5f509da571892586f0f19cf67bc1231ebfdc9cd2b05ea7dc89e99f56cdce",
+      "outcome": {
+        "status": "killed",
+        "mutant": {
+          "id": "@ROOT@/src/calculator.py@384:return-value-to-none:0->None",
+          "file": "@ROOT@/src/calculator.py",
+          "operator": "return-value-to-none",
+          "range": [
+            384,
+            385
+          ],
+          "original": "0",
+          "replacement": "None",
+          "line": 25,
+          "stmt_line": 25
+        },
+        "killer": "tests/test_calculator.py::test_double_if_truthy",
+        "duration_ms": 5,
+        "test_ms": 1
+      },
+      "equiv_checked": true
+    },
+    "src/calculator.py::configure@87:return-value-to-none:{\"name\": name, \"debug\": debug, \"retries\": retries}->None": {
+      "file_hash": "c68b88078f89dd04c1d03899339d57c2df680fdd6709b01b981d16b04b503119",
+      "scope": "1e3b5f509da571892586f0f19cf67bc1231ebfdc9cd2b05ea7dc89e99f56cdce",
+      "outcome": {
+        "status": "survived",
+        "mutant": {
+          "id": "@ROOT@/src/calculator.py@1541:return-value-to-none:{\"name\": name, \"debug\": debug, \"retries\": retries}->None",
+          "file": "@ROOT@/src/calculator.py",
+          "operator": "return-value-to-none",
+          "range": [
+            1541,
+            1591
+          ],
+          "original": "{\"name\": name, \"debug\": debug, \"retries\": retries}",
+          "replacement": "None",
+          "line": 94,
+          "stmt_line": 94
+        },
+        "duration_ms": 6,
+        "test_ms": 0
+      },
+      "equiv_checked": true
+    },
+    "src/calculator.py::add@45:arith-op-swap:+->-": {
+      "file_hash": "c68b88078f89dd04c1d03899339d57c2df680fdd6709b01b981d16b04b503119",
+      "scope": "1e3b5f509da571892586f0f19cf67bc1231ebfdc9cd2b05ea7dc89e99f56cdce",
+      "outcome": {
+        "status": "killed",
+        "mutant": {
+          "id": "@ROOT@/src/calculator.py@45:arith-op-swap:+->-",
+          "file": "@ROOT@/src/calculator.py",
+          "operator": "arith-op-swap",
+          "range": [
+            45,
+            46
+          ],
+          "original": "+",
+          "replacement": "-",
+          "line": 2,
+          "stmt_line": 2
+        },
+        "killer": "tests/test_calculator.py::test_add",
+        "duration_ms": 116,
+        "test_ms": 0
+      },
+      "equiv_checked": true
+    },
+    "src/calculator.py::in_range@67:compare-op-swap:<=->>=": {
+      "file_hash": "c68b88078f89dd04c1d03899339d57c2df680fdd6709b01b981d16b04b503119",
+      "scope": "1e3b5f509da571892586f0f19cf67bc1231ebfdc9cd2b05ea7dc89e99f56cdce",
+      "outcome": {
+        "status": "killed",
+        "mutant": {
+          "id": "@ROOT@/src/calculator.py@221:compare-op-swap:<=->>=",
+          "file": "@ROOT@/src/calculator.py",
+          "operator": "compare-op-swap",
+          "range": [
+            221,
+            223
+          ],
+          "original": "<=",
+          "replacement": ">=",
+          "line": 14,
+          "stmt_line": 14
+        },
+        "killer": "tests/test_calculator.py::test_in_range",
+        "duration_ms": 5,
+        "test_ms": 0
+      },
+      "equiv_checked": true
+    },
+    "src/calculator.py::safe_div@113:return-value-to-none:0->None": {
+      "file_hash": "c68b88078f89dd04c1d03899339d57c2df680fdd6709b01b981d16b04b503119",
+      "scope": "1e3b5f509da571892586f0f19cf67bc1231ebfdc9cd2b05ea7dc89e99f56cdce",
+      "outcome": {
+        "status": "killed",
+        "mutant": {
+          "id": "@ROOT@/src/calculator.py@1080:return-value-to-none:0->None",
+          "file": "@ROOT@/src/calculator.py",
+          "operator": "return-value-to-none",
+          "range": [
+            1080,
+            1081
+          ],
+          "original": "0",
+          "replacement": "None",
+          "line": 69,
+          "stmt_line": 69
+        },
+        "killer": "tests/test_calculator.py::test_safe_div",
+        "duration_ms": 7,
+        "test_ms": 1
+      },
+      "equiv_checked": true
+    },
+    "src/calculator.py::sum_all@102:return-value-to-none:total->None": {
+      "file_hash": "c68b88078f89dd04c1d03899339d57c2df680fdd6709b01b981d16b04b503119",
+      "scope": "1e3b5f509da571892586f0f19cf67bc1231ebfdc9cd2b05ea7dc89e99f56cdce",
+      "outcome": {
+        "status": "killed",
+        "mutant": {
+          "id": "@ROOT@/src/calculator.py@1186:return-value-to-none:total->None",
+          "file": "@ROOT@/src/calculator.py",
+          "operator": "return-value-to-none",
+          "range": [
+            1186,
+            1191
+          ],
+          "original": "total",
+          "replacement": "None",
+          "line": 76,
+          "stmt_line": 76
+        },
+        "killer": "tests/test_calculator.py::test_sum_all",
+        "duration_ms": 7,
+        "test_ms": 1
+      },
+      "equiv_checked": true
+    },
+    "src/calculator.py::double_if_truthy@138:return-value-to-none:total->None": {
+      "file_hash": "c68b88078f89dd04c1d03899339d57c2df680fdd6709b01b981d16b04b503119",
+      "scope": "1e3b5f509da571892586f0f19cf67bc1231ebfdc9cd2b05ea7dc89e99f56cdce",
+      "outcome": {
+        "status": "killed",
+        "mutant": {
+          "id": "@ROOT@/src/calculator.py@441:return-value-to-none:total->None",
+          "file": "@ROOT@/src/calculator.py",
+          "operator": "return-value-to-none",
+          "range": [
+            441,
+            446
+          ],
+          "original": "total",
+          "replacement": "None",
+          "line": 29,
+          "stmt_line": 29
+        },
+        "killer": "tests/test_calculator.py::test_double_if_truthy",
+        "duration_ms": 5,
+        "test_ms": 1
+      },
+      "equiv_checked": true
+    },
+    "src/calculator.py::in_range@67:boundary-shift:<=-><": {
+      "file_hash": "c68b88078f89dd04c1d03899339d57c2df680fdd6709b01b981d16b04b503119",
+      "scope": "1e3b5f509da571892586f0f19cf67bc1231ebfdc9cd2b05ea7dc89e99f56cdce",
+      "outcome": {
+        "status": "survived",
+        "mutant": {
+          "id": "@ROOT@/src/calculator.py@221:boundary-shift:<=-><",
+          "file": "@ROOT@/src/calculator.py",
+          "operator": "boundary-shift",
+          "range": [
+            221,
+            223
+          ],
+          "original": "<=",
+          "replacement": "<",
+          "line": 14,
+          "stmt_line": 14
+        },
+        "duration_ms": 6,
+        "test_ms": 1
+      },
+      "equiv_checked": true
+    },
+    "src/calculator.py::absval@36:boundary-shift:<-><=": {
+      "file_hash": "c68b88078f89dd04c1d03899339d57c2df680fdd6709b01b981d16b04b503119",
+      "scope": "1e3b5f509da571892586f0f19cf67bc1231ebfdc9cd2b05ea7dc89e99f56cdce",
+      "outcome": {
+        "status": "survived",
+        "mutant": {
+          "id": "@ROOT@/src/calculator.py@265:boundary-shift:<-><=",
+          "file": "@ROOT@/src/calculator.py",
+          "operator": "boundary-shift",
+          "range": [
+            265,
+            266
+          ],
+          "original": "<",
+          "replacement": "<=",
+          "line": 18,
+          "stmt_line": 18,
+          "site": {
+            "start": 263,
+            "mask": 2,
+            "minimal": true
+          }
+        },
+        "duration_ms": 7,
+        "test_ms": 0
+      },
+      "equiv_checked": true
+    },
+    "src/calculator.py::is_positive@46:boundary-shift:>->>=": {
+      "file_hash": "c68b88078f89dd04c1d03899339d57c2df680fdd6709b01b981d16b04b503119",
+      "scope": "1e3b5f509da571892586f0f19cf67bc1231ebfdc9cd2b05ea7dc89e99f56cdce",
+      "outcome": {
+        "status": "killed",
+        "mutant": {
+          "id": "@ROOT@/src/calculator.py@148:boundary-shift:>->>=",
+          "file": "@ROOT@/src/calculator.py",
+          "operator": "boundary-shift",
+          "range": [
+            148,
+            149
+          ],
+          "original": ">",
+          "replacement": ">=",
+          "line": 10,
+          "stmt_line": 10,
+          "site": {
+            "start": 146,
+            "mask": 2,
+            "minimal": true
+          }
+        },
+        "killer": "tests/test_calculator.py::test_is_positive",
+        "duration_ms": 5,
+        "test_ms": 0
+      },
+      "equiv_checked": true
+    },
+    "src/calculator.py::make_request@39:return-value-to-none:configure(\"api\", debug=True, retries=5)->None": {
+      "file_hash": "c68b88078f89dd04c1d03899339d57c2df680fdd6709b01b981d16b04b503119",
+      "scope": "1e3b5f509da571892586f0f19cf67bc1231ebfdc9cd2b05ea7dc89e99f56cdce",
+      "outcome": {
+        "status": "survived",
+        "mutant": {
+          "id": "@ROOT@/src/calculator.py@1633:return-value-to-none:configure(\"api\", debug=True, retries=5)->None",
+          "file": "@ROOT@/src/calculator.py",
+          "operator": "return-value-to-none",
+          "range": [
+            1633,
+            1672
+          ],
+          "original": "configure(\"api\", debug=True, retries=5)",
+          "replacement": "None",
+          "line": 98,
+          "stmt_line": 98
+        },
+        "duration_ms": 7,
+        "test_ms": 1
+      },
+      "equiv_checked": true
+    },
+    "src/calculator.py::first_neg@97:return-value-to-none:x->None": {
+      "file_hash": "c68b88078f89dd04c1d03899339d57c2df680fdd6709b01b981d16b04b503119",
+      "scope": "1e3b5f509da571892586f0f19cf67bc1231ebfdc9cd2b05ea7dc89e99f56cdce",
+      "outcome": {
+        "status": "killed",
+        "mutant": {
+          "id": "@ROOT@/src/calculator.py@859:return-value-to-none:x->None",
+          "file": "@ROOT@/src/calculator.py",
+          "operator": "return-value-to-none",
+          "range": [
+            859,
+            860
+          ],
+          "original": "x",
+          "replacement": "None",
+          "line": 55,
+          "stmt_line": 55
+        },
+        "killer": "tests/test_calculator.py::test_first_neg",
+        "duration_ms": 17,
+        "test_ms": 1
+      },
+      "equiv_checked": true
+    },
+    "src/calculator.py::in_range@62:boundary-shift:<=-><": {
+      "file_hash": "c68b88078f89dd04c1d03899339d57c2df680fdd6709b01b981d16b04b503119",
+      "scope": "1e3b5f509da571892586f0f19cf67bc1231ebfdc9cd2b05ea7dc89e99f56cdce",
+      "outcome": {
+        "status": "survived",
+        "mutant": {
+          "id": "@ROOT@/src/calculator.py@216:boundary-shift:<=-><",
+          "file": "@ROOT@/src/calculator.py",
+          "operator": "boundary-shift",
+          "range": [
+            216,
+            218
+          ],
+          "original": "<=",
+          "replacement": "<",
+          "line": 14,
+          "stmt_line": 14
+        },
+        "duration_ms": 6,
+        "test_ms": 0
+      },
+      "equiv_checked": true
+    },
+    "src/calculator.py::greet@127:arith-op-swap:+->-": {
+      "file_hash": "c68b88078f89dd04c1d03899339d57c2df680fdd6709b01b981d16b04b503119",
+      "scope": "1e3b5f509da571892586f0f19cf67bc1231ebfdc9cd2b05ea7dc89e99f56cdce",
+      "outcome": {
+        "status": "killed",
+        "mutant": {
+          "id": "@ROOT@/src/calculator.py@1393:arith-op-swap:+->-",
+          "file": "@ROOT@/src/calculator.py",
+          "operator": "arith-op-swap",
+          "range": [
+            1393,
+            1394
+          ],
+          "original": "+",
+          "replacement": "-",
+          "line": 86,
+          "stmt_line": 86
+        },
+        "killer": "tests/test_calculator.py::test_greet",
+        "duration_ms": 7,
+        "test_ms": 0
+      },
+      "equiv_checked": true
+    }
+  }
+}

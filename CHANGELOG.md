@@ -8,6 +8,8 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-19
+
 ### Added
 - `fermut coverage` uses rstest when the project's venv has it (or
   `runner = "rstest"`): the full rebuild runs on rstest's worker pool,
@@ -907,7 +909,8 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
 
 Baseline release. Earlier history is recorded in the git log and release notes.
 
-[Unreleased]: https://github.com/KovantAI/fermut/compare/v0.9.3...HEAD
+[Unreleased]: https://github.com/KovantAI/fermut/compare/v0.10.0...HEAD
+[0.10.0]: https://github.com/KovantAI/fermut/compare/v0.9.3...v0.10.0
 [0.9.3]: https://github.com/KovantAI/fermut/compare/v0.9.2...v0.9.3
 [0.9.2]: https://github.com/KovantAI/fermut/compare/v0.9.1...v0.9.2
 [0.9.1]: https://github.com/KovantAI/fermut/compare/v0.9.0...v0.9.1

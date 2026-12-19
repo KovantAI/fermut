@@ -48,7 +48,12 @@ couldn't map, with a short reason. Common cases:
 
 - mutmut: `backup`, `dict_synonyms`, `also_copy`, `pre_mutation`,
   `post_mutation`, `simple_output`, `only_mutate` (fermut has no include
-  list; narrow `source_root` or use `exclude`).
+  list; narrow `source_root` or use `exclude`), `timeout_multiplier`,
+  `timeout_constant`, `max_stack_depth`, `debug`, `use_setproctitle`.
+- mutmut: lines in CI files (`.github/workflows/*.yml`, `tox.ini`,
+  `noxfile.py`, `Makefile`, `.pre-commit-config.yaml`, `.gitlab-ci.yml`,
+  `.gitignore`) that call mutmut or ignore `mutants/`, each with its
+  fermut translation. Reported only; the files are not changed.
 - cosmic-ray: `interceptors`, `badge`. (`excluded-modules` maps to
   `exclude`; `distributor` and `execution-engine` have no analogue and are
   explained in the migrator's notes rather than this list.)

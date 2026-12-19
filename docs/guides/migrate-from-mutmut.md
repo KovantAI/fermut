@@ -224,8 +224,9 @@ A side-by-side example:
 | `mutmut browse` (3.x)               | `fermut show` (list, then `fermut show N`), or `fermut dashboard` |
 | `mutmut apply <name>` (3.x)         | `fermut show <id> --apply`                      |
 | `mutmut tests-for-mutant <name>` (3.x) | `fermut explain <id>` (lists the covering tests) |
-| `mutmut print-time-estimates` (3.x) | `fermut list` (what a run would test, without running it) |
-| `mutmut export-cicd-stats` (3.x)    | `fermut run --json out.json`, or `fermut score` |
+| `mutmut print-time-estimates` (3.x) | `fermut list` (what a run would test, without running it; no time estimate) |
+| `mutmut export-cicd-stats` (3.x)    | `fermut run --json out.json`, then read `.summary` ([CI stats](#ci-stats)) |
+| `mutmut run --max-children N` (3.x) | `fermut run --jobs N`                           |
 | `mutmut badge` (3.x)                | [`fermut badge`](../reference/cli/badge.md) (Shields endpoint JSON) |
 | `mutmut html` (2.x)                 | `fermut run --html out.html`                    |
 | `mutmut junitxml` (2.x)             | `fermut run --junit out.xml`                    |
@@ -234,6 +235,39 @@ A side-by-side example:
 | (no equivalent)                     | `fermut run --diff-only main`                   |
 | (no equivalent)                     | `fermut run --shard 1/4` (CI matrix parallelism) |
 | (no equivalent)                     | `fermut pr-comment` (sticky PR comment)         |
+
+### CI stats
+
+mutmut 3 gates read `mutants/mutmut-cicd-stats.json`. fermut's
+`--json` report carries the same counts under `summary`:
+
+| `mutmut-cicd-stats.json` | fermut `summary`                                  |
+|--------------------------|---------------------------------------------------|
+| `killed`                 | `killed`                                          |
+| `survived`               | `survived`                                        |
+| `total`                  | `total`                                           |
+| `timeout`                | `timed_out`                                       |
+| `no_tests`               | `skipped_by_filter.coverage` (no test covers the line) |
+| `skipped`                | `skipped` (split by filter in `skipped_by_filter`) |
+| `suspicious`, `segfault` | `errored`                                         |
+| `check_was_interrupted_by_user` | — (an interrupted run writes no report)    |
+
+To keep an existing gate script unchanged, write a file in mutmut's shape:
+
+```sh
+fermut run --json out.json
+jq '.summary | {killed, survived, total, timeout: .timed_out,
+  no_tests: (.skipped_by_filter.coverage // 0), skipped,
+  suspicious: .errored, segfault: 0, check_was_interrupted_by_user: 0}' \
+  out.json > mutmut-cicd-stats.json
+```
+
+Simpler: gate on fermut's own exit code with `--fail-under`.
+
+`fermut migrate mutmut` lists every line in your workflows, `tox.ini`,
+`noxfile.py`, `Makefile`, `.pre-commit-config.yaml`, `.gitlab-ci.yml`
+and `.gitignore` that still calls mutmut, with its fermut translation.
+It reports them and leaves the files alone.
 
 ## Operators
 
@@ -272,6 +306,12 @@ mutmut features without a fermut equivalent today:
   poke a sidecar, fold the logic into your test setup or move it to
   a `--pytest-arg` plugin invocation. Open an issue if this blocks
   you — it's been requested before.
+- **`timeout_multiplier` / `timeout_constant` (3.x).** Different formula
+  (see [Why the scores differ](#why-the-scores-differ)); the migrator
+  notes them and leaves fermut's default `timeout_factor`.
+- **`max_stack_depth` (3.x).** fermut picks tests per mutated line from
+  coverage, not by call depth. `debug` and `use_setproctitle` are
+  mutmut process settings; drop them.
 - **`dict_synonyms` (2.x).** mutmut rewrites variable references
   using a configured alias table. fermut doesn't — names are matched
   syntactically.

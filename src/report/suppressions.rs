@@ -263,12 +263,14 @@ diff --git a/src/a.py b/src/a.py
                 .is_ok_and(|o| o.status.success());
             assert!(ok, "git {args:?}");
         };
-        if Command::new("git").arg("--version").output().is_err() {
-            return;
-        }
+        let write = |f: &str, text: &str| {
+            std::fs::create_dir_all(d.join(f).parent().unwrap()).unwrap();
+            std::fs::write(d.join(f), text).unwrap();
+        };
         run(&["init", "-q"]);
-        std::fs::write(d.join("fermut.toml"), "fail_under = 90\n").unwrap();
-        std::fs::write(d.join("m.py"), "x = 1\n").unwrap();
+        write("fermut.toml", "exclude = [\"a\"]\nfail_under = 90\n");
+        write("pyproject.toml", "[project]\nname = \"a\"\n");
+        write("m.py", "x = 1\n");
         run(&["add", "."]);
         run(&[
             "-c",
@@ -279,15 +281,25 @@ diff --git a/src/a.py b/src/a.py
             "-qm",
             "init",
         ]);
-        std::fs::write(d.join("fermut.toml"), "fail_under = 80\n").unwrap();
-        std::fs::write(d.join("m.py"), "x = 1  # fermut: ignore\n").unwrap();
+        // Changed: a guarded key (an unchanged one beside it is not listed).
+        write("fermut.toml", "exclude = [\"a\"]\nfail_under = 80\n");
+        // Changed, but no [tool.fermut]: nothing guarded.
+        write("pyproject.toml", "[project]\nname = \"b\"\n");
+        // New and unparseable: reads as empty.
+        write("sub/fermut.toml", "fail_under = [\n");
+        write("m.py", "x = 1  # fermut: ignore\n");
+        write(".fermut/ledger.toml", "[[mutant]]\nkey = \"m.py::x\"\n");
+        run(&["add", "."]);
         let got = added("HEAD", d).unwrap();
         assert_eq!(
             got,
             vec![
                 "`m.py`: 1 `# fermut: ignore` marker(s) added".to_string(),
+                "`.fermut/ledger.toml`: 1 ledger entr(y/ies) added".to_string(),
                 "`fermut.toml`: `fail_under` `90` → `80`".to_string(),
             ]
         );
+        let err = added("no-such-rev", d).unwrap_err().to_string();
+        assert!(err.starts_with("git diff"), "{err}");
     }
 }

@@ -1497,6 +1497,38 @@ mod tests {
     }
 
     #[test]
+    fn resolve_overrides_takes_each_key_unless_its_cli_flag_is_set() {
+        use crate::config::{file::FileOverride, OperatorProfile};
+        let entry = FileOverride {
+            paths: vec!["legacy/**".into()],
+            operators: Some(OperatorProfile::Classic),
+            ops: Some(vec!["bool-op-swap".into()]),
+            skip_ops: Some(vec!["number-shift".into()]),
+        };
+        let allow = Some(HashSet::from([Operator::ArithOpSwap]));
+        let deny = HashSet::from([Operator::CompareOpSwap]);
+        let resolve = |cli| {
+            resolve_overrides(
+                std::slice::from_ref(&entry),
+                &[],
+                cli,
+                (OperatorProfile::Minimal, &allow, &deny),
+            )
+            .unwrap()
+            .entries
+            .remove(0)
+        };
+        let own = resolve((false, false, false));
+        assert_eq!(own.operator_profile, OperatorProfile::Classic);
+        assert_eq!(own.ops_allow, Some(HashSet::from([Operator::BoolOpSwap])));
+        assert_eq!(own.ops_deny, HashSet::from([Operator::NumberShift]));
+        let cli = resolve((true, true, true));
+        assert_eq!(cli.operator_profile, OperatorProfile::Minimal);
+        assert_eq!(cli.ops_allow, allow);
+        assert_eq!(cli.ops_deny, deny);
+    }
+
+    #[test]
     fn overrides_scope_operators_by_path_and_cli_flags_beat_them() {
         use crate::filter::Filter;
         let tmp = tempfile::tempdir().unwrap();

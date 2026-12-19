@@ -11,6 +11,7 @@ pub mod env;
 pub mod fold;
 pub mod writers;
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
@@ -465,6 +466,10 @@ pub struct Summary {
     /// so an inferred score is never read without its observed counterpart.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub observed_score: Option<f64>,
+    /// `skipped` split by the filter that dropped each mutant (`ty`,
+    /// `coverage`, `operator`, ...). Absent when nothing was skipped.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub skipped_by_filter: BTreeMap<String, usize>,
 }
 
 fn is_zero(n: &usize) -> bool {
@@ -681,6 +686,7 @@ impl Report {
             survivor_targets: fold::fold(&fold::survivors(&self.outcomes)).len(),
             inferred_killed: c.inferred_killed,
             observed_score: c.observed_score_opt().map(round1),
+            skipped_by_filter: self.skipped_by_filter().into_iter().collect(),
         }
     }
 
@@ -1521,6 +1527,20 @@ mod tests {
                 ("experimental".to_string(), 1),
             ]
         );
+    }
+
+    #[test]
+    fn summary_json_carries_skipped_by_filter_only_when_nonzero() {
+        let r = report(vec![
+            MutantOutcome::skipped(make_mutant(), "ty"),
+            MutantOutcome::skipped(make_mutant(), "ty"),
+            MutantOutcome::killed(make_mutant()),
+        ]);
+        let v = serde_json::to_value(r.summary()).unwrap();
+        assert_eq!(v["skipped_by_filter"], serde_json::json!({"ty": 2}));
+        let clean = report(vec![MutantOutcome::killed(make_mutant())]);
+        let v = serde_json::to_value(clean.summary()).unwrap();
+        assert!(v.get("skipped_by_filter").is_none());
     }
 
     #[test]

@@ -428,6 +428,47 @@ mod tests {
         assert_eq!(json[3]["cause"], "no_entry");
     }
 
+    /// `f` fails while a fixed-size buffer runs out, at each byte in turn,
+    /// until the output fits.
+    fn propagates_write_errors(mut f: impl FnMut(&mut &mut [u8]) -> Result<()>) {
+        let mut buf = vec![0u8; 4096];
+        let mut n = 0;
+        while f(&mut &mut buf[..n]).is_err() {
+            n += 1;
+        }
+        assert!(n > 0, "wrote nothing");
+    }
+
+    #[test]
+    fn write_errors_propagate() {
+        let tmp = tempfile::tempdir().unwrap();
+        let m = mutant(tmp.path());
+        let path = tmp.path().join("cache.json");
+        let mut signed = Cache::load_with_key(&path, Some(b"a".to_vec()));
+        signed.insert(
+            "x".into(),
+            "h".into(),
+            "s".into(),
+            MutantOutcome::killed(m.clone()),
+        );
+        signed.save(&path).unwrap();
+        let mut p = sample(entries(&m));
+        p.cache = Cache::load_with_key(&path, Some(b"b".to_vec()));
+        p.cache.insert(
+            "a".into(),
+            "h".into(),
+            "s".into(),
+            MutantOutcome::killed(m.clone()),
+        );
+        for format in [Format::Human, Format::Json] {
+            propagates_write_errors(|o| stats(&path, &p, format, o));
+            propagates_write_errors(|o| why(&p, format, o));
+        }
+        for dry_run in [true, false] {
+            propagates_write_errors(|o| prune(&path, sample(entries(&m)), dry_run, o));
+        }
+    }
+
     /// End to end through the CLI arguments: `why` probes only the selected
     /// mutant, `prune` rewrites the cache file.
     #[test]

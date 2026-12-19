@@ -466,7 +466,7 @@ mod tests {
         let tree = TestTree::walk(&cfg.tests_path());
         let on = |line: u32| all.iter().filter(move |m| m.line == line);
         let (l1, l2): (Vec<_>, Vec<_>) = (on(1).collect(), on(2).collect());
-        assert!(l1.len() >= 6 && l2.len() >= 2 && on(3).count() > 0);
+        assert!(l1.len() >= 8 && l2.len() >= 2 && on(3).count() > 0);
         let hash = |m: &Mutant| {
             mutant_identity_hash(&cfg, m, &files.hashes, &files.scope_maps, None).unwrap()
         };
@@ -533,6 +533,25 @@ mod tests {
             Some("stale".into()),
             None,
         );
+        // Same basis as now: only removals, nothing to re-run.
+        let same = survivor_basis(&prefix, &cfg, &tree, l1[6]);
+        put(
+            l1[6],
+            hash(l1[6]),
+            "stale",
+            MutantOutcome::survived(l1[6].clone()),
+            None,
+            same,
+        );
+        // Killer test_b doesn't cover line 1.
+        put(
+            l1[7],
+            hash(l1[7]),
+            "stale",
+            killed(l1[7], test_b),
+            Some("stale".into()),
+            None,
+        );
         let gone = format!("{}::gone", key_file(&key(l1[0])));
         cache.insert(
             gone.clone(),
@@ -543,7 +562,7 @@ mod tests {
         cache.save(&cfg.cache_path).unwrap();
 
         let p = probe(&cfg, None).unwrap();
-        assert_eq!(p.cache.len(), 8);
+        assert_eq!(p.cache.len(), 10);
         assert_eq!(p.orphans, [gone]);
         let got: HashMap<&str, (Lookup, &str, Option<&str>)> = p
             .probes
@@ -575,12 +594,69 @@ mod tests {
             format!("re-runs 1 of 1 covering tests: {test_a}")
         );
 
-        let sel = Selection {
-            selectors: vec![key(l1[0])],
+        let detail = |m: &Mutant| {
+            let pr = p.probes.iter().find(|pr| pr.key == key(m)).unwrap();
+            (pr.lookup, pr.cause, pr.detail.as_str())
+        };
+        assert_eq!(
+            detail(l1[6]),
+            (
+                Lookup::SurvivorDelta,
+                "tests_changed",
+                "covering tests were only removed; nothing to re-run"
+            )
+        );
+        assert_eq!(
+            detail(l1[7]),
+            (
+                Lookup::Miss,
+                "killer_changed",
+                format!("its killer {test_b} no longer covers it").as_str()
+            )
+        );
+
+        let no_hash = FileArtifacts {
+            root: root.clone(),
             ..Default::default()
         };
-        let one = probe(&cfg, Some(&sel)).unwrap();
+        let pr = classify(&cfg, &p.cache, &no_hash, &prefix, &tree, l1[0]);
+        assert_eq!((pr.lookup, pr.cause), (Lookup::Miss, "no_hash"));
+
+        let sel = |m: &Mutant| Selection {
+            selectors: vec![key(m)],
+            ..Default::default()
+        };
+        let one = probe(&cfg, Some(&sel(l1[0]))).unwrap();
         assert_eq!(one.probes.len(), 1);
         assert_eq!(one.probes[0].key, key(l1[0]));
+
+        // Recording kill sets turns survivor deltas off: a plain miss.
+        let rec = Config {
+            record_kill_sets: Some(root.join("kill-sets.json")),
+            ..cfg.clone()
+        };
+        let one = probe(&rec, Some(&sel(l1[2]))).unwrap();
+        assert_eq!(
+            (one.probes[0].lookup, one.probes[0].detail.as_str()),
+            (
+                Lookup::Miss,
+                format!("covering tests changed: {test_a}").as_str()
+            )
+        );
+
+        for (scope, what) in [
+            (CacheScope::Scope, "its enclosing scope"),
+            (CacheScope::Coverage, "the code its covering tests run"),
+        ] {
+            let cfg = Config {
+                cache_scope: scope,
+                ..cfg.clone()
+            };
+            let one = probe(&cfg, Some(&sel(l1[4]))).unwrap();
+            assert_eq!(
+                one.probes[0].detail,
+                format!("source changed: {what} was edited")
+            );
+        }
     }
 }

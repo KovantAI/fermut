@@ -203,6 +203,7 @@ run, read by `trend`, `score` and `dashboard`.
 | `config_hash` | As in the run report. Runs are compared only with runs of the same hash and `fermut_version`. |
 | `fermut_version`, `git_sha`, `git_branch` | Where the run came from, when known. |
 | `survivor_ids` | Ids of the surviving mutants, which `score` diffs between runs. |
+| `excluded_ids` | Ids of the mutants marked equivalent (ledger entry or equivalence check), which `score` reports as `newly_excluded`. Absent from old entries. |
 | `baseline` | `true` on the entry `fermut baseline` writes: run zero of the trend. |
 | `partial` | `true` when `--max-time` ran out before every mutant was tested. Partial runs are never compared. |
 | `projects` | As in the run report, on an aggregated merge's entry. Each project's `config_hash` scopes its own trend. |

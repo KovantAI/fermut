@@ -64,6 +64,17 @@ impl DiffFilter {
     }
 }
 
+/// The commit a `--diff-only`/`--since` run diffs from, `None` when neither
+/// is set.
+pub(crate) fn anchor(cfg: &crate::config::Config) -> Option<Result<String>> {
+    let cwd = &cfg.source_root;
+    if let Some(base) = &cfg.diff_base {
+        Some(git_merge_base(&local_or_origin(base, cwd), cwd))
+    } else {
+        cfg.since.as_deref().map(|s| resolve_since_spec(s, cwd))
+    }
+}
+
 impl Filter for DiffFilter {
     fn name(&self) -> &'static str {
         self.label

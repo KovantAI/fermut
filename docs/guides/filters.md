@@ -134,6 +134,18 @@ A CLI scope replaces the config's: `--since HEAD` works on a config that
 sets `diff_only = "main"`, and `--diff-only` overrides a config `since`.
 Setting both keys in the config is an error.
 
+### Suppressions the diff adds
+
+A `--diff-only` or `--since` run also lists what the diff adds that can
+raise the score without a test: `# fermut: ignore` markers, entries in
+`.fermut/ledger.toml`, and changes to `ops`, `skip_ops`, `operators`,
+`exclude`, `ignore_patterns`, `fail_under` or `sample` (also inside
+`[[overrides]]`) in `fermut.toml` or `[tool.fermut]`. The list goes to
+stderr, to `suppressions` in the JSON report and to a *Suppressions*
+section in the Markdown report, so `fermut pr-comment` shows it to the
+reviewer whoever made the change. That section also counts the mutants the
+ledger excludes. Files not yet committed or staged are not checked.
+
 ## `--exclude`
 
 Prune files from mutation collection entirely. Patterns are globs

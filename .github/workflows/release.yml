@@ -127,6 +127,15 @@ jobs:
           maturin-version: v1.15.0
           command: sdist
           args: --out dist
+      - name: Check sdist contents
+        # Fails on any top-level path not listed: catches stray dirs and
+        # build leftovers before they ship. Extend the list for new inputs.
+        run: |
+          extra=$(tar tzf dist/*.tar.gz | awk -F/ '$2 != "" && $2 !~ /^(Cargo\.(toml|lock)|LICENSE-(APACHE|MIT)|PKG-INFO|README\.md|build\.rs|pyproject\.toml|docs|examples|plugins|python|src)$/ {print $2}' | sort -u)
+          if [ -n "$extra" ]; then
+            echo "::error::unexpected top-level paths in sdist: $extra"
+            exit 1
+          fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: sdist

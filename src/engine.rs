@@ -758,6 +758,14 @@ fn persist(
     report.duration_ms = u64::try_from(started.elapsed().as_millis()).ok();
     report.coverage_selection = Some(cfg.coverage.is_some());
     report.env = Some(crate::report::env::RunEnv::capture(cfg));
+    // Observational, like history: a git failure warns, never sinks the run.
+    match crate::filter::diff::anchor(cfg)
+        .map(|c| c.and_then(|c| crate::report::suppressions::added(&c, &cfg.source_root)))
+    {
+        Some(Ok(s)) => report.suppressions = s,
+        Some(Err(e)) => warn!(error = %e, "could not list suppressions the diff adds"),
+        None => {}
+    }
 
     let entry = if cfg.history {
         let hash = crate::history::config_hash(cfg);

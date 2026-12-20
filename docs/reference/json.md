@@ -38,6 +38,7 @@ Trimmed from a real run of `examples/sample` (checkout path shortened to
            "runner": "pytest", "python": "/repo/.venv/bin/python",
            "python_version": "3.13.13",
            "packages": { "coverage": "7.18.0", "pytest": "9.2.0", "pytest-cov": "7.1.0" } },
+  "suppressions": ["`fermut.toml`: `fail_under` `90` → `80`"],
   "outcomes": [
     { "status": "survived",
       "mutant": { "id": "/repo/src/calculator.py@216:boundary-shift:<=-><",

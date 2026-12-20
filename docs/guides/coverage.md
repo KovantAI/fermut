@@ -367,10 +367,12 @@ authoritative baseline on `main` that every PR restores read-only
   `[paths]` (`[tool.coverage.paths]`) entry whose first path has a
   wildcard, such as `source = ["*/site-packages", "src"]`, makes that
   combine fail (`Result path must not contain wildcards`) after every test
-  passed. `fermut coverage` then exits 3 and names the
-  `.coverage.<host>.<pid>…` files left behind. Fix the entry, or give
+  passed. `fermut coverage` then combines the leftover
+  `.coverage.<host>.<pid>…` files itself, without the project's coverage
+  config, and warns. To silence the warning, fix the entry or give
   pytest-cov a config without it:
-  `fermut coverage --pytest-arg=--cov-config=<file>`.
+  `fermut coverage --pytest-arg=--cov-config=<file>`. If fermut's own
+  combine fails too, `fermut coverage` exits 3 and names the files.
 
 ## Where next
 

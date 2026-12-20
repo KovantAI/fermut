@@ -1131,6 +1131,9 @@ fn run_pytest(
     if subprocess {
         cmd.env("FERMUT_SUBPROCESS_COVERAGE", "1");
     }
+    // Test outcomes, for when pytest's exit code can't say (see `combine`).
+    let result_file = plugin_dir.path().join("result.jsonl");
+    cmd.env(crate::runner::pytest_result::RESULT_ENV, &result_file);
     if append {
         cmd.arg("--cov-append");
     }
@@ -1187,24 +1190,31 @@ fn run_pytest(
         );
     }
     // pytest-cov writes parallel fragments and combines them into `db_path`
-    // at session end. A combine that raised (INTERNALERROR, still exit 1/3)
-    // leaves only fragments: `db_path` is missing or stale, and a run reading
-    // it would silently lose per-test selection.
+    // at session end. A combine that raised (INTERNALERROR, exit 3) leaves
+    // only fragments: `db_path` is missing or stale, and a run reading it
+    // would silently lose per-test selection.
     let left: Vec<PathBuf> = fragments(db_path)
         .difference(&fragments_before)
         .cloned()
         .collect();
-    if let Some(first) = left.first() {
-        bail!(
-            "pytest-cov didn't combine its data into {}: {} parallel data file(s) \
-             left behind, e.g. {}. coverage's combine step failed: see the \
-             INTERNALERROR above. A known cause is a `[paths]` (`[tool.coverage.paths]`) \
-             entry whose first path has a wildcard; fix it, or point pytest-cov at a \
-             config without it with `--pytest-arg=--cov-config=<file>`",
-            shown(db_path),
-            left.len(),
-            first.display(),
-        );
+    if !left.is_empty() {
+        combine(&left, db_path, base_dir, python, plugin_dir.path())?;
+        // Exit 3 is the combine's; the tests' own outcome is in the result.
+        let passed = std::fs::read_to_string(&result_file)
+            .ok()
+            .and_then(|t| crate::runner::pytest_result::RunResult::parse(&t))
+            .is_some_and(|r| {
+                !r.began.is_empty()
+                    && r.unfinished.is_none()
+                    && r.failures.is_empty()
+                    && r.collect_errors.is_empty()
+                    && !r.conftest_error
+                    && r.config_error.is_none()
+            });
+        if !passed {
+            eprintln!("warning: tests failed; coverage was still recorded for the tests that ran.");
+        }
+        return Ok(passed);
     }
     if !status.success() {
         eprintln!(
@@ -1213,6 +1223,53 @@ fn run_pytest(
         );
     }
     Ok(status.success())
+}
+
+/// Combine the parallel data files pytest-cov failed to combine into `db_path`
+/// (appending to it), under an empty config: the project's is what broke the
+/// combine (a `[paths]` result path with a wildcard), and the files hold this
+/// checkout's own paths, so nothing needs remapping.
+fn combine(
+    left: &[PathBuf],
+    db_path: &Path,
+    base_dir: &Path,
+    python: Option<&Path>,
+    scratch: &Path,
+) -> Result<()> {
+    let rc = scratch.join("combine.rc");
+    std::fs::write(&rc, "").with_context(|| format!("writing {}", rc.display()))?;
+    let mut cmd = Command::new(crate::runner::python::interpreter(python));
+    crate::runner::sanitize_python_env(&mut cmd);
+    cmd.current_dir(base_dir)
+        .env("COVERAGE_FILE", db_path)
+        .args(["-m", "coverage", "combine", "--append"])
+        .arg(format!("--rcfile={}", rc.display()))
+        .args(left);
+    let out = cmd
+        .output()
+        .context("running `python -m coverage combine`")?;
+    if !out.status.success() {
+        bail!(
+            "pytest-cov didn't combine its data into {}: {} parallel data file(s) \
+             left behind, e.g. {}, and `coverage combine` without the project's \
+             config failed too:\n{}\nSee the INTERNALERROR above. A known cause is a \
+             `[paths]` (`[tool.coverage.paths]`) entry whose first path has a \
+             wildcard; fix it, or point pytest-cov at a config without it with \
+             `--pytest-arg=--cov-config=<file>`",
+            shown(db_path),
+            left.len(),
+            left[0].display(),
+            String::from_utf8_lossy(&out.stderr).trim(),
+        );
+    }
+    eprintln!(
+        "warning: pytest-cov failed to combine its data (the INTERNALERROR above; \
+         often a `[paths]` entry with a wildcard in its first path). fermut combined \
+         the {} data file(s) into {} itself, without the project's coverage config.",
+        left.len(),
+        shown(db_path),
+    );
+    Ok(())
 }
 
 /// coverage.py's parallel data files beside `db_path` (`.coverage.<host>.<pid>.<rand>`),
@@ -2610,20 +2667,49 @@ mod tests {
         assert!(err.contains("no tests were collected"), "{err}");
     }
 
-    /// pytest-cov's combine failed (a `[paths]` result path with a wildcard):
-    /// only a parallel fragment is left, no `.coverage`. An error naming the
-    /// fragment, not "Wrote .coverage" and a silent run without selection.
+    /// A stand-in interpreter for a session whose pytest-cov combine raised
+    /// (a `[paths]` result path with a wildcard): it leaves one parallel
+    /// fragment, reports `failed` tests to fermut's reporter and exits 3. As
+    /// `-m coverage combine` it exits `combine_exit`, writing `.coverage` and
+    /// removing the fragment on success; its argv goes to `combine.log`.
     #[cfg(unix)]
-    #[test]
-    fn uncombined_coverage_fragments_are_an_error() {
+    fn uncombined(
+        failed: &str,
+        combine_exit: u8,
+    ) -> (tempfile::TempDir, PathBuf, Result<Refreshed>) {
         use std::os::unix::fs::PermissionsExt;
         let tmp = tempfile::tempdir().unwrap();
         let proj = tmp.path().canonicalize().unwrap();
         layout(&proj);
         let py = proj.join("python");
+        let fail = if failed.is_empty() {
+            String::new()
+        } else {
+            format!(
+                r#"echo '{{"ev":"test","nodeid":"{failed}","when":"call"}}' >> "$FERMUT_RESULT""#
+            )
+        };
         std::fs::write(
             &py,
-            "#!/bin/sh\n[ -n \"$COVERAGE_FILE\" ] && touch \"$COVERAGE_FILE.host.123.XyZ\"\nexit 3\n",
+            format!(
+                r#"#!/bin/sh
+case "$*" in
+  *"coverage combine"*)
+    echo "$@" > '{log}'
+    [ {combine_exit} = 0 ] || exit {combine_exit}
+    for a in "$@"; do case "$a" in *.XyZ) rm "$a";; esac; done
+    touch "$COVERAGE_FILE"; exit 0;;
+esac
+[ -n "$COVERAGE_FILE" ] || exit 0
+touch "$COVERAGE_FILE.host.123.XyZ"
+echo '{{"v":1,"ev":"start","pid":1}}' >> "$FERMUT_RESULT"
+echo '{{"ev":"begin","nodeid":"tests/test_a.py::test_a","pid":1}}' >> "$FERMUT_RESULT"
+{fail}
+echo '{{"ev":"finish","exit":0,"pid":1}}' >> "$FERMUT_RESULT"
+exit 3
+"#,
+                log = proj.join("combine.log").display(),
+            ),
         )
         .unwrap();
         std::fs::set_permissions(&py, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -2638,6 +2724,39 @@ mod tests {
             runner: None,
             subprocess: false,
         });
+        (tmp, proj, got)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn fragments_pytest_cov_failed_to_combine_are_combined_without_the_project_config() {
+        let (_tmp, proj, got) = uncombined("", 0);
+        let got = got.unwrap();
+        assert!(got.passed, "every test passed; only the combine broke");
+        assert!(proj.join(".coverage").exists());
+        assert!(!proj.join(".coverage.host.123.XyZ").exists());
+        assert!(fingerprints_path(&proj.join(".coverage")).exists());
+        let argv = std::fs::read_to_string(proj.join("combine.log")).unwrap();
+        assert!(
+            argv.contains("--append") && argv.contains("--rcfile="),
+            "{argv}"
+        );
+        assert!(argv.contains(".coverage.host.123.XyZ"), "{argv}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_combined_run_with_failing_tests_is_not_a_baseline() {
+        let (_tmp, proj, got) = uncombined("tests/test_a.py::test_a", 0);
+        assert!(!got.unwrap().passed);
+        assert!(proj.join(".coverage").exists());
+        assert!(!fingerprints_path(&proj.join(".coverage")).exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn fragments_fermut_cannot_combine_either_are_an_error() {
+        let (_tmp, proj, got) = uncombined("", 1);
         let err = format!("{:#}", got.err().expect("uncombined data fails"));
         assert!(err.contains(".coverage.host.123.XyZ"), "{err}");
         assert!(err.contains("combine"), "{err}");

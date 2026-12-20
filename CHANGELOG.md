@@ -111,12 +111,14 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
   tokens or your username.
 
 ### Fixed
-- `fermut coverage` no longer reports `Wrote .coverage` when pytest-cov
-  failed to combine its data (for example a `[tool.coverage.paths]` entry
-  with a wildcard in its first path). There was no `.coverage`, so later
-  runs silently lost per-test selection. It now exits 3, names the parallel
-  data files left behind and suggests a fix. See
-  [Coverage pitfalls](docs/guides/coverage.md#pitfalls).
+- `fermut coverage` recovers when pytest-cov fails to combine its data, for
+  example on a `[tool.coverage.paths]` entry with a wildcard in its first
+  path. Before, it printed `Wrote .coverage` and exited 0 with no
+  `.coverage` written, so later runs silently lost per-test selection. Now
+  it combines the leftover data files itself, without the project's
+  coverage config, and warns. It counts the run as passed when every test
+  passed, despite pytest's exit 3. If that combine fails too, it exits 3 and
+  names the files. See [Coverage pitfalls](docs/guides/coverage.md#pitfalls).
 - `fermut score` no longer counts a survivor you marked equivalent with
   `fermut ledger add` as `newly_killed`: it is listed under the new
   `newly_excluded` instead, and `fermut trend`'s survivor diff shows it the

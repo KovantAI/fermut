@@ -1,0 +1,217 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "History entry",
+  "description": "One recorded run: one line of `.fermut/history.jsonl`, read by `trend`,\n`score` and `dashboard`.",
+  "type": "object",
+  "properties": {
+    "baseline": {
+      "description": "`true` on the entry `fermut baseline` writes: run zero of the trend.",
+      "type": "boolean"
+    },
+    "config_hash": {
+      "description": "As in the run report: runs are compared only with runs of the same\nhash and `fermut_version`.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "duration_ms": {
+      "description": "Wall time of the run in milliseconds. Absent from old entries.",
+      "type": [
+        "integer",
+        "null"
+      ],
+      "format": "uint64",
+      "minimum": 0
+    },
+    "equivalent": {
+      "description": "Mutants with status `equivalent`.",
+      "type": "integer",
+      "format": "uint",
+      "default": 0,
+      "minimum": 0
+    },
+    "errored": {
+      "description": "Mutants with status `error`.",
+      "type": "integer",
+      "format": "uint",
+      "minimum": 0
+    },
+    "fermut_version": {
+      "description": "fermut release that produced this entry, so a score shift can be put\ndown to a tool upgrade rather than a code change.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "git_branch": {
+      "description": "Current git branch, when known.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "git_sha": {
+      "description": "Short git sha of the checkout, when it is a git repo.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "killed": {
+      "description": "Mutants with status `killed`.",
+      "type": "integer",
+      "format": "uint",
+      "minimum": 0
+    },
+    "mutation_score": {
+      "description": "`(killed + timed_out) / scored` in percent, not rounded. A placeholder\n`100.0` when nothing was scored.",
+      "type": "number",
+      "format": "double"
+    },
+    "partial": {
+      "description": "`true` when `--max-time` ran out before every mutant was tested.\nPartial runs score a timing-dependent subset, so they are never\ncompared.",
+      "type": "boolean"
+    },
+    "projects": {
+      "description": "On an aggregated merge's entry: per-project counts, each with its own\n`config_hash` scoping that project's trend.",
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/ProjectSummary"
+      }
+    },
+    "skipped": {
+      "description": "Mutants with status `skipped`.",
+      "type": "integer",
+      "format": "uint",
+      "minimum": 0
+    },
+    "survived": {
+      "description": "Mutants with status `survived`.",
+      "type": "integer",
+      "format": "uint",
+      "minimum": 0
+    },
+    "survivor_ids": {
+      "description": "Ids of the surviving mutants, which `fermut score` diffs between runs.\nEmpty when the run had none; absent from old entries.",
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "type": "string"
+      }
+    },
+    "timed_out": {
+      "description": "Mutants with status `timed_out`.",
+      "type": "integer",
+      "format": "uint",
+      "minimum": 0
+    },
+    "timestamp": {
+      "description": "When the run finished (RFC 3339, UTC).",
+      "type": "string"
+    },
+    "total": {
+      "description": "Mutants in the run, `equivalent` excluded. Absent from old entries.",
+      "type": [
+        "integer",
+        "null"
+      ],
+      "format": "uint",
+      "minimum": 0
+    },
+    "v": {
+      "description": "Entry schema version, currently `1`. Raised only by a breaking change.",
+      "type": "integer",
+      "format": "uint32",
+      "default": 0,
+      "minimum": 0
+    }
+  },
+  "required": [
+    "v",
+    "timestamp",
+    "mutation_score",
+    "killed",
+    "survived",
+    "timed_out",
+    "skipped",
+    "errored",
+    "equivalent"
+  ],
+  "definitions": {
+    "ProjectSummary": {
+      "description": "One project's slice of an aggregated (`fermut merge DIR=REPORT`) report.",
+      "type": "object",
+      "properties": {
+        "config_hash": {
+          "description": "The project's own `config_hash`, so its trend stays comparable when\nanother project's config changes.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "dir": {
+          "description": "Repo-relative project root, as given on the merge command line.",
+          "type": "string"
+        },
+        "equivalent": {
+          "description": "Mutants with status `equivalent`.",
+          "type": "integer",
+          "format": "uint",
+          "default": 0,
+          "minimum": 0
+        },
+        "errored": {
+          "description": "Mutants with status `error`.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "inferred_killed": {
+          "description": "Of `killed`, how many were inferred rather than run\n(`--only-dominators`).",
+          "type": "integer",
+          "format": "uint",
+          "default": 0,
+          "minimum": 0
+        },
+        "killed": {
+          "description": "Mutants with status `killed`.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "skipped": {
+          "description": "Mutants with status `skipped`.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "survived": {
+          "description": "Mutants with status `survived`.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "timed_out": {
+          "description": "Mutants with status `timed_out`.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "dir",
+        "config_hash",
+        "killed",
+        "survived",
+        "timed_out",
+        "skipped",
+        "errored",
+        "equivalent",
+        "inferred_killed"
+      ]
+    }
+  }
+}

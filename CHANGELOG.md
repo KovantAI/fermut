@@ -9,6 +9,9 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
 ## [Unreleased]
 
 ### Added
+- JSON Schemas and field tables for the run report, `fermut next`,
+  `fermut score` and the history log, generated from the code, on the new
+  [Output schemas](docs/reference/output-schemas.md) docs page.
 - `fermut migrate mutmut` explains mutmut 3's `timeout_multiplier`,
   `timeout_constant`, `max_stack_depth`, `debug` and `use_setproctitle`
   instead of reporting them as unknown keys, suggests `--parity` for a

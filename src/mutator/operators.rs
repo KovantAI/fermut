@@ -8,6 +8,9 @@
 
 use serde::{Deserialize, Serialize};
 
+/// Operator name in kebab case, without the `exp:` / `parity:` prefix the
+/// mutant id carries. See the operators reference for what each does.
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Copy, Clone, Debug, Serialize, Deserialize, PartialEq, Eq, Hash)]
 #[serde(rename_all = "kebab-case")]
 #[non_exhaustive]

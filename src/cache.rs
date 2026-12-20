@@ -280,14 +280,14 @@ pub fn test_unit(node_id: &str) -> &str {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
-struct CacheEntry {
-    file_hash: String,
+pub(crate) struct CacheEntry {
+    pub(crate) file_hash: String,
     /// Hash of run-shape inputs (runner, timeout, pytest args, per-mutant
     /// test selection, ...). Empty string for entries written by older
     /// fermut versions — those will simply miss on lookup and be re-run.
     #[serde(default)]
-    scope: String,
-    outcome: MutantOutcome,
+    pub(crate) scope: String,
+    pub(crate) outcome: MutantOutcome,
     /// Whether this outcome has already been run through the equivalence
     /// pipeline. A cached `Survived` written by a detector-*off* run is
     /// `false` — it was never classified, so a later detector-*on* run must
@@ -302,19 +302,19 @@ struct CacheEntry {
     /// only on a `Killed` outcome whose killer is known and covered. Lets the
     /// entry survive edits to other covering tests via [`Cache::lookup_killer`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    killer_scope: Option<String>,
+    pub(crate) killer_scope: Option<String>,
     /// The covering tests a `Survived`/`Equivalent` verdict rested on, when
     /// known precisely. Lets a later run re-check only new or changed tests
     /// via [`Cache::lookup_survivor`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    basis: Option<SurvivorBasis>,
+    pub(crate) basis: Option<SurvivorBasis>,
     /// Hex-encoded HMAC-SHA256 over `(mutant_id, file_hash, scope, outcome)`
     /// keyed by `FERMUT_CACHE_KEY`. Present only when the key was set at
     /// insert time. Verified at load time when the key is set; ignored when
     /// the key is unset (which keeps unsigned legacy entries usable for
     /// local-dev workflows that don't need integrity).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    mac: Option<String>,
+    pub(crate) mac: Option<String>,
 }
 
 fn cache_key_from_env() -> Option<Vec<u8>> {
@@ -412,6 +412,30 @@ impl Cache {
         let mut cache = Self::load_with_key(path, cache_key_from_env());
         cache.open_journal(path);
         cache
+    }
+
+    /// Load for inspection (`fermut cache`): like [`Cache::load`], journal
+    /// replayed, but without opening one for appends.
+    pub fn load_inspect(path: &Path) -> Self {
+        Self::load_with_key(path, cache_key_from_env())
+    }
+
+    /// The entry stored under `mutant_id`, whatever its hash and scope.
+    pub(crate) fn get(&self, mutant_id: &str) -> Option<&CacheEntry> {
+        self.entries.get(mutant_id)
+    }
+
+    /// Every `(key, entry)`, in no particular order.
+    pub(crate) fn iter(&self) -> impl Iterator<Item = (&String, &CacheEntry)> {
+        self.entries.iter()
+    }
+
+    /// Drop every entry whose key `keep` rejects; returns how many went.
+    /// Not journaled: callers [`save`](Self::save) right after.
+    pub fn retain(&mut self, mut keep: impl FnMut(&str) -> bool) -> usize {
+        let before = self.entries.len();
+        self.entries.retain(|k, _| keep(k));
+        before - self.entries.len()
     }
 
     /// Append from now on to `path`'s journal. A journal that can't be
@@ -791,6 +815,18 @@ mod tests {
             key: String::new(),
             site: None,
         }
+    }
+
+    #[test]
+    fn retain_drops_rejected_keys_and_counts_them() {
+        let mut c = Cache::default();
+        for id in ["a", "b", "c"] {
+            insert_killed(&mut c, id);
+        }
+        assert_eq!(c.retain(|k| k == "b"), 2);
+        assert_eq!(c.len(), 1);
+        assert!(c.get("b").is_some() && c.get("a").is_none());
+        assert_eq!(c.retain(|_| true), 0);
     }
 
     /// A run's cache: loaded under `key`, journaling to `path`'s journal.

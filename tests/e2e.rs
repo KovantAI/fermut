@@ -3886,3 +3886,96 @@ fn session_start_hook_falls_back_to_the_working_dir() {
         .clone();
     assert!(out.is_empty());
 }
+
+#[test]
+#[ignore = "requires pytest + pytest-cov + coverage on PATH; enable once env is set up"]
+fn cache_stats_why_and_prune_predict_the_next_run() {
+    // #132: edit one test after a run. `cache stats`/`why` must predict the
+    // next run's killer hits, survivor delta and misses; editing the source
+    // orphans the old mutant's entries, which `prune` drops.
+    let tmp = tempfile::tempdir().unwrap();
+    let proj = tmp.path();
+    let write = |rel: &str, body: &str| {
+        let p = proj.join(rel);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, body).unwrap();
+    };
+    let fermut = |args: &[&str]| {
+        let out = Command::cargo_bin("fermut")
+            .unwrap()
+            .current_dir(proj)
+            .args(args)
+            .assert()
+            .success();
+        String::from_utf8(out.get_output().stdout.clone()).unwrap()
+    };
+    write(
+        "pyproject.toml",
+        "[project]\nname = \"m\"\nversion = \"0\"\n",
+    );
+    write("pkg/__init__.py", "def lt(a, b):\n    return a < b\n");
+    let tests = "from pkg import lt\n\n\ndef test_lt():\n    assert lt(1, 2)\n\n\ndef test_lt2():\n    assert not lt(2, 1)\n";
+    write("tests/test_m.py", tests);
+    fermut(&["coverage", "pkg"]);
+    fermut(&[
+        "run",
+        "pkg",
+        "--no-ty-filter",
+        "--no-history",
+        "--fail-under",
+        "0",
+    ]);
+    let stats = fermut(&[
+        "cache",
+        "stats",
+        "pkg",
+        "--no-ty-filter",
+        "--format",
+        "json",
+    ]);
+    let v: serde_json::Value = serde_json::from_str(&stats).unwrap();
+    assert_eq!(v["by_lookup"]["hit"], v["mutants"], "{stats}");
+
+    write(
+        "tests/test_m.py",
+        &tests.replace("lt(1, 2)\n", "lt(1, 2)\n    assert lt(0, 2)\n"),
+    );
+    let stats = fermut(&[
+        "cache",
+        "stats",
+        "pkg",
+        "--no-ty-filter",
+        "--format",
+        "json",
+    ]);
+    let v: serde_json::Value = serde_json::from_str(&stats).unwrap();
+    assert_eq!(v["by_lookup"]["survivor_delta"], 1, "{stats}");
+    assert!(v["by_lookup"]["killer_hit"].as_u64() > Some(0), "{stats}");
+    assert_eq!(
+        v["miss_causes"]["killer_changed"], v["by_lookup"]["miss"],
+        "{stats}"
+    );
+    let why = fermut(&["cache", "why", "boundary-shift", "pkg", "--no-ty-filter"]);
+    assert!(
+        why.contains("survivor_delta (cached survived): re-runs 1 of 2"),
+        "{why}"
+    );
+
+    write("pkg/__init__.py", "def lt(a, b):\n    return a <= b\n");
+    let pruned = fermut(&["cache", "prune", "pkg", "--no-ty-filter"]);
+    assert!(pruned.contains("pruned"), "{pruned}");
+    let stats = fermut(&[
+        "cache",
+        "stats",
+        "pkg",
+        "--no-ty-filter",
+        "--format",
+        "json",
+    ]);
+    let v: serde_json::Value = serde_json::from_str(&stats).unwrap();
+    assert_eq!(
+        (v["orphans"].as_u64(), v["entries"].as_u64()),
+        (Some(0), Some(0)),
+        "{stats}"
+    );
+}

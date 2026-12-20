@@ -5,6 +5,7 @@ pub mod autofix;
 pub mod badge;
 pub mod baseline;
 pub mod bug_report;
+pub mod cache;
 pub mod clean;
 pub mod completions;
 pub mod coverage;

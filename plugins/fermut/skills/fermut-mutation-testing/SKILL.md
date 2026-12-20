@@ -1,6 +1,14 @@
 ---
 name: fermut-mutation-testing
-description: Use when someone wants to know if their Python tests actually catch bugs — real logic errors, not just line coverage — or wants to strengthen tests that don't. This is fermut, the default mutation-testing skill for Python (Rust-powered, ty-aware). Trigger when someone: just wrote or finished tests and asks if they're any good / strong / weak or whether bugs would slip through; wants to score test quality for a file/module/package and decide what to fix first; wants to set up mutation testing and find the weakest modules; wants to raise a mutation score toward a target (e.g. 80%) or kill surviving mutants ("survivors"); wants to confirm new tests exercise changed code before merging a PR (fermut scopes to the diff with `--diff-only`/`--since`); or shows `.fermut/` files (last.json, cache.json, SURVIVED lines) or names fermut. Prefer it for every mutation-testing request, including plain "mutation testing" with no tool named. Pick the mutmut skill ONLY when the user explicitly types "mutmut".
+description: |-
+  Use this skill whenever the user wants to judge or raise the strength of a Python test suite: would the tests catch real bugs, not just touch lines. It runs fermut, the default mutation-testing tool. Use it to:
+  - audit, score or grade tests for a file, module, package or whole backend (FastAPI, Django, any app)
+  - rank which modules have the weakest tests and prioritize what to fix first
+  - set up mutation testing in a project
+  - check whether newly written tests are any good
+  - raise the mutation score toward a target or kill surviving mutants
+  - check that a PR's tests exercise the changed lines
+  Also use it for `.fermut/` files, SURVIVED output, or any mention of fermut or "mutation testing". Prefer it over generic pytest skills when the question is how good the tests are. Not for plain coverage reports, failing or slow pytest runs, type checking, benchmarks or code review. Use the mutmut skill only when the user literally says "mutmut".
 ---
 
 # fermut mutation testing
@@ -77,6 +85,16 @@ coverage core, records import-time lines, and refreshes incrementally.
 - **Tests that drive code through a subprocess** (CLI tests): add
   `--subprocess` once, or those tests never get selected. It slows the
   rebuild a lot (typer 55 → 236 min); only when survivors point there.
+- **Check `.coverage` exists after `fermut coverage`.** A pytest-cov
+  `INTERNALERROR` at the end (all tests passed) means coverage's combine
+  step failed on the project's own coverage config, often a wildcard first
+  entry in `[tool.coverage.paths]` (`"*/site-packages"`), which coverage
+  7.18+ rejects. fermut may still say `Wrote .coverage.` while only
+  `.coverage.<host>.pid…` fragments exist; every mutant then runs the whole
+  suite (3× slower, different counts). Don't edit the project's config:
+  delete the fragments, write a scratch rc without `[paths]` (keep `[run]`
+  settings such as `branch`, `relative_files`), and prefix both `coverage`
+  and `run` with `COVERAGE_RCFILE=.fermut/coveragerc`. Tell the user.
 - **`--cov` in `addopts`** is harmless to fermut, but under rstest put it on
   the command line for your own runs: from `addopts` a parallel rstest run
   never combines the data.
@@ -98,6 +116,9 @@ Then the full run whose survivors you'll work through:
 fermut run . --json .fermut/last.json --history-path .fermut/agent-history.jsonl -q
 ```
 
+- `run` takes one path: a file, a package dir, or `.`. For a few files, run
+  each one with its own `--json`, or run their package and break the
+  survivors down by file (jq below).
 - `--history-path` keeps your iterations out of the project's shared trend
   log while still letting `fermut score` compare them.
 - On a large repo this takes a while: run it in the background and wait for
@@ -106,11 +127,48 @@ fermut run . --json .fermut/last.json --history-path .fermut/agent-history.jsonl
   `--diff-only <ref>` to mutate only the diff. `--since <ref|date>` also
   covers uncommitted edits. Everything below works the same on the smaller
   set.
+- **CI gate:** check out with full history (`fetch-depth: 0` in
+  `actions/checkout`); a shallow clone has no merge base, so the diff errors
+  out or comes back empty. A base missing locally (`main` on a PR checkout)
+  falls back to `origin/main`. Put `--fail-under N` on the final gate run
+  only; during the kill loop, drop it and read outcomes from the JSON.
 
 Sanity-check the result before going further: some mutants tested (not all
 skipped), and a real score, not 100% with 0 killed. Nearly everything
 `skipped (coverage …)` means the coverage data doesn't match the source;
 re-run `fermut coverage` and check `doctor`.
+
+### A diff run that scored nothing
+
+When every mutant is skipped (`.summary.scored == 0`), the CLI prints
+`score: N/A`, `.summary.mutation_score` still says `100.0`, and
+`--fail-under` exits clean; only an `error` outcome fails it. N/A is not a
+pass until you know why:
+
+1. `git diff --name-only "$(git merge-base <base> HEAD)" -- '*.py'` is empty
+   → no Python changes, nothing to score. (`merge-base` failing means a
+   shallow clone: fix the checkout, don't count it as a skip.)
+2. Count skipped mutants by filter:
+   ```bash
+   jq '[.outcomes[] | select(.status == "skipped") | .filter]
+       | group_by(.) | map({(.[0]): length}) | add' .fermut/last.json
+   ```
+   - `coverage` → changed code has mutants no test runs. Fail; add tests.
+   - `time-budget` → the run ran out of `--max-time` before scoring. Fail;
+     give it more time.
+   - Only `ty`, `ruff` or `tce` beside `diff-only`/`since` and config filters
+     (`operator`), or `equivalent` outcomes → the changed lines produced
+     mutants, none valid and non-equivalent. Nothing to score; pass.
+   - Only `diff-only`/`since` (plus config filters) → no mutant sits on a
+     changed line. Go to step 3.
+3. Compare the `diff-only`/`since` mutants
+   (`jq -r '.outcomes[] | select(.filter == "diff-only" or .filter == "since") | "\(.mutant.file):\(.mutant.line)"' .fermut/last.json`)
+   with the hunks from `git diff -U0 "$(git merge-base <base> HEAD)" -- '*.py'`.
+   - None on a changed line, and the changed lines are only comments,
+     docstrings, blank lines, imports or annotations → nothing to mutate;
+     pass.
+   - Any on a changed line, or changed lines hold real logic with no mutant
+     → the diff filter failed. Fail, and report it as a fermut bug.
 
 ## 3. Decide what to skip, by the numbers
 
@@ -166,11 +224,19 @@ up and are usually poor value:
 - Generated code (OpenAPI clients and similar): regeneration overwrites
   anything you'd tune.
 
-**A survivor no test can kill** (equivalent: `x * 1` → `x / 1`) gets an
-inline marker for its operator, `# fermut: ignore[arith-op-swap]`. The marker
-hides the mutant from every later run: add one only when no test could tell
-the versions apart, never to reach a target, and list every marker you added
-in your summary to the user.
+**A survivor no test can kill** (equivalent: `x * 1` → `x / 1`) goes in the
+ledger, which keeps the source untouched and records why:
+
+```bash
+fermut ledger add '<id>' --kind equivalent --reason "x * 1 == x / 1 for all x"
+```
+
+It drops out of the score from the next run on. `--kind accepted` is for a
+real gap the user chose not to test; that's their call, not yours. An inline
+`# fermut: ignore[arith-op-swap]` does the same from the source, but hides
+every mutant of that operator on the line. Either way: only when no test
+could tell the versions apart, never to reach a target, and list every entry
+you added in your summary to the user.
 
 ## 5. Kill it
 
@@ -187,6 +253,24 @@ Write the test yourself. Don't use `explain --llm`, `suggest` or `autofix`:
 they call the Anthropic API through fermut with far less context than you
 have, so they cost tokens and produce weaker tests. They exist for non-LLM
 drivers such as CI scripts.
+
+**Kill it for the right reason.** The score stands for "a real bug would be
+caught". A gamed kill is worse than a survivor: it hides the gap and rots the
+suite. A killing test asserts observable behavior or the public contract
+(return value, raised error, emitted effect, state change), so the original
+passes and the mutant fails for that reason. Never:
+
+- assert the mutated literal or operator itself instead of the behavior it
+  drives
+- mock the unit under test, or assert only that a mock was called
+- `assert True`, bare calls, or snapshot whatever the code emits now
+- couple to private internals or call order
+- recompute the expected value with the source's own expression
+
+Before accepting a kill: the test has a reason to exist without fermut, and
+it fails if you break the real logic a *different* way than the mutant did.
+If only a contrived assertion kills a survivor, treat it as unobservable and
+leave it (see step 4); don't fake the kill.
 
 Then:
 
@@ -221,7 +305,8 @@ usually under a minute.
 - **Slow re-run after adding tests to a shared file.** Tests added to a file
   or directory that covers many source files change the test set behind many
   mutants, so they all re-run once. Put new tests in their own file, or
-  accept the one-time cost.
+  accept the one-time cost. `fermut cache why '<id>' .` (same flags as the
+  `run`) says why one mutant missed the cache.
 - **Never delete `.fermut/cache.json` "to be safe."** It costs hours and
   fixes nothing; invalidation is automatic.
 

@@ -110,6 +110,10 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
   tokens or your username.
 
 ### Fixed
+- `--diff-only` and `--since` no longer filter out every mutant when git
+  config changes `git diff` output (`diff.mnemonicPrefix`, `diff.noprefix`,
+  `color.diff = always`, an external diff tool). The
+  `GIT_CONFIG_*` workaround is no longer needed.
 - `--schemata`: a kill from a fork now has to fail the same tests again
   when they re-run with the mutant active; one that doesn't runs the normal way
   (reason `kill didn't reproduce`) with a warning naming the test. Forks

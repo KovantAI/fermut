@@ -116,24 +116,7 @@ fn hash_with_shard(cfg: &Config, shard: Option<(u32, u32)>, mutants_from: Option
     if cfg.mutate_migrations {
         h.update(b"|migrations=on");
     }
-    h.update(b"|ops=");
-    if let Some(allow) = &cfg.ops_allow {
-        let mut sorted: Vec<String> = allow.iter().map(|o| format!("{o:?}")).collect();
-        sorted.sort();
-        for o in sorted {
-            h.update(b"|");
-            h.update(o.as_bytes());
-        }
-    } else {
-        h.update(b"all");
-    }
-    h.update(b"|deny=");
-    let mut sorted: Vec<String> = cfg.ops_deny.iter().map(|o| format!("{o:?}")).collect();
-    sorted.sort();
-    for o in sorted {
-        h.update(b"|");
-        h.update(o.as_bytes());
-    }
+    feed_ops(&mut h, &cfg.ops_allow, &cfg.ops_deny);
     // Parity operators expand the mutant set, so a parity run's score is not
     // comparable to a non-parity one.
     h.update(b"|parity=");
@@ -145,6 +128,16 @@ fn hash_with_shard(cfg: &Config, shard: Option<(u32, u32)>, mutants_from: Option
     if cfg.operator_profile != crate::config::OperatorProfile::Classic {
         h.update(b"|profile=");
         h.update(cfg.operator_profile.name().as_bytes());
+    }
+    // `[[overrides]]` change the universe per path. Fed only when present, so
+    // configs without them keep their hash.
+    for o in &cfg.overrides.entries {
+        h.update(b"|override=");
+        for p in &o.paths {
+            feed(&mut h, p.as_bytes());
+        }
+        h.update(o.operator_profile.name().as_bytes());
+        feed_ops(&mut h, &o.ops_allow, &o.ops_deny);
     }
     // A run with inferred kills is not comparable to an all-observed one:
     // `trend` shows the switch as a config change, not a score move. Fed only
@@ -270,6 +263,32 @@ fn hash_with_shard(cfg: &Config, shard: Option<(u32, u32)>, mutants_from: Option
     hex::encode(h.finalize())
 }
 
+/// The `--ops` allowlist and `--skip-ops` denylist, order-independent.
+fn feed_ops(
+    h: &mut Sha256,
+    allow: &Option<std::collections::HashSet<crate::mutator::Operator>>,
+    deny: &std::collections::HashSet<crate::mutator::Operator>,
+) {
+    h.update(b"|ops=");
+    if let Some(allow) = allow {
+        let mut sorted: Vec<String> = allow.iter().map(|o| format!("{o:?}")).collect();
+        sorted.sort();
+        for o in sorted {
+            h.update(b"|");
+            h.update(o.as_bytes());
+        }
+    } else {
+        h.update(b"all");
+    }
+    h.update(b"|deny=");
+    let mut sorted: Vec<String> = deny.iter().map(|o| format!("{o:?}")).collect();
+    sorted.sort();
+    for o in sorted {
+        h.update(b"|");
+        h.update(o.as_bytes());
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -293,6 +312,7 @@ mod tests {
             parity: false,
             ops_allow: None,
             ops_deny: Default::default(),
+            overrides: Default::default(),
             diff_base: None,
             since: None,
             coverage_path: None,

@@ -13,7 +13,8 @@ use tracing::{info, warn};
 
 use super::RunConfigArgs;
 use crate::config::{
-    CacheScope, Config, ConfigSource, IsolationMode, LoadedConfig, MemoryCap, RunnerKind,
+    CacheScope, Config, ConfigSource, IsolationMode, LoadedConfig, MemoryCap, OperatorProfile,
+    RunnerKind,
 };
 use crate::filter;
 use crate::mutator::Operator;
@@ -168,6 +169,8 @@ pub(crate) fn build_config(
     if matches!(f.operators, Some(crate::cli::OperatorProfileCli::Default)) {
         warn!("{}", crate::config::DEPRECATED_DEFAULT_PROFILE);
     }
+    // A CLI flag beats `[[overrides]]` for its key, as it beats the file.
+    let cli_sets = (f.operators.is_some(), f.ops.is_some(), f.skip_ops.is_some());
     let operator_profile = f
         .operators
         .map(Into::into)
@@ -494,6 +497,12 @@ pub(crate) fn build_config(
         .chain(configured_root.as_deref())
         .collect();
     let exclude = rebase_excludes(exclude, &source_root, &anchors);
+    let overrides = resolve_overrides(
+        file.overrides.as_deref().unwrap_or_default(),
+        &anchors,
+        cli_sets,
+        (operator_profile, &ops_allow, &ops_deny),
+    )?;
     let ignore_patterns = file.ignore_patterns.clone().unwrap_or_default();
     for pat in &ignore_patterns {
         regex::Regex::new(pat)
@@ -585,6 +594,7 @@ pub(crate) fn build_config(
         operator_profile,
         ops_allow,
         ops_deny,
+        overrides,
         diff_base,
         since,
         coverage_path,
@@ -881,6 +891,55 @@ fn parse_isolation_env(s: String) -> Option<IsolationMode> {
 /// Under `value_delimiter = ','`, clap turns `--ops ""` into `vec![""]`, not
 /// `vec![]`. Filter blanks before the empty-check so `--ops ""` clears the
 /// list (intended escape hatch) instead of erroring on an unknown operator.
+/// Resolve `[[overrides]]`: validate globs and fill each entry's unset keys
+/// (and keys a CLI flag set, `cli_sets` = operators/ops/skip_ops) from the
+/// global values, so the first match decides alone.
+fn resolve_overrides(
+    entries: &[crate::config::file::FileOverride],
+    anchors: &[&Path],
+    cli_sets: (bool, bool, bool),
+    global: (
+        OperatorProfile,
+        &Option<HashSet<Operator>>,
+        &HashSet<Operator>,
+    ),
+) -> Result<crate::config::PathOverrides> {
+    let mut out = crate::config::PathOverrides {
+        roots: anchors
+            .iter()
+            .map(|a| a.canonicalize().unwrap_or_else(|_| a.to_path_buf()))
+            .collect(),
+        entries: Vec::new(),
+    };
+    out.roots.dedup();
+    for (i, o) in entries.iter().enumerate() {
+        anyhow::ensure!(
+            !o.paths.is_empty(),
+            "[[overrides]] entry {} has no `paths`",
+            i + 1
+        );
+        let mut b = globset::GlobSetBuilder::new();
+        for p in &o.paths {
+            b.add(globset::Glob::new(p).with_context(|| format!("invalid overrides glob: {p:?}"))?);
+        }
+        let (cli_profile, cli_ops, cli_skip) = cli_sets;
+        out.entries.push(crate::config::PathOverride {
+            paths: o.paths.clone(),
+            globs: b.build().context("compiling overrides globs")?,
+            operator_profile: o.operators.filter(|_| !cli_profile).unwrap_or(global.0),
+            ops_allow: match &o.ops {
+                Some(_) if !cli_ops => merge_op_list(None, &o.ops)?,
+                _ => global.1.clone(),
+            },
+            ops_deny: match &o.skip_ops {
+                Some(_) if !cli_skip => merge_op_list(None, &o.skip_ops)?.unwrap_or_default(),
+                _ => global.2.clone(),
+            },
+        });
+    }
+    Ok(out)
+}
+
 fn merge_op_list(
     cli: Option<Vec<String>>,
     file: &Option<Vec<String>>,
@@ -1435,6 +1494,68 @@ mod tests {
                 "resolve_smart_order({cli_no}, {cli_yes}, {file:?})"
             );
         }
+    }
+
+    #[test]
+    fn overrides_scope_operators_by_path_and_cli_flags_beat_them() {
+        use crate::filter::Filter;
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::write(
+            tmp.path().join("fermut.toml"),
+            "skip_ops = [\"arith-op-swap\"]\n\
+             [[overrides]]\npaths = [\"legacy/**\"]\nskip_ops = [\"number-shift\"]\n\
+             [[overrides]]\npaths = [\"legacy/**\", \"gen/**\"]\nops = [\"bool-op-swap\"]\n",
+        )
+        .unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        let cfg = call(tmp.path().to_path_buf(), None).unwrap();
+        let admits = |file: &str, op| {
+            let mut m = crate::mutator::visitor::collect(Path::new("t.py"), "x = a + 1\n")
+                .unwrap()
+                .remove(0);
+            m.file = root.join(file);
+            m.operator = op;
+            crate::filter::operator::OperatorFilter::new(
+                cfg.ops_allow.clone(),
+                cfg.ops_deny.clone(),
+            )
+            .with_overrides(cfg.overrides.clone())
+            .admits(&m)
+            .unwrap()
+        };
+        // First match wins, whole: legacy/ uses only the first entry's lists.
+        assert!(admits("legacy/a.py", Operator::ArithOpSwap));
+        assert!(!admits("legacy/a.py", Operator::NumberShift));
+        assert!(admits("gen/a.py", Operator::BoolOpSwap));
+        assert!(!admits("gen/a.py", Operator::NumberShift));
+        // Elsewhere the global lists apply.
+        assert!(!admits("core/a.py", Operator::ArithOpSwap));
+        assert!(admits("core/a.py", Operator::NumberShift));
+        assert_ne!(
+            crate::history::config_hash(&cfg),
+            crate::history::config_hash(&Config {
+                overrides: Default::default(),
+                ..cfg.clone()
+            }),
+            "overrides scope the history hash"
+        );
+
+        // `--skip-ops` replaces the override's skip_ops too.
+        let mut f = empty_filter();
+        f.skip_ops = Some(vec!["number-shift".into()]);
+        let cfg = call_with_filter(tmp.path().to_path_buf(), None, f).unwrap();
+        assert_eq!(cfg.overrides.entries[0].ops_deny, cfg.ops_deny);
+
+        std::fs::write(
+            tmp.path().join("fermut.toml"),
+            "[[overrides]]\npaths = [\"[\"]\n",
+        )
+        .unwrap();
+        let err = call(tmp.path().to_path_buf(), None).unwrap_err();
+        assert!(
+            format!("{err:#}").contains("invalid overrides glob"),
+            "{err:#}"
+        );
     }
 
     #[test]

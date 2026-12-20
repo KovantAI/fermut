@@ -149,3 +149,137 @@ fn rel(root: &Path, path: &Path) -> String {
         .to_string_lossy()
         .into_owned()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::mutator::Operator;
+    use ruff_text_size::TextRange;
+
+    fn mutant_at(file: &Path, line: u32) -> Mutant {
+        Mutant {
+            id: "t".into(),
+            file: file.to_path_buf(),
+            operator: Operator::ArithOpSwap,
+            range: TextRange::new(0u32.into(), 1u32.into()),
+            original: "+".into(),
+            replacement: "-".into(),
+            line,
+            stmt_line: line,
+            body_line: 0,
+            key: String::new(),
+            site: None,
+        }
+    }
+
+    /// Identity hashes of mutants on `lines` of `mod.py`, given its source,
+    /// `util.py`'s and a coverage.json `contexts` body for both files.
+    fn hashes<const N: usize>(
+        module: &str,
+        util: &str,
+        files: &str,
+        lines: [u32; N],
+    ) -> [String; N] {
+        let tmp = tempfile::tempdir().unwrap();
+        let py = tmp.path().join("mod.py");
+        std::fs::write(&py, module).unwrap();
+        std::fs::write(tmp.path().join("util.py"), util).unwrap();
+        let cov_path = tmp.path().join("coverage.json");
+        std::fs::write(&cov_path, format!(r#"{{"files": {{{files}}}}}"#)).unwrap();
+        let cov = CoverageContexts::from_json(&cov_path, tmp.path(), tmp.path()).unwrap();
+        let id = CovIdentity::build(&cov, &tmp.path().join("tests"), [py.as_path()]);
+        lines.map(|line| id.hash_for(&cov, &mutant_at(&py, line)).unwrap())
+    }
+
+    /// Line 3 (`bar`, run by test_a, which also runs `util.helper`), line 5
+    /// (`foo`, run by test_b) and line 1 (import time: collecting `tests/t.py`
+    /// also ran the `def foo` line).
+    fn cov_hashes(module: &str, util: &str) -> [String; 3] {
+        let files = r#"
+            "mod.py": {"contexts": {
+                "1": ["tests/t.py|collect"], "4": ["tests/t.py|collect"],
+                "3": ["tests/t.py::test_a|run"], "5": ["tests/t.py::test_b|run"]}},
+            "util.py": {"contexts": {"2": ["tests/t.py::test_a|run"]}}"#;
+        hashes(module, util, files, [3, 5, 1])
+    }
+
+    const MOD: &str =
+        "import util\ndef bar(x):\n    return x + util.helper()\ndef foo(x):\n    return x * 2\n";
+    const UTIL: &str = "def helper():\n    return 3\n";
+
+    #[test]
+    fn tracks_only_the_code_a_mutants_tests_ran() {
+        let [bar, foo, import] = cov_hashes(MOD, UTIL);
+
+        // Editing foo's body: bar's tests never ran foo, and importing the
+        // module ran only foo's `def` line, not its body.
+        let [bar2, foo2, import2] = cov_hashes(&MOD.replace("x * 2", "x * 3"), UTIL);
+        assert_eq!(bar, bar2);
+        assert_ne!(foo, foo2);
+        assert_eq!(import, import2);
+
+        // Editing another file's function bar's test calls: bar re-runs, foo doesn't.
+        let [bar3, foo3, _] = cov_hashes(MOD, &UTIL.replace('3', "4"));
+        assert_ne!(bar, bar3);
+        assert_eq!(foo, foo3);
+
+        // Import-time code anywhere re-runs everything.
+        let [bar4, foo4, import4] = cov_hashes(MOD, &format!("LIMIT = 1\n{UTIL}"));
+        assert_ne!(bar, bar4);
+        assert_ne!(foo, foo4);
+        assert_ne!(import, import4);
+
+        // A comment, or a new undecorated helper no test runs: nothing re-runs.
+        let all = [bar, foo, import];
+        let reformatted = MOD.replace("def foo(x):\n", "def foo(x):  # doubled\n");
+        assert_eq!(cov_hashes(&reformatted, UTIL), all);
+        let helper = format!("{MOD}def unused():\n    return 0\n");
+        assert_eq!(cov_hashes(&helper, UTIL), all);
+    }
+
+    /// Line 9 (`bar`, run by test_a) of `module`, where import ran lines 2 (a
+    /// class field) and 6 (`make`, called at module level) and test_b ran
+    /// line 4 (a method body).
+    fn import_time_hash(module: &str) -> String {
+        let files = r#""mod.py": {"contexts": {
+            "2": ["tests/t.py|collect"], "6": ["tests/t.py|collect"],
+            "7": ["tests/t.py|collect"], "4": ["tests/t.py::test_b|run"],
+            "9": ["tests/t.py::test_a|run"]}}"#;
+        let [h] = hashes(module, "", files, [9]);
+        h
+    }
+
+    const IMPORT_TIME: &str = "class Cfg:\n    LIMIT = 1\n    def get(self):\n        return 1\ndef make():\n    return 1\nAPP = make()\ndef bar():\n    return Cfg.LIMIT + APP\n";
+
+    #[test]
+    fn sees_code_that_ran_at_import() {
+        let bar = import_time_hash(IMPORT_TIME);
+        // A class field: runs at import, shapes what bar reads.
+        assert_ne!(
+            bar,
+            import_time_hash(&IMPORT_TIME.replace("LIMIT = 1", "LIMIT = 2"))
+        );
+        // A function called at module level: `APP` is what bar reads.
+        let make = IMPORT_TIME.replace("def make():\n    return 1", "def make():\n    return 2");
+        assert_ne!(bar, import_time_hash(&make));
+        // A method body bar's test never ran stays out of it.
+        let get = IMPORT_TIME.replace(
+            "def get(self):\n        return 1",
+            "def get(self):\n        return 2",
+        );
+        assert_eq!(bar, import_time_hash(&get));
+    }
+
+    #[test]
+    fn uncovered_mutant_has_no_identity() {
+        let files = r#""mod.py": {"contexts": {"3": ["tests/t.py::test_a|run"]}}"#;
+        let tmp = tempfile::tempdir().unwrap();
+        let py = tmp.path().join("mod.py");
+        std::fs::write(&py, MOD).unwrap();
+        let cov_path = tmp.path().join("coverage.json");
+        std::fs::write(&cov_path, format!(r#"{{"files": {{{files}}}}}"#)).unwrap();
+        let cov = CoverageContexts::from_json(&cov_path, tmp.path(), tmp.path()).unwrap();
+        let id = CovIdentity::build(&cov, &tmp.path().join("tests"), [py.as_path()]);
+        assert!(id.hash_for(&cov, &mutant_at(&py, 5)).is_none());
+    }
+}

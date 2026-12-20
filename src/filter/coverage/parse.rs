@@ -392,10 +392,6 @@ fn widen_import_time(per_line: &mut HashMap<u32, Vec<String>>) {
     }
 }
 
-/// Coverage.py tags every context with a phase suffix: `|run`, `|setup`,
-/// `|teardown`. Strip it so we get a stable pytest nodeid back. Empty contexts
-/// (the `""` covering import-time execution) are dropped — they don't map to
-/// a test we can run.
 /// Fewest distinct tests before [`one_test_per_line`] judges a DB: a tiny
 /// suite can honestly have no line two tests share.
 const MIN_TESTS_FOR_SHARING_CHECK: usize = 10;
@@ -420,6 +416,10 @@ pub(super) fn one_test_per_line(map: &HashMap<PathBuf, HashMap<u32, Vec<String>>
     tests.len() >= MIN_TESTS_FOR_SHARING_CHECK
 }
 
+/// Coverage.py tags every context with a phase suffix: `|run`, `|setup`,
+/// `|teardown`. Strip it so we get a stable pytest nodeid back. Empty contexts
+/// (the `""` covering import-time execution) are dropped — they don't map to
+/// a test we can run.
 fn clean_test_ids(raw: &[String]) -> Vec<String> {
     let mut seen: BTreeSet<String> = BTreeSet::new();
     for id in raw {
@@ -604,3 +604,6 @@ fn rebase_node_id(
         None => rebased_path,
     })
 }
+
+#[cfg(test)]
+mod tests;

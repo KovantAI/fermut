@@ -172,7 +172,19 @@ fn git_untracked(cwd: &Path) -> Result<HashSet<PathBuf>> {
 
 fn git_diff(args: &[&str], cwd: &Path) -> Result<String> {
     let mut cmd = Command::new("git");
-    cmd.arg("diff").args(args).current_dir(cwd);
+    // Pin the output format `parse_unified_diff` reads: user config such as
+    // `diff.mnemonicPrefix`, `diff.noprefix`, `color.diff=always` or an
+    // external diff driver otherwise changes the `+++ b/` lines, and every
+    // mutant is silently filtered out.
+    cmd.arg("diff")
+        .args([
+            "--no-ext-diff",
+            "--no-color",
+            "--src-prefix=a/",
+            "--dst-prefix=b/",
+        ])
+        .args(args)
+        .current_dir(cwd);
     let out = cmd
         .output()
         .context("could not run `git` — is it installed and on PATH?")?;
@@ -396,6 +408,33 @@ mod tests {
             set,
             [2u32].into_iter().collect(),
             "diff-only should scope in the uncommitted edit to line 2"
+        );
+    }
+
+    /// Regression: `diff.mnemonicPrefix` (`c/` / `w/` prefixes) and friends
+    /// used to break the `+++ b/` parse, filtering out every mutant.
+    #[test]
+    fn diff_only_ignores_user_diff_prefix_config() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cwd = tmp.path();
+        git(cwd, &["init", "-q", "-b", "main"]);
+        git(cwd, &["config", "user.email", "t@t"]);
+        git(cwd, &["config", "user.name", "t"]);
+        git(cwd, &["config", "diff.mnemonicPrefix", "true"]);
+        git(cwd, &["config", "diff.noprefix", "true"]);
+        git(cwd, &["config", "color.diff", "always"]);
+        std::fs::write(cwd.join("f.py"), "a\nb\nc\n").unwrap();
+        git(cwd, &["add", "."]);
+        git(cwd, &["commit", "-qm", "base"]);
+        git(cwd, &["checkout", "-qb", "feat"]);
+        std::fs::write(cwd.join("f.py"), "a\nB\nc\n").unwrap();
+
+        let filter = DiffFilter::from_git("main", cwd).unwrap();
+        let key = cwd.join("f.py");
+        let key = key.canonicalize().unwrap_or(key);
+        assert_eq!(
+            filter.changed.get(&key).cloned().unwrap_or_default(),
+            [2u32].into_iter().collect()
         );
     }
 

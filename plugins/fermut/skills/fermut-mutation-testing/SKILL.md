@@ -106,11 +106,48 @@ fermut run . --json .fermut/last.json --history-path .fermut/agent-history.jsonl
   `--diff-only <ref>` to mutate only the diff. `--since <ref|date>` also
   covers uncommitted edits. Everything below works the same on the smaller
   set.
+- **CI gate:** check out with full history (`fetch-depth: 0` in
+  `actions/checkout`); a shallow clone has no merge base, so the diff errors
+  out or comes back empty. A base missing locally (`main` on a PR checkout)
+  falls back to `origin/main`. Put `--fail-under N` on the final gate run
+  only; during the kill loop, drop it and read outcomes from the JSON.
 
 Sanity-check the result before going further: some mutants tested (not all
 skipped), and a real score, not 100% with 0 killed. Nearly everything
 `skipped (coverage …)` means the coverage data doesn't match the source;
 re-run `fermut coverage` and check `doctor`.
+
+### A diff run that scored nothing
+
+When every mutant is skipped (`.summary.scored == 0`), the CLI prints
+`score: N/A`, `.summary.mutation_score` still says `100.0`, and
+`--fail-under` exits clean; only an `error` outcome fails it. N/A is not a
+pass until you know why:
+
+1. `git diff --name-only "$(git merge-base <base> HEAD)" -- '*.py'` is empty
+   → no Python changes, nothing to score. (`merge-base` failing means a
+   shallow clone: fix the checkout, don't count it as a skip.)
+2. Count skipped mutants by filter:
+   ```bash
+   jq '[.outcomes[] | select(.status == "skipped") | .filter]
+       | group_by(.) | map({(.[0]): length}) | add' .fermut/last.json
+   ```
+   - `coverage` → changed code has mutants no test runs. Fail; add tests.
+   - `time-budget` → the run ran out of `--max-time` before scoring. Fail;
+     give it more time.
+   - Only `ty`, `ruff` or `tce` beside `diff-only`/`since` and config filters
+     (`operator`), or `equivalent` outcomes → the changed lines produced
+     mutants, none valid and non-equivalent. Nothing to score; pass.
+   - Only `diff-only`/`since` (plus config filters) → no mutant sits on a
+     changed line. Go to step 3.
+3. Compare the `diff-only`/`since` mutants
+   (`jq -r '.outcomes[] | select(.filter == "diff-only" or .filter == "since") | "\(.mutant.file):\(.mutant.line)"' .fermut/last.json`)
+   with the hunks from `git diff -U0 "$(git merge-base <base> HEAD)" -- '*.py'`.
+   - None on a changed line, and the changed lines are only comments,
+     docstrings, blank lines, imports or annotations → nothing to mutate;
+     pass.
+   - Any on a changed line, or changed lines hold real logic with no mutant
+     → the diff filter failed. Fail, and report it as a fermut bug.
 
 ## 3. Decide what to skip, by the numbers
 
@@ -187,6 +224,24 @@ Write the test yourself. Don't use `explain --llm`, `suggest` or `autofix`:
 they call the Anthropic API through fermut with far less context than you
 have, so they cost tokens and produce weaker tests. They exist for non-LLM
 drivers such as CI scripts.
+
+**Kill it for the right reason.** The score stands for "a real bug would be
+caught". A gamed kill is worse than a survivor: it hides the gap and rots the
+suite. A killing test asserts observable behavior or the public contract
+(return value, raised error, emitted effect, state change), so the original
+passes and the mutant fails for that reason. Never:
+
+- assert the mutated literal or operator itself instead of the behavior it
+  drives
+- mock the unit under test, or assert only that a mock was called
+- `assert True`, bare calls, or snapshot whatever the code emits now
+- couple to private internals or call order
+- recompute the expected value with the source's own expression
+
+Before accepting a kill: the test has a reason to exist without fermut, and
+it fails if you break the real logic a *different* way than the mutant did.
+If only a contrived assertion kills a survivor, treat it as unobservable and
+leave it (see step 4); don't fake the kill.
 
 Then:
 

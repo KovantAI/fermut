@@ -1,24 +1,9 @@
-#[test]
-fn schemata_shares_the_normal_runs_cache() {
-    // Same verdicts by design, so turning schemata on or off keeps the
-    // cache warm instead of re-running everything.
-    let on = Config {
-        schemata: true,
-        ..base_test_config()
-    };
-    let off = Config {
-        schemata: false,
-        ..base_test_config()
-    };
-    assert_eq!(compute_scope_prefix(&on), compute_scope_prefix(&off));
-    assert_eq!(runner_cache_tag(RunnerKind::Pytest), "pytest");
-}
-
 use super::*;
+use crate::config::{MemoryCap, RunnerKind};
 use crate::mutator::Operator;
 use ruff_text_size::{TextRange, TextSize};
 
-fn arith_mutant(source: &str, original: &str, replacement: &str) -> Mutant {
+pub(super) fn arith_mutant(source: &str, original: &str, replacement: &str) -> Mutant {
     let start = source.find(original).unwrap();
     Mutant {
         id: "t".into(),
@@ -217,59 +202,6 @@ fn remap_provable_arith_zero_via_pattern_rule_does_not_promote_to_equivalent() {
     assert!(matches!(result, MutantOutcome::Survived { .. }));
 }
 
-#[test]
-fn mutant_identity_hash_uses_scope_map_in_scope_mode() {
-    // `bar`-side mutant: scope mode must produce a hash that survives a
-    // body edit to `foo` (sibling top-level fn). File mode must not.
-    use crate::config::CacheScope;
-    let path = PathBuf::from("t.py");
-    let src_a = "def foo():\n    return 1\n\ndef bar():\n    return 99\n";
-    let src_b = "def foo():\n    return 42\n\ndef bar():\n    return 99\n";
-
-    let map_a = ast_hash::compute_scope_map(src_a).unwrap();
-    let map_b = ast_hash::compute_scope_map(src_b).unwrap();
-    let mut maps_a = HashMap::new();
-    maps_a.insert(path.clone(), map_a);
-    let mut maps_b = HashMap::new();
-    maps_b.insert(path.clone(), map_b);
-
-    let mut files_a = HashMap::new();
-    files_a.insert(path.clone(), ast_hash::hash_ast_source(src_a).unwrap());
-    let mut files_b = HashMap::new();
-    files_b.insert(path.clone(), ast_hash::hash_ast_source(src_b).unwrap());
-
-    // Build a mutant pointing at the `99` literal in bar's body.
-    let start = src_a.find("99").unwrap();
-    let mut m = arith_mutant(src_a, "99", "100");
-    m.file = path.clone();
-    m.range = TextRange::new(
-        TextSize::from(start as u32),
-        TextSize::from((start + 2) as u32),
-    );
-
-    let scope_cfg = Config {
-        cache_scope: CacheScope::Scope,
-        ..base_test_config()
-    };
-    let file_cfg = Config {
-        cache_scope: CacheScope::File,
-        ..base_test_config()
-    };
-
-    // Scope mode: bar-side hash stable across edits to foo's body.
-    let scope_a = mutant_identity_hash(&scope_cfg, &m, &files_a, &maps_a, None).unwrap();
-    let scope_b = mutant_identity_hash(&scope_cfg, &m, &files_b, &maps_b, None).unwrap();
-    assert_eq!(
-        scope_a, scope_b,
-        "scope-mode bar hash must survive foo edit"
-    );
-
-    // File mode: any AST change anywhere invalidates the hash.
-    let file_a = mutant_identity_hash(&file_cfg, &m, &files_a, &maps_a, None).unwrap();
-    let file_b = mutant_identity_hash(&file_cfg, &m, &files_b, &maps_b, None).unwrap();
-    assert_ne!(file_a, file_b, "file-mode bar hash must change on foo edit");
-}
-
 /// Project fixture for per-mutant scope tests:
 ///
 /// ```text
@@ -315,7 +247,7 @@ impl ScopeFixture {
         std::fs::write(p, body).unwrap();
     }
 
-    fn write_coverage(&self, lines: &[(u32, &[&str])]) {
+    pub(super) fn write_coverage(&self, lines: &[(u32, &[&str])]) {
         let contexts: serde_json::Map<String, serde_json::Value> = lines
             .iter()
             .map(|(line, ids)| {
@@ -348,7 +280,7 @@ impl ScopeFixture {
         }
     }
 
-    fn mutant(&self, line: u32) -> Mutant {
+    pub(super) fn mutant(&self, line: u32) -> Mutant {
         let mut m = arith_mutant("x = 1 + 1", "+", "-");
         m.file = self.root().join("src/calc.py");
         m.line = line;
@@ -357,7 +289,7 @@ impl ScopeFixture {
     }
 
     /// Scope of the mutant on `line` against the tree as it is now.
-    fn scope(&self, cfg: &Config, line: u32) -> String {
+    pub(super) fn scope(&self, cfg: &Config, line: u32) -> String {
         let tree = TestTree::walk(&cfg.tests_path());
         compute_mutant_scope(&compute_scope_prefix(cfg), cfg, &tree, &self.mutant(line))
     }
@@ -409,212 +341,10 @@ fn prepare_candidates_applies_only_cheap_filters() {
     assert_eq!(lines, [1, 3]);
 }
 
-#[test]
-fn scope_prefix_ignores_test_edits() {
-    // The test fingerprint lives in the per-mutant scope now, not in the
-    // prefix every entry shares.
-    let fx = ScopeFixture::new();
-    let cfg = fx.config(RunnerKind::Pytest, true);
-    let before = compute_scope_prefix(&cfg);
-    fx.write("tests/b/test_b.py", "def test_b(): assert 1\n");
-    assert_eq!(before, compute_scope_prefix(&cfg));
-}
-
-#[test]
-fn scope_prefix_tracks_the_private_home() {
-    let on = base_test_config();
-    let off = Config {
-        private_home: false,
-        ..base_test_config()
-    };
-    assert_ne!(compute_scope_prefix(&on), compute_scope_prefix(&off));
-}
-
-#[cfg(unix)]
-#[test]
-fn scope_prefix_keys_the_interpreter_not_its_spelling() {
-    let d = tempfile::tempdir().unwrap();
-    std::fs::write(d.path().join("python3.13"), "").unwrap();
-    for venv in ["a", "b"] {
-        let bin = d.path().join(venv).join("bin");
-        std::fs::create_dir_all(&bin).unwrap();
-        std::os::unix::fs::symlink(d.path().join("python3.13"), bin.join("python")).unwrap();
-    }
-    let with = |p: &str| {
-        compute_scope_prefix(&Config {
-            python: Some(d.path().join(p)),
-            ..base_test_config()
-        })
-    };
-    assert_eq!(with("a/bin/python"), with("b/../a/bin/python"));
-    assert_ne!(with("a/bin/python"), with("b/bin/python"));
-}
-
-#[test]
-fn scope_prefix_tracks_the_timeout_factor() {
-    let mut cfg = base_test_config();
-    let unset = compute_scope_prefix(&cfg);
-    cfg.timeout_factor = Some(3.0);
-    let three = compute_scope_prefix(&cfg);
-    cfg.timeout_factor = Some(4.0);
-    assert_ne!(unset, three);
-    assert_ne!(three, compute_scope_prefix(&cfg));
-}
-
-#[test]
-fn scope_prefix_tracks_only_an_explicit_memory_cap() {
-    let mut cfg = base_test_config();
-    let auto = compute_scope_prefix(&cfg);
-    cfg.max_memory = MemoryCap::Off;
-    assert_eq!(
-        auto,
-        compute_scope_prefix(&cfg),
-        "old caches keep their scope"
-    );
-    cfg.max_memory = MemoryCap::Bytes(1 << 30);
-    assert_ne!(auto, compute_scope_prefix(&cfg));
-}
-
-#[test]
-fn memory_cap_is_explicit_or_sized_from_the_baseline_peak() {
-    assert_eq!(memory_cap_bytes(MemoryCap::Off, Some(1 << 30)), None);
-    assert_eq!(memory_cap_bytes(MemoryCap::Bytes(5), None), Some(5));
-    assert_eq!(
-        memory_cap_bytes(MemoryCap::Auto, None),
-        None,
-        "no baseline, no cap"
-    );
-    assert_eq!(
-        memory_cap_bytes(MemoryCap::Auto, Some(1 << 30)),
-        Some(4 << 30)
-    );
-}
-
-#[test]
-fn mutant_scope_survives_edit_to_non_covering_test() {
-    let fx = ScopeFixture::new();
-    let cfg = fx.config(RunnerKind::Pytest, true);
-    let before = fx.scope(&cfg, 1);
-    assert_eq!(before, fx.scope(&cfg, 1), "scope must be stable");
-    fx.write("tests/b/test_b.py", "def test_b(): assert 1\n");
-    fx.write("tests/b/conftest.py", "b = 2\n");
-    fx.write("tests/b/test_new.py", "def test_new(): pass\n");
-    assert_eq!(
-        before,
-        fx.scope(&cfg, 1),
-        "unrelated test edits keep the key"
-    );
-}
-
-#[test]
-fn mutant_scope_changes_when_a_covering_test_is_edited() {
-    // The core regression: editing a covering test (no source-AST change)
-    // must invalidate the cached outcome, or an agent's add-test/re-run
-    // loop reads the stale pre-edit verdict forever.
-    let fx = ScopeFixture::new();
-    let cfg = fx.config(RunnerKind::Pytest, true);
-    let before = fx.scope(&cfg, 1);
-    fx.write("tests/a/test_a.py", "def test_a(): assert 1\n");
-    assert_ne!(before, fx.scope(&cfg, 1));
-}
-
-#[test]
-fn mutant_scope_tracks_conftest_chain_and_support_files() {
-    for (rel, body) in [
-        ("tests/conftest.py", "root = 2\n"),
-        ("tests/a/conftest.py", "a = 2\n"),
-        ("tests/helpers.py", "def h(): return 1\n"),
-        ("tests/b/data.json", "{}"),
-    ] {
-        let fx = ScopeFixture::new();
-        let cfg = fx.config(RunnerKind::Pytest, true);
-        let before = fx.scope(&cfg, 1);
-        fx.write(rel, body);
-        assert_ne!(before, fx.scope(&cfg, 1), "{rel} must invalidate");
-    }
-}
-
-#[test]
-fn mutant_scope_changes_with_a_new_covering_test() {
-    let fx = ScopeFixture::new();
-    let before = fx.scope(&fx.config(RunnerKind::Pytest, true), 1);
-    // Same files on disk, but test_b now also covers line 1.
-    fx.write_coverage(&[
-        (
-            1,
-            &["tests/a/test_a.py::test_a", "tests/b/test_b.py::test_b"],
-        ),
-        (2, &["tests/b/test_b.py::test_b"]),
-    ]);
-    assert_ne!(before, fx.scope(&fx.config(RunnerKind::Pytest, true), 1));
-}
-
-#[test]
-fn mutant_scope_resolves_parametrized_and_class_node_ids() {
-    let fx = ScopeFixture::new();
-    fx.write_coverage(&[(1, &["tests/a/test_a.py::TestA::test_x[1-2]"])]);
-    let cfg = fx.config(RunnerKind::Pytest, true);
-    let before = fx.scope(&cfg, 1);
-    fx.write("tests/b/test_b.py", "def test_b(): assert 1\n");
-    assert_eq!(
-        before,
-        fx.scope(&cfg, 1),
-        "resolved to test_a.py, not the tree"
-    );
-    fx.write("tests/a/test_a.py", "def test_a(): assert 1\n");
-    assert_ne!(before, fx.scope(&cfg, 1));
-}
-
-#[test]
-fn mutant_scope_falls_back_to_whole_tree() {
-    // Each case must make an unrelated test edit invalidate the key.
-    let edit_unrelated = |fx: &ScopeFixture| {
-        fx.write("tests/b/test_b.py", "def test_b(): assert 1\n");
-    };
-
-    // No coverage.
-    let fx = ScopeFixture::new();
-    let cfg = fx.config(RunnerKind::Pytest, false);
-    let before = fx.scope(&cfg, 1);
-    edit_unrelated(&fx);
-    assert_ne!(before, fx.scope(&cfg, 1), "no coverage");
-
-    // unittest ignores coverage selection and runs the full suite.
-    let fx = ScopeFixture::new();
-    let cfg = fx.config(RunnerKind::Unittest, true);
-    let before = fx.scope(&cfg, 1);
-    edit_unrelated(&fx);
-    assert_ne!(before, fx.scope(&cfg, 1), "unittest");
-
-    // No recorded context for the line (line 3).
-    let fx = ScopeFixture::new();
-    let cfg = fx.config(RunnerKind::Pytest, true);
-    let before = fx.scope(&cfg, 3);
-    edit_unrelated(&fx);
-    assert_ne!(before, fx.scope(&cfg, 3), "no context");
-
-    // Covering test outside the tests tree (a doctest-style id in src/).
-    let fx = ScopeFixture::new();
-    fx.write_coverage(&[(1, &["src/calc.py::calc"])]);
-    let cfg = fx.config(RunnerKind::Pytest, true);
-    let before = fx.scope(&cfg, 1);
-    edit_unrelated(&fx);
-    assert_ne!(before, fx.scope(&cfg, 1), "covering file outside tests/");
-}
-
-#[test]
-fn rstest_uses_scoped_fingerprint() {
-    let fx = ScopeFixture::new();
-    let cfg = fx.config(RunnerKind::Rstest, true);
-    let before = fx.scope(&cfg, 1);
-    fx.write("tests/b/test_b.py", "def test_b(): assert 1\n");
-    assert_eq!(before, fx.scope(&cfg, 1));
-}
-
 /// Minimal `Config` for tests that exercise hash/scope logic without
 /// touching the runner, filters, or cache file. Only the fields read by
 /// the path under test are meaningful; the rest get safe defaults.
-fn base_test_config() -> Config {
+pub(super) fn base_test_config() -> Config {
     use crate::config::{CacheScope, IsolationMode, RunnerKind};
     Config {
         source_root: PathBuf::from("."),
@@ -683,7 +413,7 @@ fn base_test_config() -> Config {
 
 /// Runner that must never be invoked — proves the deadline short-circuits
 /// before the runner in `evaluate`.
-struct PanicRunner;
+pub(super) struct PanicRunner;
 impl Runner for PanicRunner {
     fn run(&self, _m: &Arc<Mutant>) -> Result<MutantOutcome> {
         panic!("runner invoked past the --max-time deadline");
@@ -697,7 +427,7 @@ impl Runner for PanicRunner {
 
 /// Runner that reports every mutant killed. Proves a not-yet-expired
 /// deadline still lets the runner execute.
-struct KillRunner;
+pub(super) struct KillRunner;
 impl Runner for KillRunner {
     fn run(&self, m: &Arc<Mutant>) -> Result<MutantOutcome> {
         Ok(MutantOutcome::killed(m.clone()))
@@ -1083,16 +813,16 @@ fn remap_bytecode_identical_becomes_equivalent() {
 /// Scripted runner for the killer-cache tests: `run` kills by `killer`
 /// (or survives when `survive`), `audit` reports `audit_kills`. Counts
 /// both so a test can tell a cache hit (no run) from a miss.
-struct ScriptRunner {
-    killer: Option<String>,
-    survive: bool,
-    audit_kills: bool,
-    runs: AtomicUsize,
-    audits: AtomicUsize,
+pub(super) struct ScriptRunner {
+    pub(super) killer: Option<String>,
+    pub(super) survive: bool,
+    pub(super) audit_kills: bool,
+    pub(super) runs: AtomicUsize,
+    pub(super) audits: AtomicUsize,
 }
 
 impl ScriptRunner {
-    fn killing(killer: Option<&str>) -> Self {
+    pub(super) fn killing(killer: Option<&str>) -> Self {
         Self {
             killer: killer.map(str::to_string),
             survive: false,
@@ -1101,13 +831,13 @@ impl ScriptRunner {
             audits: AtomicUsize::new(0),
         }
     }
-    fn surviving() -> Self {
+    pub(super) fn surviving() -> Self {
         Self {
             survive: true,
             ..Self::killing(None)
         }
     }
-    fn runs(&self) -> usize {
+    pub(super) fn runs(&self) -> usize {
         self.runs.load(Ordering::Relaxed)
     }
 }
@@ -1136,7 +866,7 @@ impl Runner for ScriptRunner {
     }
 }
 
-const TEST_A: &str = "tests/a/test_a.py::test_a";
+pub(super) const TEST_A: &str = "tests/a/test_a.py::test_a";
 const TEST_B: &str = "tests/b/test_b.py::test_b";
 
 /// `ScopeFixture` whose line 1 is covered by both `test_a` and `test_b`.
@@ -1608,183 +1338,6 @@ fn killer_removed_from_covering_set_misses() {
 }
 
 #[test]
-fn budget_scales_the_baseline_and_never_exceeds_timeout() {
-    let s = Duration::from_secs_f64;
-    assert_eq!(
-        budget_timeout_secs(30, 3.0, s(1.43)),
-        10,
-        "3 × 1.43 + 5 = 9.29 → 10"
-    );
-    assert_eq!(budget_timeout_secs(30, 1.0, s(0.0)), 5, "floor");
-    assert_eq!(
-        budget_timeout_secs(30, 3.0, s(9.0)),
-        30,
-        "capped at --timeout"
-    );
-    assert_eq!(budget_timeout_secs(60, 3.0, s(9.0)), 32);
-}
-
-#[test]
-fn budgeted_timeout_needs_a_factor_and_a_baseline() {
-    let mut cfg = base_test_config();
-    cfg.timeout_secs = 60;
-    let wall = Some(Duration::from_secs(9));
-    assert_eq!(budgeted_timeout_secs(&cfg, wall), None, "no factor");
-    cfg.timeout_factor = Some(3.0);
-    assert_eq!(budgeted_timeout_secs(&cfg, None), None, "no baseline");
-    assert_eq!(budgeted_timeout_secs(&cfg, wall), Some(32));
-}
-
-#[test]
-fn only_an_explicit_timeout_caps_the_budget() {
-    let mut cfg = base_test_config();
-    cfg.timeout_factor = Some(3.0);
-    cfg.baseline_timeout_secs = 100;
-    let wall = Some(Duration::from_secs(20));
-    // Default `--timeout 30`: 3 × 20 + 5 = 65 s stands, under the
-    // baseline timeout.
-    assert_eq!(budgeted_timeout_secs(&cfg, wall), Some(65));
-    assert_eq!(
-        budgeted_timeout_secs(&cfg, Some(Duration::from_secs(60))),
-        Some(100)
-    );
-    cfg.timeout_explicit = true;
-    assert_eq!(budgeted_timeout_secs(&cfg, wall), Some(30));
-    assert_eq!(cfg.timeout_ceiling_secs(), 30);
-}
-
-/// Runner whose baseline is green and reports a 5 s test process.
-struct SlowGreenRunner;
-impl Runner for SlowGreenRunner {
-    fn run(&self, _m: &Arc<Mutant>) -> Result<MutantOutcome> {
-        unreachable!()
-    }
-    fn baseline(&self) -> Result<runner::BaselineStatus> {
-        Ok(runner::BaselineStatus::Passed {
-            wall: Duration::from_secs(5),
-        })
-    }
-}
-
-/// Runner whose baseline is red.
-struct RedBaselineRunner;
-impl Runner for RedBaselineRunner {
-    fn run(&self, _m: &Arc<Mutant>) -> Result<MutantOutcome> {
-        unreachable!()
-    }
-    fn baseline(&self) -> Result<runner::BaselineStatus> {
-        Ok(runner::BaselineStatus::Failed {
-            output: "1 failed".into(),
-        })
-    }
-}
-
-#[test]
-fn preflight_baseline_times_a_green_suite_and_refuses_a_red_one() {
-    let mut cfg = base_test_config();
-    let ms = vec![Arc::new(arith_mutant("return x + 0", "+", "-"))];
-    cfg.verify_baseline = true;
-    let took = preflight_baseline(&cfg, &mut SlowGreenRunner, &ms).unwrap();
-    assert_eq!(
-        took,
-        Some(Duration::from_secs(5)),
-        "the runner's wall, not ours"
-    );
-    let err = preflight_baseline(&cfg, &mut RedBaselineRunner, &ms).unwrap_err();
-    assert!(err.to_string().contains("1 failed"), "{err}");
-    assert_eq!(
-        preflight_baseline(&cfg, &mut RedBaselineRunner, &[]).unwrap(),
-        None
-    );
-    cfg.verify_baseline = false;
-    assert_eq!(
-        preflight_baseline(&cfg, &mut RedBaselineRunner, &ms).unwrap(),
-        None
-    );
-}
-
-/// Runner that answers its baseline with `status` and records the
-/// baseline timeouts it was given.
-struct ProbeRunner {
-    status: fn() -> runner::BaselineStatus,
-    timeouts: Vec<Duration>,
-    ran: bool,
-}
-impl Runner for ProbeRunner {
-    fn run(&self, _m: &Arc<Mutant>) -> Result<MutantOutcome> {
-        unreachable!()
-    }
-    fn baseline(&self) -> Result<runner::BaselineStatus> {
-        Ok((self.status)())
-    }
-    fn set_baseline_timeout(&mut self, t: Duration) {
-        self.timeouts.push(t);
-        self.ran = true;
-    }
-}
-
-#[test]
-fn no_verify_baseline_probes_capped_and_never_fails() {
-    let ms = vec![Arc::new(arith_mutant("return x + 0", "+", "-"))];
-    let mut cfg = base_test_config();
-    cfg.verify_baseline = false;
-    cfg.timeout_secs = 30;
-    cfg.timeout_factor = Some(3.0);
-    cfg.baseline_timeout_secs = 300;
-    let probe = |cfg: &Config, status: fn() -> runner::BaselineStatus| {
-        let mut r = ProbeRunner {
-            status,
-            timeouts: Vec::new(),
-            ran: false,
-        };
-        let got = preflight_baseline(cfg, &mut r, &ms).unwrap();
-        (got, r)
-    };
-    let green = || runner::BaselineStatus::Passed {
-        wall: Duration::from_secs(2),
-    };
-    let (got, r) = probe(&cfg, green);
-    assert_eq!(
-        got,
-        Some(Duration::from_secs(2)),
-        "green probe sizes the budget"
-    );
-    // (30 − 5) / 3 ≈ 8.3 s, then restored for anything after it.
-    assert_eq!(r.timeouts.len(), 2);
-    assert!(
-        (r.timeouts[0].as_secs_f64() - 25.0 / 3.0).abs() < 1e-9,
-        "{:?}",
-        r.timeouts
-    );
-    assert_eq!(r.timeouts[1], Duration::from_secs(300));
-
-    let slow = || runner::BaselineStatus::TimedOut {
-        output: "killed".into(),
-    };
-    assert_eq!(
-        probe(&cfg, slow).0,
-        None,
-        "over the cap: flat --timeout, no error"
-    );
-    let red = || runner::BaselineStatus::Failed {
-        output: "1 failed".into(),
-    };
-    assert_eq!(probe(&cfg, red).0, None, "red: warns, no error");
-
-    // Nothing to size, or already sized: no probe.
-    for tweak in [
-        (|c: &mut Config| c.timeout_factor = None) as fn(&mut Config),
-        |c| c.baseline_secs = Some(4.0),
-        |c| c.timeout_secs = 7, // (7 − 5) / 3 < 1 s
-    ] {
-        let mut c = cfg.clone();
-        tweak(&mut c);
-        let (got, r) = probe(&c, green);
-        assert_eq!((got, r.ran), (None, false));
-    }
-}
-
-#[test]
 fn narrow_to_baseline_needs_a_deselection_and_no_select_tests() {
     let fx = two_covering();
     let cfg = fx.config(RunnerKind::Pytest, true);
@@ -2017,39 +1570,17 @@ fn zero_audit_rate_never_audits() {
     assert_eq!(second.audits.load(Ordering::Relaxed), 0);
 }
 
-#[test]
-fn sample_for_audit_sizes() {
-    let hits = |n: usize| -> Vec<KillerHit> {
-        (0..n)
-            .map(|i| {
-                let mut m = arith_mutant("x + 0", "+", "-");
-                m.id = format!("m{i}");
-                KillerHit {
-                    mutant: Arc::new(m),
-                    killer: TEST_A.into(),
-                }
-            })
-            .collect()
-    };
-    assert_eq!(sample_for_audit(hits(0), 0.05).len(), 0);
-    assert_eq!(sample_for_audit(hits(10), 0.0).len(), 0);
-    assert_eq!(sample_for_audit(hits(10), 0.05).len(), 1, "minimum one");
-    assert_eq!(sample_for_audit(hits(100), 0.05).len(), 5);
-    assert_eq!(sample_for_audit(hits(101), 0.05).len(), 6, "rounds up");
-    assert_eq!(sample_for_audit(hits(7), 1.0).len(), 7);
-}
-
 // ---- audits, persist, file analysis -----------------------------------
 
 /// Runner whose `audit` verdict is chosen by mutant id (`none`, `err`,
 /// `kill`, anything else survives); a full `run` always survives.
-struct AuditByIdRunner {
-    runs: AtomicUsize,
-    records: Vec<crate::kill_order::KillRecord>,
+pub(super) struct AuditByIdRunner {
+    pub(super) runs: AtomicUsize,
+    pub(super) records: Vec<crate::kill_order::KillRecord>,
 }
 
 impl AuditByIdRunner {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         Self {
             runs: AtomicUsize::new(0),
             records: Vec::new(),
@@ -2078,33 +1609,8 @@ impl Runner for AuditByIdRunner {
     }
 }
 
-/// One mutant per audit verdict, each "killed" by `TEST_A`, plus the
-/// matching killer hits.
-fn audit_fixture() -> (Vec<Arc<Mutant>>, Vec<MutantOutcome>, Vec<KillerHit>) {
-    let mutants: Vec<Arc<Mutant>> = ["none", "err", "kill", "survive"]
-        .iter()
-        .map(|id| {
-            let mut m = arith_mutant("x + 0", "+", "-");
-            m.id = (*id).into();
-            Arc::new(m)
-        })
-        .collect();
-    let outcomes = mutants
-        .iter()
-        .map(|m| MutantOutcome::killed_by(m.clone(), Some(TEST_A.into())))
-        .collect();
-    let hits = mutants
-        .iter()
-        .map(|m| KillerHit {
-            mutant: m.clone(),
-            killer: TEST_A.into(),
-        })
-        .collect();
-    (mutants, outcomes, hits)
-}
-
 /// Build an `EvalCtx` over empty cache/hash state and hand it to `f`.
-fn with_ctx<R>(
+pub(super) fn with_ctx<R>(
     cfg: &Config,
     runner: &dyn Runner,
     deadline: Option<Instant>,
@@ -2138,83 +1644,8 @@ fn with_ctx<R>(
     f(&ctx)
 }
 
-fn is_killed(o: &MutantOutcome) -> bool {
+pub(super) fn is_killed(o: &MutantOutcome) -> bool {
     matches!(o, MutantOutcome::Killed { .. })
-}
-
-#[test]
-fn audit_inferred_reruns_kills_that_do_not_reproduce() {
-    let cfg = Config {
-        inferred_audit_rate: 1.0,
-        ..base_test_config()
-    };
-    let runner = AuditByIdRunner::new();
-    let (mutants, mut outcomes, hits) = audit_fixture();
-    let failed = with_ctx(&cfg, &runner, None, Vec::new(), |ctx| {
-        audit_inferred(&cfg, ctx, &mutants, &mut outcomes, hits).unwrap()
-    });
-    // An erroring audit and a surviving one both fail; a runner that
-    // can't audit (`None`) and a reproduced kill don't.
-    assert_eq!(failed, 2);
-    assert_eq!(runner.runs.load(Ordering::Relaxed), 2, "failures re-run");
-    let killed: Vec<bool> = outcomes.iter().map(is_killed).collect();
-    assert_eq!(killed, [true, false, true, false]);
-}
-
-#[test]
-fn audit_inferred_is_skipped_past_the_deadline() {
-    let cfg = Config {
-        inferred_audit_rate: 1.0,
-        ..base_test_config()
-    };
-    let runner = AuditByIdRunner::new();
-    let (mutants, mut outcomes, hits) = audit_fixture();
-    let past = Instant::now() - Duration::from_secs(1);
-    let failed = with_ctx(&cfg, &runner, Some(past), Vec::new(), |ctx| {
-        audit_inferred(&cfg, ctx, &mutants, &mut outcomes, hits).unwrap()
-    });
-    assert_eq!(failed, 0);
-    assert_eq!(runner.runs.load(Ordering::Relaxed), 0);
-    assert!(outcomes.iter().all(is_killed));
-}
-
-#[test]
-fn audit_killer_hits_counts_errors_as_disagreements_and_skips_unauditable() {
-    let cfg = Config {
-        cache_audit_rate: 1.0,
-        ..base_test_config()
-    };
-    let runner = AuditByIdRunner::new();
-    let (mutants, mut outcomes, hits) = audit_fixture();
-    let (audited, dropped) = with_ctx(&cfg, &runner, None, hits, |ctx| {
-        audit_killer_hits(&cfg, ctx, &mutants, &mut outcomes).unwrap();
-        (
-            ctx.stats.audited.load(Ordering::Relaxed),
-            ctx.stats.dropped.load(Ordering::Relaxed),
-        )
-    });
-    assert_eq!(audited, 3, "`None` is not an audit");
-    assert_eq!(dropped, 2, "error + survivor");
-    let killed: Vec<bool> = outcomes.iter().map(is_killed).collect();
-    assert_eq!(killed, [true, false, true, false]);
-}
-
-#[test]
-fn audit_killer_hits_is_skipped_past_the_deadline() {
-    let cfg = Config {
-        cache_audit_rate: 1.0,
-        ..base_test_config()
-    };
-    let runner = AuditByIdRunner::new();
-    let (mutants, mut outcomes, hits) = audit_fixture();
-    let past = Instant::now() - Duration::from_secs(1);
-    let audited = with_ctx(&cfg, &runner, Some(past), hits, |ctx| {
-        audit_killer_hits(&cfg, ctx, &mutants, &mut outcomes).unwrap();
-        ctx.stats.audited.load(Ordering::Relaxed)
-    });
-    assert_eq!(audited, 0);
-    assert_eq!(runner.runs.load(Ordering::Relaxed), 0);
-    assert!(outcomes.iter().all(is_killed));
 }
 
 #[test]
@@ -2343,201 +1774,7 @@ fn analyze_unique_files_degrades_per_file() {
     );
 }
 
-#[test]
-fn hypothesis_seed_is_part_of_the_scope_prefix() {
-    let seeded = |s| Config {
-        hypothesis_seed: s,
-        ..base_test_config()
-    };
-    let none = compute_scope_prefix(&seeded(None));
-    let one = compute_scope_prefix(&seeded(Some(1)));
-    assert_ne!(none, one);
-    assert_ne!(one, compute_scope_prefix(&seeded(Some(2))));
-    assert_eq!(one, compute_scope_prefix(&seeded(Some(1))));
-}
-
-#[test]
-fn red_baseline_mentions_private_home_only_when_on() {
-    let ms = vec![Arc::new(arith_mutant("return x + 0", "+", "-"))];
-    let msg = |private_home| {
-        let cfg = Config {
-            verify_baseline: true,
-            private_home,
-            ..base_test_config()
-        };
-        preflight_baseline(&cfg, &mut RedBaselineRunner, &ms)
-            .unwrap_err()
-            .to_string()
-    };
-    assert!(msg(true).contains("--no-private-home"));
-    assert!(!msg(false).contains("--no-private-home"));
-}
-
 // ---- audit / persist error paths ---------------------------------------
-
-/// Runner whose `run` survives and whose `audit` always errors.
-struct ErrAuditRunner {
-    runs: AtomicUsize,
-}
-
-impl Runner for ErrAuditRunner {
-    fn run(&self, m: &Arc<Mutant>) -> Result<MutantOutcome> {
-        self.runs.fetch_add(1, Ordering::Relaxed);
-        Ok(MutantOutcome::survived(m.clone()))
-    }
-    fn baseline(&self) -> Result<runner::BaselineStatus> {
-        unreachable!()
-    }
-    fn audit(&self, _m: &Arc<Mutant>, _killer: &str) -> Result<Option<MutantOutcome>> {
-        anyhow::bail!("audit exploded")
-    }
-}
-
-/// Run `f` against an `EvalCtx` with no cache hashes, no scope maps and the
-/// given filters/deadline/killer hits.
-fn with_bare_ctx<R>(
-    cfg: &Config,
-    runner: &dyn Runner,
-    filters: &[Box<dyn Filter>],
-    deadline: Option<Instant>,
-    hits: Vec<KillerHit>,
-    f: impl FnOnce(&EvalCtx) -> R,
-) -> R {
-    let cache = Mutex::new(Cache::default());
-    let stats = CacheStats::default();
-    let killer_hits = Mutex::new(hits);
-    let tree = TestTree::default();
-    let empty_hashes = HashMap::new();
-    let empty_maps = HashMap::new();
-    let empty_sources = HashMap::new();
-    let ctx = EvalCtx {
-        cfg,
-        filters,
-        runner,
-        cache: &cache,
-        file_hashes: &empty_hashes,
-        scope_maps: &empty_maps,
-        cov_identity: None,
-        root: Path::new(""),
-        scope_prefix: "",
-        test_tree: &tree,
-        equiv: None,
-        file_sources: &empty_sources,
-        deadline,
-        stats: &stats,
-        killer_hits: &killer_hits,
-    };
-    f(&ctx)
-}
-
-fn one_hit() -> (Vec<Arc<Mutant>>, Vec<KillerHit>, Vec<MutantOutcome>) {
-    let m = Arc::new(arith_mutant("return x + 0", "+", "-"));
-    let hits = vec![KillerHit {
-        mutant: m.clone(),
-        killer: TEST_A.into(),
-    }];
-    let outcomes = vec![MutantOutcome::killed_by(m.clone(), Some(TEST_A.into()))];
-    (vec![m], hits, outcomes)
-}
-
-#[test]
-fn audit_inferred_reruns_on_disagreement_and_error_but_not_on_none() {
-    let cfg = Config {
-        inferred_audit_rate: 1.0,
-        ..base_test_config()
-    };
-    // Audit disagrees: the mutant is re-run and its real verdict wins.
-    let (ms, hits, mut outs) = one_hit();
-    let r = ScriptRunner {
-        audit_kills: false,
-        ..ScriptRunner::surviving()
-    };
-    let n = with_bare_ctx(&cfg, &r, &[], None, vec![], |ctx| {
-        audit_inferred(&cfg, ctx, &ms, &mut outs, hits).unwrap()
-    });
-    assert_eq!(n, 1);
-    assert_eq!(r.runs(), 1);
-    assert!(
-        matches!(outs[0], MutantOutcome::Survived { .. }),
-        "{:?}",
-        outs[0]
-    );
-
-    // Audit errors: counted as a failure and re-run too.
-    let (ms, hits, mut outs) = one_hit();
-    let r = ErrAuditRunner {
-        runs: AtomicUsize::new(0),
-    };
-    let n = with_bare_ctx(&cfg, &r, &[], None, vec![], |ctx| {
-        audit_inferred(&cfg, ctx, &ms, &mut outs, hits).unwrap()
-    });
-    assert_eq!(n, 1);
-    assert_eq!(r.runs.load(Ordering::Relaxed), 1);
-    assert!(matches!(outs[0], MutantOutcome::Survived { .. }));
-
-    // Runner can't audit (default `Ok(None)`): nothing to compare.
-    let (ms, hits, mut outs) = one_hit();
-    let n = with_bare_ctx(&cfg, &KillRunner, &[], None, vec![], |ctx| {
-        audit_inferred(&cfg, ctx, &ms, &mut outs, hits).unwrap()
-    });
-    assert_eq!(n, 0);
-    assert!(matches!(outs[0], MutantOutcome::Killed { .. }));
-}
-
-#[test]
-fn audit_inferred_skips_past_the_deadline() {
-    let cfg = Config {
-        inferred_audit_rate: 1.0,
-        ..base_test_config()
-    };
-    let (ms, hits, mut outs) = one_hit();
-    let past = Instant::now() - Duration::from_secs(1);
-    let n = with_bare_ctx(&cfg, &PanicRunner, &[], Some(past), vec![], |ctx| {
-        audit_inferred(&cfg, ctx, &ms, &mut outs, hits).unwrap()
-    });
-    assert_eq!(n, 0);
-    assert!(matches!(outs[0], MutantOutcome::Killed { .. }));
-}
-
-#[test]
-fn cache_audit_handles_error_none_and_deadline() {
-    let cfg = Config {
-        cache_audit_rate: 1.0,
-        ..base_test_config()
-    };
-    // Audit error: the cached kill is dropped and the mutant re-run.
-    let (ms, hits, mut outs) = one_hit();
-    let r = ErrAuditRunner {
-        runs: AtomicUsize::new(0),
-    };
-    let (audited, dropped) = with_bare_ctx(&cfg, &r, &[], None, hits, |ctx| {
-        audit_killer_hits(&cfg, ctx, &ms, &mut outs).unwrap();
-        (
-            ctx.stats.audited.load(Ordering::Relaxed),
-            ctx.stats.dropped.load(Ordering::Relaxed),
-        )
-    });
-    assert_eq!((audited, dropped), (1, 1));
-    assert_eq!(r.runs.load(Ordering::Relaxed), 1);
-    assert!(matches!(outs[0], MutantOutcome::Survived { .. }));
-
-    // Runner can't audit: kill kept, nothing counted as audited.
-    let (ms, hits, mut outs) = one_hit();
-    let audited = with_bare_ctx(&cfg, &KillRunner, &[], None, hits, |ctx| {
-        audit_killer_hits(&cfg, ctx, &ms, &mut outs).unwrap();
-        ctx.stats.audited.load(Ordering::Relaxed)
-    });
-    assert_eq!(audited, 0);
-    assert!(matches!(outs[0], MutantOutcome::Killed { .. }));
-
-    // Budget exhausted: the audit is skipped, the runner never touched.
-    let (ms, hits, mut outs) = one_hit();
-    let past = Instant::now() - Duration::from_secs(1);
-    with_bare_ctx(&cfg, &PanicRunner, &[], Some(past), hits, |ctx| {
-        audit_killer_hits(&cfg, ctx, &ms, &mut outs).unwrap();
-    });
-    assert!(matches!(outs[0], MutantOutcome::Killed { .. }));
-}
 
 /// Runner that hands back one kill record and one kill-set, so `persist`
 /// has something to write.
@@ -2642,39 +1879,6 @@ fn analyze_unique_files_skips_unreadable_and_non_utf8_files() {
     assert!(a.hashes.contains_key(&binary), "byte-fallback hash");
     assert!(a.scope_maps.is_empty(), "unparseable: no scope map");
     assert!(a.sources.is_empty(), "non-utf8: no source");
-}
-
-#[test]
-fn hypothesis_seed_feeds_the_scope_prefix() {
-    let none = base_test_config();
-    let seeded = Config {
-        hypothesis_seed: Some(7),
-        ..base_test_config()
-    };
-    let other = Config {
-        hypothesis_seed: Some(8),
-        ..base_test_config()
-    };
-    let p = compute_scope_prefix(&seeded);
-    assert_ne!(p, compute_scope_prefix(&none));
-    assert_ne!(p, compute_scope_prefix(&other));
-}
-
-#[test]
-fn red_baseline_message_mentions_private_home_only_when_on() {
-    let ms = vec![Arc::new(arith_mutant("return x + 0", "+", "-"))];
-    let mut cfg = Config {
-        verify_baseline: true,
-        ..base_test_config()
-    };
-    let msg = |cfg: &Config| {
-        preflight_baseline(cfg, &mut RedBaselineRunner, &ms)
-            .unwrap_err()
-            .to_string()
-    };
-    assert!(msg(&cfg).contains("--no-private-home"));
-    cfg.private_home = false;
-    assert!(!msg(&cfg).contains("--no-private-home"));
 }
 
 #[test]

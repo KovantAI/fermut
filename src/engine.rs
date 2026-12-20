@@ -320,6 +320,14 @@ struct CacheStats {
     delta_disagreed: AtomicUsize,
     /// The first delta survivor of a run is always audited.
     delta_first_audit_done: std::sync::atomic::AtomicBool,
+    /// Full hits re-run in full by [`audit::audit_full_hit`], and those whose
+    /// fresh verdict detected the mutant when the cached one didn't, or the
+    /// reverse.
+    full_audited: AtomicUsize,
+    full_disagreed: AtomicUsize,
+    /// Picks the full hits to audit; random per run, so each run checks a
+    /// different sample.
+    audit_seed: std::collections::hash_map::RandomState,
 }
 
 /// A mutant served from the cache by its killer scope, queued for the
@@ -786,10 +794,14 @@ fn summarize_integrity(cfg: &Config, cache: &Mutex<Cache>, stats: &CacheStats) {
     let delta_full = stats.delta_full_tests.load(Ordering::Relaxed);
     let delta_audited = stats.delta_audited.load(Ordering::Relaxed);
     let delta_disagreed = stats.delta_disagreed.load(Ordering::Relaxed);
+    let full_audited = stats.full_audited.load(Ordering::Relaxed);
+    let full_disagreed = stats.full_disagreed.load(Ordering::Relaxed);
     info!(
         entries,
         dropped_on_load = dropped,
         full_hits = full,
+        full_audited,
+        full_disagreed,
         killer_hits = killer,
         audited,
         audit_dropped,
@@ -799,7 +811,8 @@ fn summarize_integrity(cfg: &Config, cache: &Mutex<Cache>, stats: &CacheStats) {
         delta_audited,
         delta_disagreed,
         misses,
-        "cache: {full} full hits, {killer} killer hits, {audited} audited \
+        "cache: {full} full hits ({full_audited} audited, {full_disagreed} \
+         disagreed), {killer} killer hits, {audited} audited \
          ({audit_dropped} dropped), {deltas} survivor deltas ({delta_tests} of \
          {delta_full} tests run, {delta_audited} audited, {delta_disagreed} \
          disagreed), {misses} misses"
@@ -902,6 +915,13 @@ fn evaluate_admitted(ctx: &EvalCtx, mutant: &Arc<Mutant>) -> MutantOutcome {
             // scope-prefix bump.
             let (outcome, rewrite) =
                 remap_cached_outcome(cached, checked, ctx.equiv, ctx.file_sources);
+            if audit::picks_full_hit(ctx, &key) {
+                if let Some(fresh) =
+                    audit::audit_full_hit(ctx, mutant, &outcome, &key, hash, &scope)
+                {
+                    return fresh;
+                }
+            }
             if let Some(new_checked) = rewrite {
                 // Only a `Survived` is ever rewritten, so no killer scope.
                 lock_recover(ctx.cache).insert_checked(

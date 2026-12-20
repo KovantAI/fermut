@@ -1570,6 +1570,47 @@ fn zero_audit_rate_never_audits() {
     assert_eq!(second.audits.load(Ordering::Relaxed), 0);
 }
 
+#[test]
+fn full_hit_audit_disagreement_uses_the_fresh_run() {
+    let fx = two_covering();
+    let cache = Mutex::new(Cache::default());
+    let first = ScriptRunner::killing(Some(TEST_A));
+    eval_cached(&fx, &first, &cache, "src-1", None);
+    // Nothing changed: a full hit. Code the mutant reaches changed outside its
+    // identity, so a fresh run now survives.
+    let second = ScriptRunner::surviving();
+    let (out, stats) = eval_cached(&fx, &second, &cache, "src-1", Some(1.0));
+    assert_eq!(stats.full_hits.load(Ordering::Relaxed), 1);
+    assert_eq!(second.runs(), 1);
+    assert_eq!(stats.full_audited.load(Ordering::Relaxed), 1);
+    assert_eq!(stats.full_disagreed.load(Ordering::Relaxed), 1);
+    assert!(matches!(out, MutantOutcome::Survived { .. }), "{out:?}");
+    // The fresh verdict replaced the stale kill in the cache.
+    let third = ScriptRunner::surviving();
+    let (out, _) = eval_cached(&fx, &third, &cache, "src-1", None);
+    assert_eq!(third.runs(), 0);
+    assert!(matches!(out, MutantOutcome::Survived { .. }));
+}
+
+#[test]
+fn full_hit_audit_agreement_keeps_the_cached_verdict() {
+    let fx = two_covering();
+    let cache = Mutex::new(Cache::default());
+    eval_cached(
+        &fx,
+        &ScriptRunner::killing(Some(TEST_A)),
+        &cache,
+        "src-1",
+        None,
+    );
+    let second = ScriptRunner::killing(Some(TEST_A));
+    let (out, stats) = eval_cached(&fx, &second, &cache, "src-1", Some(1.0));
+    assert_eq!(second.runs(), 1);
+    assert_eq!(stats.full_audited.load(Ordering::Relaxed), 1);
+    assert_eq!(stats.full_disagreed.load(Ordering::Relaxed), 0);
+    assert!(is_killed(&out));
+}
+
 // ---- audits, persist, file analysis -----------------------------------
 
 /// Runner whose `audit` verdict is chosen by mutant id (`none`, `err`,

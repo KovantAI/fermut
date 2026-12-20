@@ -161,6 +161,16 @@ mutant, and re-runs the mutant fully. Tune with `--cache-audit-rate` /
 benchmarks. The end-of-run `cache:` log line counts full hits, killer
 hits, audits (and drops), and misses.
 
+Full hits are audited too, at the same rate but with no minimum: each
+full hit is re-run in full with probability `--cache-audit-rate`. The
+cache key covers the code the covering tests ran *without* the mutant; a
+mutant can send a test down a path the baseline never took (an error
+handler, the other branch), and an edit there doesn't change the key. If
+the fresh run disagrees with the cached verdict on whether the mutant is
+detected, fermut warns, reports the fresh verdict and caches it. The
+`cache:` line counts these audits and disagreements next to the full
+hits.
+
 | Change                                         | killed (killer known) | survived / timed_out |
 |------------------------------------------------|-----------------------|----------------------|
 | Edit another covering test file                | **kept**              | see below            |

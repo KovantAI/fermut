@@ -9,6 +9,13 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
 ## [Unreleased]
 
 ### Added
+- The cache audit also re-runs a sample of full cache hits (each with
+  probability `--cache-audit-rate`, default 5 %). A mutant can steer a
+  test into code the unmutated run never reached, and edits there don't
+  change its cache key; a fresh run that disagrees with the cached
+  verdict replaces it, with a warning. The end-of-run `cache:` line
+  counts the audits and disagreements. `--no-cache-audit` turns it off.
+  See [Caching](docs/concepts/caching.md).
 - `fermut coverage` uses rstest when the project's venv has it (or
   `runner = "rstest"`): the full rebuild runs on rstest's worker pool,
   which keeps per-test contexts, instead of a single pytest process

@@ -1,5 +1,5 @@
 //! Sampled re-checks of kills the run didn't observe directly: inferred kills
-//! (`--only-dominators`) and killer-scoped cache hits.
+//! (`--only-dominators`), killer-scoped cache hits and full cache hits.
 
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
@@ -10,7 +10,7 @@ use rayon::prelude::*;
 use tracing::{info, warn};
 
 use super::identity::{compute_mutant_scope, mutant_identity_hash};
-use super::{build_pool, evaluate_admitted, run_and_cache, EvalCtx, KillerHit};
+use super::{build_pool, evaluate_admitted, record, run_and_cache, EvalCtx, KillerHit};
 use crate::config::Config;
 use crate::mutator::Mutant;
 use crate::report::MutantOutcome;
@@ -156,6 +156,72 @@ pub(super) fn audit_one(ctx: &EvalCtx, hit: &KillerHit) -> Option<MutantOutcome>
         ctx.cov_identity,
     );
     Some(run_and_cache(ctx, &hit.mutant, key, scope, identity_hash))
+}
+
+/// Whether this run audits the full hit `key`: with probability
+/// `cache_audit_rate`, decided by a per-run random hash so each run checks a
+/// different sample. No minimum, unlike killer hits: a warm run is mostly
+/// full hits, and a fully cached run shouldn't always pay for a mutant run.
+pub(super) fn picks_full_hit(ctx: &EvalCtx, key: &str) -> bool {
+    let rate = ctx.cfg.cache_audit_rate;
+    if rate <= 0.0 {
+        return false;
+    }
+    let h = std::hash::BuildHasher::hash_one(&ctx.stats.audit_seed, key);
+    #[allow(clippy::cast_precision_loss)]
+    let u = h as f64 / u64::MAX as f64;
+    u < rate
+}
+
+/// Re-run a full cache hit in full. The identity keys on the code the
+/// covering tests ran in the baseline, so a mutant that steers a test into
+/// code the baseline never ran (an error handler, the other branch) has a
+/// verdict that depends on code its identity doesn't hash: editing that code
+/// keeps serving the old verdict. Sampling full hits bounds that. `None` when
+/// the fresh run agrees on detection, or errored (no evidence either way);
+/// otherwise the fresh verdict, recorded over the entry.
+pub(super) fn audit_full_hit(
+    ctx: &EvalCtx,
+    mutant: &Arc<Mutant>,
+    cached: &MutantOutcome,
+    key: &str,
+    hash: &str,
+    scope: &str,
+) -> Option<MutantOutcome> {
+    let fresh = ctx
+        .runner
+        .run(mutant)
+        .ok()
+        .filter(|o| !matches!(o, MutantOutcome::Error { .. }))?;
+    ctx.stats.full_audited.fetch_add(1, Ordering::Relaxed);
+    let detected = |o: &MutantOutcome| {
+        matches!(
+            o,
+            MutantOutcome::Killed { .. } | MutantOutcome::TimedOut { .. }
+        )
+    };
+    if detected(&fresh) == detected(cached) {
+        return None;
+    }
+    ctx.stats.full_disagreed.fetch_add(1, Ordering::Relaxed);
+    warn!(
+        mutant = %mutant.id,
+        file = %mutant.file.display(),
+        line = mutant.line,
+        cached = cached.status_label(),
+        fresh = fresh.status_label(),
+        "cache audit: a cached verdict disagrees with a fresh run (code the \
+         mutant reaches changed without changing its cache key, or a flaky \
+         test); using the fresh run"
+    );
+    Some(record(
+        ctx,
+        mutant,
+        key.to_string(),
+        scope.to_string(),
+        Some(hash.to_string()),
+        fresh,
+    ))
 }
 
 /// Pick `ceil(rate × n)` of `hits` (at least one when `rate > 0`) uniformly at

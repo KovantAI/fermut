@@ -776,7 +776,7 @@ pub(crate) fn discover_coverage_db(project_root: &Path) -> Option<PathBuf> {
     if !candidate.is_file() {
         return None;
     }
-    match filter::coverage::is_sqlite(&candidate) {
+    match filter::coverage::db::is_sqlite(&candidate) {
         Ok(true) => {
             info!(
                 "auto-discovered coverage DB at {} (no `coverage` key set)",

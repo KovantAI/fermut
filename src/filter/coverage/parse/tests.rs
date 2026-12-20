@@ -1,5 +1,6 @@
 use super::super::tests::write_doc;
 use super::*;
+use crate::filter::coverage::db::tests::write_cov_db;
 
 /// `file.py → line → tests` from `(line, tests)` pairs.
 fn line_map(lines: &[(u32, &[&str])]) -> HashMap<PathBuf, HashMap<u32, Vec<String>>> {
@@ -265,80 +266,6 @@ fn handles_source_root_below_project_root() {
 
     let tests_for = ctx.tests_for(&pkg.join("foo.py"), 1).unwrap();
     assert_eq!(tests_for, &["tests/test_a.py::test_x".to_string()]);
-}
-
-/// Encode line numbers into a coverage.py numbits blob (inverse of
-/// `numbits_to_lines`), for building test fixtures.
-fn lines_to_numbits(lines: &[u32]) -> Vec<u8> {
-    let max = lines.iter().copied().max().unwrap_or(0);
-    let mut blob = vec![0u8; (max as usize / 8) + 1];
-    for &n in lines {
-        blob[n as usize / 8] |= 1 << (n % 8);
-    }
-    blob
-}
-
-/// Write a minimal coverage.py v7 SQLite db with the given
-/// (file_path, context, lines) rows.
-fn write_cov_db(path: &Path, rows: &[(&str, &str, &[u32])]) {
-    use rusqlite::Connection;
-    let conn = Connection::open(path).unwrap();
-    conn.execute_batch(
-        "CREATE TABLE file (id integer primary key, path text, unique(path));
-             CREATE TABLE context (id integer primary key, context text, unique(context));
-             CREATE TABLE line_bits (file_id integer, context_id integer, numbits blob,
-                 unique(file_id, context_id));",
-    )
-    .unwrap();
-    let mut next_file = 1i64;
-    let mut next_ctx = 1i64;
-    let mut files: HashMap<&str, i64> = HashMap::new();
-    let mut ctxs: HashMap<&str, i64> = HashMap::new();
-    for (file, ctx, lines) in rows {
-        let fid = *files.entry(file).or_insert_with(|| {
-            let id = next_file;
-            next_file += 1;
-            conn.execute("INSERT INTO file (id, path) VALUES (?1, ?2)", (id, file))
-                .unwrap();
-            id
-        });
-        let cid = *ctxs.entry(ctx).or_insert_with(|| {
-            let id = next_ctx;
-            next_ctx += 1;
-            conn.execute(
-                "INSERT INTO context (id, context) VALUES (?1, ?2)",
-                (id, ctx),
-            )
-            .unwrap();
-            id
-        });
-        conn.execute(
-            "INSERT INTO line_bits (file_id, context_id, numbits) VALUES (?1, ?2, ?3)",
-            (fid, cid, lines_to_numbits(lines)),
-        )
-        .unwrap();
-    }
-}
-
-#[test]
-fn numbits_roundtrips() {
-    for lines in [vec![0u32], vec![1, 7, 8, 9, 22, 23, 31], vec![100, 255]] {
-        assert_eq!(numbits_to_lines(&lines_to_numbits(&lines)), lines);
-    }
-}
-
-#[test]
-fn sqlite_sniffer_distinguishes_db_from_json() {
-    let tmp = tempfile::tempdir().unwrap();
-    let json = tmp.path().join("coverage.json");
-    std::fs::write(&json, r#"{"files": {}}"#).unwrap();
-    assert!(!is_sqlite(&json).unwrap());
-
-    let py = tmp.path().join("foo.py");
-    std::fs::write(&py, "x = 1\n").unwrap();
-    let db = tmp.path().join(".coverage");
-    write_cov_db(&db, &[("foo.py", "t.py::test_x|run", &[1])]);
-    assert!(is_sqlite(&db).unwrap());
 }
 
 #[test]

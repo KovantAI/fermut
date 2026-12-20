@@ -2,6 +2,13 @@
 
 pub(crate) mod search;
 
+/// `path` relative to `base`, or `None` when it isn't a descendant.
+pub(crate) fn rel_to(path: &std::path::Path, base: &std::path::Path) -> Option<std::path::PathBuf> {
+    let abs = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    let base_abs = base.canonicalize().unwrap_or_else(|_| base.to_path_buf());
+    abs.strip_prefix(&base_abs).ok().map(|p| p.to_path_buf())
+}
+
 /// Directories never copied into the worker mirror or hashed for its
 /// fingerprints: VCS metadata, virtualenvs, tool caches, agent state, and
 /// `__pycache__` (stale bytecode masks mutations). `.gitignore` drops the rest

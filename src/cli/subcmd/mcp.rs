@@ -522,6 +522,7 @@ fn tool_coverage(args: &Value) -> Result<Value> {
         output: None,
         python: str_arg(args, "python").map(PathBuf::from),
         pytest_args: Vec::new(),
+        runner: None,
         subprocess: false,
     })?;
     anyhow::ensure!(

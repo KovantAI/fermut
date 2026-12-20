@@ -70,6 +70,7 @@ coverage core, records import-time lines, and refreshes incrementally.
   831 s → 262 s, same contexts. Keep `runner = "pytest"` for the mutants:
   only coverage switches. Incremental refreshes still run in one process;
   they touch few files. The first line of output names the tool used.
+  Force one with `coverage_runner = "pytest"|"rstest"` or `--runner`.
 - **Never `COVERAGE_CORE=sysmon`** (3.14's default): it keeps one test per
   line, so mutants survive tests that would kill them. fermut sets `ctrace`
   when unset.

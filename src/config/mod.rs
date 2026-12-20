@@ -318,6 +318,19 @@ pub enum CacheScope {
     Scope,
 }
 
+/// What `fermut coverage` measures with (`coverage_runner`, `--runner`).
+/// `auto`: rstest when the project's venv has it or `runner = "rstest"`,
+/// else pytest. rstest's pool keeps per-test contexts; pytest must run
+/// coverage in one process.
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Default, Deserialize, clap::ValueEnum)]
+#[serde(rename_all = "lowercase")]
+pub enum CoverageRunner {
+    #[default]
+    Auto,
+    Pytest,
+    Rstest,
+}
+
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Default, Deserialize)]
 #[serde(rename_all = "lowercase")]
 #[non_exhaustive]

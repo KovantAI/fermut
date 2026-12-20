@@ -80,6 +80,8 @@ pub struct FileConfig {
     pub sample_seed: Option<u64>,
     pub shard: Option<String>,
     pub runner: Option<RunnerKind>,
+    /// What `fermut coverage` measures with; `--runner` overrides.
+    pub coverage_runner: Option<crate::config::CoverageRunner>,
     /// Interpreter (path) or virtualenv (dir) to run pytest with. When set,
     /// fermut invokes `<python> -m pytest` instead of a bare `pytest` from
     /// PATH. A relative value resolves against the config's base dir.

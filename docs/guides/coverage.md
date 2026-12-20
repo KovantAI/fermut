@@ -362,6 +362,15 @@ authoritative baseline on `main` that every PR restores read-only
   (or `coverage.json`) predates the test; fermut warns but still uses
   it. Re-generate. (Auto-discovered files are refreshed or ignored; see
   [Freshness guard](#freshness-guard).)
+- **`[paths]` that coverage can't combine.** pytest-cov writes parallel
+  data files and combines them into `.coverage` when the session ends. A
+  `[paths]` (`[tool.coverage.paths]`) entry whose first path has a
+  wildcard, such as `source = ["*/site-packages", "src"]`, makes that
+  combine fail (`Result path must not contain wildcards`) after every test
+  passed. `fermut coverage` then exits 3 and names the
+  `.coverage.<host>.<pid>…` files left behind. Fix the entry, or give
+  pytest-cov a config without it:
+  `fermut coverage --pytest-arg=--cov-config=<file>`.
 
 ## Where next
 

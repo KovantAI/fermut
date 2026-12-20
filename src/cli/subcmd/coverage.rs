@@ -1152,6 +1152,7 @@ fn run_pytest(
     // stderr too: stdout carries `baseline --format json` and the MCP
     // server's JSON-RPC stream, both of which run this in-process.
     cmd.stdout(std::process::Stdio::from(std::io::stderr()));
+    let fragments_before = fragments(db_path);
     let status = crate::filter::retry_etxtbsy(|| cmd.status())
         .with_context(|| format!("spawning {exe} (is {exe} + pytest-cov installed?)"))?;
     // pytest exits non-zero when tests fail. Coverage data is still written for
@@ -1185,6 +1186,26 @@ fn run_pytest(
                 .join(" "),
         );
     }
+    // pytest-cov writes parallel fragments and combines them into `db_path`
+    // at session end. A combine that raised (INTERNALERROR, still exit 1/3)
+    // leaves only fragments: `db_path` is missing or stale, and a run reading
+    // it would silently lose per-test selection.
+    let left: Vec<PathBuf> = fragments(db_path)
+        .difference(&fragments_before)
+        .cloned()
+        .collect();
+    if let Some(first) = left.first() {
+        bail!(
+            "pytest-cov didn't combine its data into {}: {} parallel data file(s) \
+             left behind, e.g. {}. coverage's combine step failed: see the \
+             INTERNALERROR above. A known cause is a `[paths]` (`[tool.coverage.paths]`) \
+             entry whose first path has a wildcard; fix it, or point pytest-cov at a \
+             config without it with `--pytest-arg=--cov-config=<file>`",
+            shown(db_path),
+            left.len(),
+            first.display(),
+        );
+    }
     if !status.success() {
         eprintln!(
             "warning: pytest exited with a failure status; coverage was still \
@@ -1192,6 +1213,32 @@ fn run_pytest(
         );
     }
     Ok(status.success())
+}
+
+/// coverage.py's parallel data files beside `db_path` (`.coverage.<host>.<pid>.<rand>`),
+/// which a successful combine removes.
+fn fragments(db_path: &Path) -> std::collections::BTreeSet<PathBuf> {
+    let (Some(dir), Some(name)) = (db_path.parent(), db_path.file_name()) else {
+        return Default::default();
+    };
+    let prefix = format!("{}.", name.to_string_lossy());
+    let sidecar = fingerprints_path(db_path);
+    let dir = if dir.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        dir
+    };
+    std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| {
+            p.file_name()
+                .is_some_and(|n| n.to_string_lossy().starts_with(&prefix))
+                && p.file_name() != sidecar.file_name()
+        })
+        .collect()
 }
 
 /// Load fermut's reporter plugin (written into `plugin_dir`) with
@@ -2561,6 +2608,40 @@ mod tests {
         let (got, _) = run_in_project(&proj, proj.join("src"), None, 5);
         let err = got.err().expect("exit 5 fails").to_string();
         assert!(err.contains("no tests were collected"), "{err}");
+    }
+
+    /// pytest-cov's combine failed (a `[paths]` result path with a wildcard):
+    /// only a parallel fragment is left, no `.coverage`. An error naming the
+    /// fragment, not "Wrote .coverage" and a silent run without selection.
+    #[cfg(unix)]
+    #[test]
+    fn uncombined_coverage_fragments_are_an_error() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let proj = tmp.path().canonicalize().unwrap();
+        layout(&proj);
+        let py = proj.join("python");
+        std::fs::write(
+            &py,
+            "#!/bin/sh\n[ -n \"$COVERAGE_FILE\" ] && touch \"$COVERAGE_FILE.host.123.XyZ\"\nexit 3\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&py, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let got = coverage(CoverageArgs {
+            path: proj.clone(),
+            source: Some(proj.join("src")),
+            tests: Some(proj.join("tests")),
+            full: false,
+            output: None,
+            python: Some(py),
+            pytest_args: vec![],
+            runner: None,
+            subprocess: false,
+        });
+        let err = format!("{:#}", got.err().expect("uncombined data fails"));
+        assert!(err.contains(".coverage.host.123.XyZ"), "{err}");
+        assert!(err.contains("combine"), "{err}");
+        assert!(!fingerprints_path(&proj.join(".coverage")).exists());
     }
 
     /// Full rebuild of a sidecar-less `.coverage` with a stand-in interpreter

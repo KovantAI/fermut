@@ -111,6 +111,12 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
   tokens or your username.
 
 ### Fixed
+- Schemata no longer leaves forked test processes running when a run ends
+  early. When fermut was killed, interrupted or stopped mid-run, a child stuck
+  in a hanging mutant could outlive it and spin at 100% CPU indefinitely. The
+  template now kills its running children on any exit, fermut lets it do so
+  before stopping it, and on Linux a child dies with its template however the
+  template ends.
 - `--diff-only` and `--since` no longer filter out every mutant when git
   config changes `git diff` output (`diff.mnemonicPrefix`, `diff.noprefix`,
   `color.diff = always`, an external diff tool). The

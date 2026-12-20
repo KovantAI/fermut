@@ -58,6 +58,10 @@ const FORK_TIMEOUT: Duration = Duration::from_secs(30);
 /// the template is wedged.
 const REAP_GRACE: Duration = Duration::from_secs(5);
 
+/// At drop, how long the template gets after stdin's EOF to kill and reap its
+/// running children before it is killed itself.
+const STOP_GRACE: Duration = Duration::from_secs(2);
+
 /// What the schema needs from the runner it wraps: how to start its template,
 /// what a mutant's fork runs, and how a served run becomes a verdict.
 pub(crate) trait SchemaInner: Runner {
@@ -1530,7 +1534,8 @@ struct Template {
     /// Memory cap the watchdog holds each forked child to (macOS; on Linux
     /// the child sets its own rlimit).
     mem_cap: Option<u64>,
-    stdin: Mutex<ChildStdin>,
+    /// `None` once [`Drop`] closed it: EOF tells the template to stop.
+    stdin: Mutex<Option<ChildStdin>>,
     /// Requests waiting on an answer, by id; the reader thread routes lines to
     /// them and drops them all when the template exits.
     waiting: Arc<Mutex<HashMap<u64, mpsc::Sender<String>>>>,
@@ -1653,7 +1658,7 @@ impl Template {
         Ok(Self {
             child: Mutex::new(child),
             mem_cap: schema.mem_cap,
-            stdin: Mutex::new(stdin),
+            stdin: Mutex::new(Some(stdin)),
             waiting,
             next_id: AtomicU64::new(0),
             unsafe_ranges: ready.unsafe_ranges,
@@ -1760,7 +1765,8 @@ impl Template {
             req["after"] = mapped;
         }
         {
-            let mut stdin = lock_recover(&self.stdin);
+            let mut guard = lock_recover(&self.stdin);
+            let stdin = guard.as_mut().context("the template was stopped")?;
             writeln!(stdin, "{req}").context("sending a request")?;
             stdin.flush().context("sending a request")?;
         }
@@ -1828,8 +1834,20 @@ fn recv(rx: &Receiver<String>, timeout: Duration) -> Result<String> {
 
 impl Drop for Template {
     fn drop(&mut self) {
-        // EOF on stdin ends it cleanly; the kill covers a wedged one.
-        let child = self.child.get_mut().unwrap_or_else(|e| e.into_inner());
+        // EOF on stdin ends it cleanly: it SIGKILLs its running children's
+        // groups first. Killed outright, it couldn't, and a child in a hanging
+        // mutant would spin forever. The kill covers a wedged template.
+        drop(
+            self.stdin
+                .get_mut()
+                .unwrap_or_else(PoisonError::into_inner)
+                .take(),
+        );
+        let child = self.child.get_mut().unwrap_or_else(PoisonError::into_inner);
+        let deadline = Instant::now() + STOP_GRACE;
+        while matches!(child.try_wait(), Ok(None)) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
         let _ = child.kill();
         let _ = child.wait();
     }
@@ -2475,6 +2493,20 @@ done"#,
         assert_eq!(s.result.failures, ["t.py::a"]);
         assert!((s.result.test_secs - 0.5).abs() < f64::EPSILON);
         assert!(s.error.is_none());
+    }
+
+    #[test]
+    fn dropping_the_template_lets_it_stop_on_eof_before_killing_it() {
+        // Only the template can kill its running children: SIGKILLed with
+        // stdin still open, it leaves them spinning in a hanging mutant.
+        let tmp = tempfile::tempdir().unwrap();
+        let stopped = tmp.path().join("stopped");
+        let script = format!(
+            "echo '{{\"ready\":true}}'; while read req; do :; done; touch '{}'",
+            stopped.display()
+        );
+        drop(Template::start(&fake_schema(tmp.path(), &script)).unwrap());
+        assert!(stopped.exists(), "killed before it saw EOF");
     }
 
     #[test]

@@ -604,6 +604,7 @@ def collect_errors(count, reports, shown=3, lines=15):
 class Template:
     def __init__(self, mirror_root, schema_path):
         self.mirror_root = mirror_root
+        self.pid = os.getpid()  # children's parent, checked after they fork
         self.active_dir = active_dir(mirror_root)
         os.makedirs(self.active_dir, exist_ok=True)
         with open(schema_path) as f:
@@ -839,8 +840,23 @@ class Template:
         sel = selectors.DefaultSelector()
         req_fd = self.req.fileno()
         sel.register(req_fd, selectors.EVENT_READ)
-        pending, eof = b"", False
         running = {}  # pid -> Run
+        try:
+            self.serve_loop(driver, sel, req_fd, running)
+        except BaseException:  # noqa: BLE001 - fermut gone (EPIPE), Ctrl-C, a bug
+            traceback.print_exc()
+        finally:
+            # Only the template ends a child: one left behind spins forever in
+            # a hanging mutant.
+            for pid in running:
+                try:
+                    os.killpg(pid, signal.SIGKILL)
+                except OSError:
+                    pass
+            os._exit(0)
+
+    def serve_loop(self, driver, sel, req_fd, running):
+        pending, eof = b"", False
         while not eof or running:
             wait = None
             deadlines = [c.deadline for c in running.values() if c.deadline]
@@ -973,6 +989,7 @@ class Template:
 
         try:
             os.setpgid(0, 0)
+            die_with_parent(self.pid)
             cap_memory()
             os.close(self.resp)
             self.req.close()
@@ -1292,6 +1309,23 @@ def flatten(suite):
             yield from flatten(t)
         else:
             yield t
+
+
+def die_with_parent(parent):
+    """Linux: SIGKILL this child when the template dies, however it dies (it
+    alone enforces timeouts; an orphan in a hanging mutant spins forever)."""
+    if not sys.platform.startswith("linux"):
+        # ponytail: macOS has no PDEATHSIG; serve()'s sweep covers every exit
+        # but a SIGKILLed template. kqueue NOTE_EXIT needs a thread tests see.
+        return
+    try:
+        import ctypes
+
+        ctypes.CDLL(None, use_errno=True).prctl(1, signal.SIGKILL)  # PR_SET_PDEATHSIG
+    except (OSError, AttributeError):
+        return
+    if os.getppid() != parent:  # died before the prctl took
+        os._exit(3)
 
 
 def cap_memory():

@@ -179,13 +179,11 @@ pub(crate) fn coverage(opts: CoverageArgs) -> Result<Refreshed> {
     // (2.7× on a 569-file project, same contexts). Used whenever the
     // project's venv has it, whatever runs the mutants: pytest is usually the
     // better mutant runner, rstest the better coverage one.
-    let exe = if loaded.file.runner == Some(crate::config::RunnerKind::Rstest)
-        || rstest_beside(python.as_deref())
-    {
-        "rstest"
-    } else {
-        "pytest"
-    };
+    let exe = coverage_exe(
+        opts.runner.or(loaded.file.coverage_runner),
+        loaded.file.runner == Some(crate::config::RunnerKind::Rstest)
+            || rstest_beside(python.as_deref()),
+    );
     eprintln!("Measuring coverage with {exe}.");
 
     // pytest-cov takes `--cov=<path-or-module>`; a path relative to the run
@@ -1029,6 +1027,18 @@ fn files_with_dead_ids(
     Ok((files.into_iter().collect(), example))
 }
 
+/// `--runner` / `coverage_runner` (CLI first) override the guess; `auto`
+/// takes rstest when `rstest_found`.
+fn coverage_exe(chosen: Option<crate::config::CoverageRunner>, rstest_found: bool) -> &'static str {
+    use crate::config::CoverageRunner::{Pytest, Rstest};
+    match chosen {
+        Some(Rstest) => "rstest",
+        Some(Pytest) => "pytest",
+        _ if rstest_found => "rstest",
+        _ => "pytest",
+    }
+}
+
 /// Whether the interpreter's venv ships the `rstest` binary (beside it in
 /// `bin/`/`Scripts/`). Not PATH: a global rstest may have no worker in this
 /// interpreter.
@@ -1424,6 +1434,18 @@ fn display_rel(path: &Path, base: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn coverage_runner_setting_overrides_detection() {
+        use crate::config::CoverageRunner::*;
+        assert_eq!(coverage_exe(Some(Pytest), true), "pytest");
+        assert_eq!(coverage_exe(Some(Rstest), false), "rstest");
+        assert_eq!(coverage_exe(Some(Auto), true), "rstest");
+        assert_eq!(coverage_exe(None, false), "pytest");
+        let file: crate::config::file::FileConfig =
+            toml::from_str("coverage_runner = \"pytest\"").unwrap();
+        assert_eq!(file.coverage_runner, Some(Pytest));
+    }
 
     #[test]
     fn rstest_beside_finds_only_the_venv_binary() {
@@ -2442,6 +2464,7 @@ mod tests {
             output: None,
             python: Some(py),
             pytest_args: vec![],
+            runner: None,
             subprocess: false,
         });
         (got, std::fs::read_to_string(&log).unwrap_or_default())
@@ -2522,6 +2545,7 @@ mod tests {
             output: None,
             python: Some(py),
             pytest_args: vec![],
+            runner: None,
             subprocess: false,
         })
         .unwrap();
@@ -2578,6 +2602,7 @@ mod tests {
             output: None,
             python: Some(py),
             pytest_args: vec!["--extra-flag".into()],
+            runner: None,
             subprocess: false,
         })
         .unwrap();
@@ -2613,6 +2638,7 @@ mod tests {
             output: None,
             python: Some(root.join("no-such-python")),
             pytest_args: vec![],
+            runner: None,
             subprocess: false,
         });
         assert!(err.is_err());
@@ -2657,6 +2683,7 @@ mod tests {
             output: None,
             python: Some(py.clone()),
             pytest_args: vec![],
+            runner: None,
             subprocess: false,
         };
         coverage(args("src", true)).unwrap();
@@ -2695,6 +2722,7 @@ mod tests {
             output: None,
             python: Some(py.clone()),
             pytest_args: vec![],
+            runner: None,
             subprocess: false,
         };
         assert!(coverage(args(true)).unwrap().passed);
@@ -2755,6 +2783,7 @@ mod tests {
             output: None,
             python: Some(py.clone()),
             pytest_args: vec![],
+            runner: None,
             subprocess,
         };
         let last = || {
@@ -2809,6 +2838,7 @@ mod tests {
             output: None,
             python: Some(py.clone()),
             pytest_args: vec!["-q".into()],
+            runner: None,
             subprocess: false,
         };
 
@@ -2864,6 +2894,7 @@ mod tests {
             output: None,
             python: Some(py),
             pytest_args: vec![],
+            runner: None,
             subprocess: false,
         })
         .unwrap();
@@ -2898,6 +2929,11 @@ pub(crate) struct CoverageArgs {
     /// Database output path. Defaults to `<project>/.coverage`.
     #[arg(long)]
     pub(crate) output: Option<std::path::PathBuf>,
+
+    /// What to measure with: `auto` (default) uses rstest when the project's
+    /// venv has it, else pytest. Overrides `coverage_runner`.
+    #[arg(long, value_enum)]
+    pub(crate) runner: Option<crate::config::CoverageRunner>,
 
     /// Python interpreter (path) or virtualenv (dir) to run pytest with,
     /// same as `fermut run --python`. Lets coverage generation work

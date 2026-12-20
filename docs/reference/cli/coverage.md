@@ -6,7 +6,7 @@ you don't have to remember the pytest-cov incantation.
 
 ```sh
 fermut coverage [PATH] [--source <dir>] [--tests <dir>] [--full] \
-    [--output <path>] [--python <path>] [--pytest-arg <arg>] [--subprocess]
+    [--output <path>] [--runner <auto|pytest|rstest>] [--python <path>] [--pytest-arg <arg>] [--subprocess]
 ```
 
 With no `.coverage` yet, runs the full suite under coverage. With one
@@ -26,6 +26,7 @@ rebuild. fermut reads the
 | `--tests <dir>`      | configured `tests`, else `<source>/tests` | Tests location.                                                                                 |
 | `--full`             | off                                      | Re-run the full suite even when an up-to-date `.coverage` exists.                               |
 | `--output <path>`    | `<project>/.coverage`                    | Database output path.                                                                            |
+| `--runner <tool>`    | `coverage_runner`, else `auto`           | What measures coverage. `auto`: rstest when the venv has the `rstest` binary (or `runner = "rstest"`), else pytest. rstest runs the full rebuild on its worker pool ([details](../../guides/coverage.md#faster-full-rebuilds-with-rstest)). |
 | `--python <path>`    | auto-discover                            | Interpreter or virtualenv to run pytest with (`<python> -m pytest`) — coverage generation with no `pytest` on PATH. Same discovery as [`fermut run`](run.md#python-interpreter). |
 | `--pytest-arg <arg>` | none                                     | Extra argument forwarded to pytest. Repeatable.                                                 |
 | `--subprocess`       | off                                      | Credit lines a test's child Python processes run to that test ([details](../../guides/coverage.md)). Slower runs on suites with many such tests. Kept by later refreshes until a `--full` rebuild without it. |

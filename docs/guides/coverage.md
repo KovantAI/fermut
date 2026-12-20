@@ -55,6 +55,10 @@ uv add --dev rstest
 fermut coverage --full     # "Measuring coverage with rstest."
 ```
 
+To pin the tool either way, set `coverage_runner = "pytest"` (or
+`"rstest"`) under `[tool.fermut]`, or pass `fermut coverage --runner
+pytest` for one run; the flag beats the config.
+
 The rest of this page covers the manual pytest-cov recipe (for CI
 pipelines that already generate coverage their own way) and how the
 filter uses the result.

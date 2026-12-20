@@ -79,6 +79,9 @@ coverage core, records import-time lines, and refreshes incrementally.
   only coverage switches. Incremental refreshes still run in one process;
   they touch few files. The first line of output names the tool used.
   Force one with `coverage_runner = "pytest"|"rstest"` or `--runner`.
+  `auto` stays on pytest when the venv's pytest is below 9 (rstest's
+  bundled pytest 9 can break such suites) and pays off only past a few
+  seconds of suite time: typer 57 → 14 s, a 3 s suite got slower.
 - **Never `COVERAGE_CORE=sysmon`** (3.14's default): it keeps one test per
   line, so mutants survive tests that would kill them. fermut sets `ctrace`
   when unset.

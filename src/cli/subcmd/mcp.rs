@@ -1217,6 +1217,7 @@ mod tests {
             git_sha: None,
             git_branch: Some("main".into()),
             survivor_ids: Some(Vec::new()),
+            excluded_ids: None,
             baseline: false,
             partial: false,
             projects: Vec::new(),

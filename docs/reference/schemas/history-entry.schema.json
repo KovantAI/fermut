@@ -37,6 +37,16 @@
       "format": "uint",
       "minimum": 0
     },
+    "excluded_ids": {
+      "description": "Ids of the mutants marked equivalent (a ledger entry or the\nequivalence check): out of the score, neither killed nor surviving.\nAbsent from old entries.",
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "type": "string"
+      }
+    },
     "fermut_version": {
       "description": "fermut release that produced this entry, so a score shift can be put\ndown to a tool upgrade rather than a code change.",
       "type": [

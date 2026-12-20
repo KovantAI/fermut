@@ -111,6 +111,11 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
   tokens or your username.
 
 ### Fixed
+- `fermut score` no longer counts a survivor you marked equivalent with
+  `fermut ledger add` as `newly_killed`: it is listed under the new
+  `newly_excluded` instead, and `fermut trend`'s survivor diff shows it the
+  same way. History entries record the ids marked equivalent
+  (`excluded_ids`) for this.
 - Schemata no longer leaves forked test processes running when a run ends
   early. When fermut was killed, interrupted or stopped mid-run, a child stuck
   in a hanging mutant could outlive it and spin at 100% CPU indefinitely. The

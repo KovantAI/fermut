@@ -587,6 +587,7 @@ mod tests {
             git_sha: None,
             git_branch: None,
             survivor_ids: survivors.map(|s| s.iter().map(|x| x.to_string()).collect()),
+            excluded_ids: None,
             baseline: false,
             partial: false,
             projects: Vec::new(),

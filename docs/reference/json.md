@@ -181,6 +181,7 @@ many on stderr.
 | `delta` | `score - baseline_score`; omitted without a baseline. |
 | `new_survivors` | Mutants that survive now but were killed in the baseline run. |
 | `newly_killed` | Mutants that survived in the baseline run and are killed now. |
+| `newly_excluded` | Mutants that survived in the baseline run and are now marked equivalent (ledger or equivalence check): out of the score, not killed. |
 | `regressed` | `true` when the score dropped or a new survivor appeared: consider reverting the last change. |
 | `survivor_ids_compared` | Present only as `false`, when either run predates survivor ids in history; the id lists are then empty and `regressed` reflects the score alone. |
 

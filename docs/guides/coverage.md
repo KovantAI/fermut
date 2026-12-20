@@ -55,6 +55,15 @@ uv add --dev rstest
 fermut coverage --full     # "Measuring coverage with rstest."
 ```
 
+`auto` keeps pytest when the venv's pytest is older than 9: rstest runs
+its bundled pytest 9, and a suite pinned below it can fail collection and
+leave the database nearly empty (click and flask both did).
+
+Suites that finish in a few seconds gain little; markupsafe's 3 s suite
+ran 2× slower on rstest, which spends that long starting its workers.
+Measured full rebuilds, pytest → rstest: pyjwt 5.4 → 3.2 s, starlette
+6.1 → 3.8 s, healthchecks 18.3 → 9.1 s, typer 57.5 → 13.9 s.
+
 To pin the tool either way, set `coverage_runner = "pytest"` (or
 `"rstest"`) under `[tool.fermut]`, or pass `fermut coverage --runner
 pytest` for one run; the flag beats the config.

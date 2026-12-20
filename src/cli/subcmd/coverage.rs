@@ -179,11 +179,11 @@ pub(crate) fn coverage(opts: CoverageArgs) -> Result<Refreshed> {
     // (2.7× on a 569-file project, same contexts). Used whenever the
     // project's venv has it, whatever runs the mutants: pytest is usually the
     // better mutant runner, rstest the better coverage one.
-    let exe = coverage_exe(
-        opts.runner.or(loaded.file.coverage_runner),
-        loaded.file.runner == Some(crate::config::RunnerKind::Rstest)
-            || rstest_beside(python.as_deref()),
-    );
+    let chosen = opts.runner.or(loaded.file.coverage_runner);
+    let auto = matches!(chosen, None | Some(crate::config::CoverageRunner::Auto));
+    let rstest_found = loaded.file.runner == Some(crate::config::RunnerKind::Rstest)
+        || (auto && rstest_beside(python.as_deref()) && !pre9_pytest(python.as_deref()));
+    let exe = coverage_exe(chosen, rstest_found);
     eprintln!("Measuring coverage with {exe}.");
 
     // pytest-cov takes `--cov=<path-or-module>`; a path relative to the run
@@ -1039,6 +1039,39 @@ fn coverage_exe(chosen: Option<crate::config::CoverageRunner>, rstest_found: boo
     }
 }
 
+/// The venv's pytest predates 9. rstest runs its bundled pytest 9, where a
+/// suite pinned below it can fail collection (removed internals, deprecations
+/// turned errors) and leave a near-empty DB: click and flask both did. So
+/// `auto` keeps pytest there; `coverage_runner = "rstest"` still forces it.
+fn pre9_pytest(python: Option<&Path>) -> bool {
+    let out = Command::new(crate::runner::python::interpreter(python))
+        .args([
+            "-c",
+            "import importlib.metadata as m; print(m.version('pytest'))",
+        ])
+        .output();
+    let version = out.map(|o| String::from_utf8_lossy(&o.stdout).into_owned());
+    let old = version.as_deref().is_ok_and(major_below_9);
+    if old {
+        eprintln!(
+            "rstest is installed, but pytest {} predates rstest's bundled pytest 9; \
+             measuring with pytest (coverage_runner = \"rstest\" forces rstest).",
+            version.as_deref().unwrap_or("?").trim()
+        );
+    }
+    old
+}
+
+/// `8.4.2` → true, `9.1.1` → false; unparsable (no pytest) → false.
+fn major_below_9(version: &str) -> bool {
+    version
+        .trim()
+        .split('.')
+        .next()
+        .and_then(|m| m.parse::<u32>().ok())
+        .is_some_and(|m| m < 9)
+}
+
 /// Whether the interpreter's venv ships the `rstest` binary (beside it in
 /// `bin/`/`Scripts/`). Not PATH: a global rstest may have no worker in this
 /// interpreter.
@@ -1445,6 +1478,14 @@ mod tests {
         let file: crate::config::file::FileConfig =
             toml::from_str("coverage_runner = \"pytest\"").unwrap();
         assert_eq!(file.coverage_runner, Some(Pytest));
+    }
+
+    #[test]
+    fn pre9_pytest_detects_major_below_9() {
+        assert!(major_below_9("8.4.2\n"));
+        assert!(!major_below_9("9.1.1"));
+        assert!(!major_below_9("10.0"));
+        assert!(!major_below_9(""));
     }
 
     #[test]

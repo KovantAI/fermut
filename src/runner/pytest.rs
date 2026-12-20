@@ -1379,5 +1379,109 @@ pub(crate) fn single_worker(cmd: &mut Command, exe: &str, user_args: &[String]) 
     }
 }
 
+/// The schemata runner's view of this runner.
+#[cfg(unix)]
+mod schemata {
+    use super::*;
+    use crate::runner::python::pytest_interpreter;
+    use crate::runner::schema::{SchemaEnv, SchemaInner, Served};
+    use crate::runner::Mirror;
+    use std::ffi::OsString;
+
+    impl SchemaInner for PytestRunner {
+        fn schema_env(&self) -> SchemaEnv {
+            SchemaEnv {
+                tests: self.tests.clone(),
+                isolation: self.isolation,
+                python: pytest_interpreter(self.python.as_deref()),
+                private_home: self.private_home,
+                mem_cap: self.mem_cap,
+                baseline_timeout: self.baseline_timeout,
+                rstest: self.exe == "rstest",
+            }
+        }
+
+        fn timeout(&self) -> Duration {
+            self.timeout
+        }
+
+        fn timeout_ceiling(&self) -> Duration {
+            self.timeout_ceiling
+        }
+
+        fn serve_args(&self, mirror: &Mirror, schema_json: &Path) -> Vec<OsString> {
+            let mut args: Vec<OsString> = vec![
+                "serve".into(),
+                mirror.root.clone().into(),
+                schema_json.into(),
+                "--tb=no".into(),
+                "-q".into(),
+            ];
+            if let Some(seed) = self.hypothesis_seed {
+                args.push(format!("--hypothesis-seed={seed}").into());
+            }
+            args.extend(self.extra_args.iter().map(Into::into));
+            args.push(mirror.tests.clone().into());
+            args
+        }
+
+        fn selection(&self, mutant: &Arc<Mutant>, only: Option<&str>) -> Option<Vec<String>> {
+            let (key_file, key_op) = self.kill_key(mutant);
+            self.coverage_ids(mutant, only.as_ref().map(std::slice::from_ref))
+                .map(|ids| {
+                    if self.smart_order {
+                        self.kill_order.order(&ids, &key_file, key_op)
+                    } else {
+                        ids
+                    }
+                })
+        }
+
+        fn natural_selection(&self, mutant: &Arc<Mutant>) -> Option<Vec<String>> {
+            let ctx = self.coverage.as_ref().filter(|_| self.smart_order)?;
+            ctx.tests_for_mutant(mutant).map(<[String]>::to_vec)
+        }
+
+        /// A failing test (1) or one interrupting the run (2).
+        fn killed(&self, status: ExitStatus) -> bool {
+            matches!(status.code(), Some(1 | 2))
+        }
+
+        fn served_outcome(
+            &self,
+            mutant: &Arc<Mutant>,
+            served: &Served,
+            record: bool,
+        ) -> MutantOutcome {
+            let (key_file, key_op) = self.kill_key(mutant);
+            let waited = (served.status, None);
+            if record && self.record_kill_sets {
+                self.record_kill_set(
+                    mutant,
+                    &waited,
+                    Some(&served.result),
+                    false,
+                    &key_file,
+                    key_op,
+                );
+            }
+            self.classify_run(
+                mutant,
+                waited,
+                Some(&served.result),
+                false,
+                None,
+                &key_file,
+                key_op,
+            )
+            .with_timing(run_timing(served.wall, Some(&served.result)))
+        }
+
+        fn record_all(&self) -> bool {
+            self.record_kill_sets
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests;

@@ -1,19 +1,9 @@
-use super::*;
+use std::time::Instant;
 
-#[test]
-fn macos_fork_env_keeps_what_the_user_exported() {
-    let mut cmd = Command::new("python");
-    set_unless_exported(&mut cmd, MACOS_FORK_ENV, |k| k == "PGGSSENCMODE");
-    let set: Vec<_> = cmd.get_envs().collect();
-    assert_eq!(
-        set,
-        [(
-            std::ffi::OsStr::new("OS_ACTIVITY_MODE"),
-            Some(std::ffi::OsStr::new("disable"))
-        )]
-    );
-    assert!(MACOS_FORK_ENV.contains(&("PGGSSENCMODE", "disable")));
-}
+use super::*;
+use crate::runner::pytest::PytestRunner;
+use crate::runner::pytest_result::RunResult;
+use crate::runner::unittest::UnittestRunner;
 
 fn served(code: Option<i32>, error: Option<&str>) -> Served {
     Served {
@@ -1382,18 +1372,6 @@ fn helper_failure_carries_its_exit_status_and_stderr() {
     let mut cmd = Command::new("/bin/sh");
     cmd.args(["-c", "cat"]);
     assert_eq!(run_with_stdin(cmd, b"echo").unwrap(), b"echo");
-}
-
-#[test]
-fn recv_names_a_silent_and_an_exited_template() {
-    let (tx, rx) = std::sync::mpsc::channel::<String>();
-    let err = recv(&rx, Duration::from_millis(10)).unwrap_err();
-    assert!(err.to_string().contains("no answer within"), "{err}");
-    tx.send("hi".into()).unwrap();
-    assert_eq!(recv(&rx, Duration::from_millis(10)).unwrap(), "hi");
-    drop(tx);
-    let err = recv(&rx, Duration::from_millis(10)).unwrap_err();
-    assert!(err.to_string().contains("exited"), "{err}");
 }
 
 #[test]

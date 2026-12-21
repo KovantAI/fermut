@@ -421,34 +421,36 @@ fn body_fingerprint(body: &[Stmt]) -> String {
 }
 
 /// One file's split for the `coverage` cache mode: what runs at import, and
-/// each top-level def/class a test can execute.
+/// each function a test can execute.
 #[derive(Debug, Clone)]
 pub struct ScopeLayout {
     /// Code that runs at import time, so no per-test coverage context can
     /// attribute it: every top-level statement that isn't a def/class, each
-    /// def's and class's decorators, and each class body's own statements
-    /// (fields, enum members, class attributes, nested classes; not methods).
+    /// top-level def's and class's decorators, and each class body's own
+    /// statements (fields, enum members, class attributes, nested classes;
+    /// not methods).
     pub globals: String,
-    /// Top-level defs/classes in source order.
+    /// Top-level defs and the methods of top-level classes, in source order.
     pub scopes: Vec<Scope>,
 }
 
-/// A top-level def or class. Lines are 1-based, as coverage records them.
+/// A top-level def, or a method of a top-level class. Lines are 1-based, as
+/// coverage records them.
 #[derive(Debug, Clone)]
 pub struct Scope {
     /// First line of the body: header lines run at import, not in a test.
     pub start: u32,
     pub end: u32,
-    /// Hash of the whole statement.
+    /// Hash of the whole statement; a method's also covers its class header.
     pub hash: String,
-    pub class: bool,
 }
 
 impl ScopeLayout {
-    /// Index into `scopes` of the top-level def/class whose body holds
-    /// `line`, or `None` at module level or on a header line. Importing a
-    /// module runs every `def` line, so a header line is no sign the function
-    /// ran; its decorators are in `globals`.
+    /// Index into `scopes` of the def or method whose body holds `line`, or
+    /// `None` at module level, in a class body outside its methods, or on a
+    /// header line. Importing a module runs every `def` line, so a header
+    /// line is no sign the function ran; its decorators are in `globals` (a
+    /// method's in its own hash).
     pub fn scope_at(&self, line: u32) -> Option<usize> {
         let i = self.scopes.partition_point(|s| s.start <= line);
         (i > 0 && line <= self.scopes[i - 1].end).then(|| i - 1)
@@ -457,6 +459,11 @@ impl ScopeLayout {
 
 /// [`ScopeLayout`] of the file at `path`; `None` when it can't be read or
 /// parsed (the caller hashes its bytes into the global layer instead).
+///
+/// A class is split into its methods, so editing one method re-runs only the
+/// mutants whose tests ran that method, not every user of the class. A
+/// method's hash folds in its class header (name, bases, keywords, type
+/// params): a new base changes every method's behaviour.
 pub fn scope_layout(path: &Path) -> Option<ScopeLayout> {
     let source = std::fs::read_to_string(path).ok()?;
     let parsed = parse_module(&source).ok()?;
@@ -464,43 +471,52 @@ pub fn scope_layout(path: &Path) -> Option<ScopeLayout> {
     let line_of = |offset: ruff_text_size::TextSize| {
         1 + newlines.partition_point(|&i| i < usize::from(offset)) as u32
     };
+    let scope = |header: &str, f: &ast::StmtFunctionDef| {
+        let mut h = Sha256::new();
+        h.update(b"scope:v2\n");
+        h.update(header.as_bytes());
+        h.update(b"\n");
+        h.update(strip_ranges(&format!("{:#?}", f)).as_bytes());
+        Scope {
+            start: line_of(f.body[0].start()),
+            end: line_of(f.range().end()),
+            hash: hex::encode(h.finalize()),
+        }
+    };
+    fn feed(h: &mut Sha256, node: &impl std::fmt::Debug) {
+        h.update(strip_ranges(&format!("{node:#?}")).as_bytes());
+        h.update(b"\n");
+    }
     let mut globals = Sha256::new();
     globals.update(b"globals:v1\n");
     let mut scopes = Vec::new();
     for stmt in &parsed.syntax().body {
-        let (decorators, body, class) = match stmt {
-            Stmt::FunctionDef(f) => (&f.decorator_list, &f.body, false),
-            Stmt::ClassDef(c) => (&c.decorator_list, &c.body, true),
-            other => {
-                globals.update(strip_ranges(&format!("{:#?}", other)).as_bytes());
-                globals.update(b"\n");
-                continue;
+        // Only decorated defs/classes feed `globals`: adding a plain helper
+        // changes no import-time behaviour, so it mustn't re-run everything.
+        match stmt {
+            Stmt::FunctionDef(f) => {
+                if !f.decorator_list.is_empty() {
+                    feed(&mut globals, &f.decorator_list);
+                }
+                scopes.push(scope("", f));
             }
-        };
-        // Only decorated ones: adding a plain helper changes no import-time
-        // behaviour, so it mustn't re-run everything.
-        if !decorators.is_empty() {
-            globals.update(strip_ranges(&format!("{:#?}", decorators)).as_bytes());
-            globals.update(b"\n");
-        }
-        // A class body runs at import: its fields and attributes shape every
-        // instance, but a test that only builds one runs none of its lines.
-        if class {
-            for member in body.iter().filter(|m| !matches!(m, Stmt::FunctionDef(_))) {
-                globals.update(strip_ranges(&format!("{:#?}", member)).as_bytes());
-                globals.update(b"\n");
+            Stmt::ClassDef(c) => {
+                if !c.decorator_list.is_empty() {
+                    feed(&mut globals, &c.decorator_list);
+                }
+                let header = class_signature_fingerprint(c);
+                for member in &c.body {
+                    match member {
+                        Stmt::FunctionDef(f) => scopes.push(scope(&header, f)),
+                        // A class body runs at import: its fields and
+                        // attributes shape every instance, but a test that
+                        // only builds one runs none of its lines.
+                        other => feed(&mut globals, other),
+                    }
+                }
             }
+            other => feed(&mut globals, other),
         }
-        let range = stmt.range();
-        let mut h = Sha256::new();
-        h.update(b"scope:v1\n");
-        h.update(strip_ranges(&format!("{:#?}", stmt)).as_bytes());
-        scopes.push(Scope {
-            start: line_of(body[0].start()),
-            end: line_of(range.end()),
-            hash: hex::encode(h.finalize()),
-            class,
-        });
     }
     Some(ScopeLayout {
         globals: hex::encode(globals.finalize()),

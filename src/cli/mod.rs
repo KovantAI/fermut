@@ -317,7 +317,7 @@ pub(crate) struct RunConfigArgs {
     pub no_equiv_detect: bool,
 
     /// Cache-key granularity for source identity.
-    /// `coverage` (default) keys each mutant on the top-level defs/classes
+    /// `coverage` (default) keys each mutant on the functions and methods
     /// its covering tests ran, in any file, plus every file's import-time
     /// code: editing a function re-runs only the mutants whose tests run
     /// it. Without coverage it acts as `file`.

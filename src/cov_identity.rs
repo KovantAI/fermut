@@ -2,9 +2,9 @@
 //!
 //! A cached verdict holds while the code its tests run is unchanged. Coverage
 //! says which code that is: each covering test executed some top-level
-//! defs/classes, in any source file. A mutant's identity hash is the global
+//! defs and methods, in any source file. A mutant's identity hash is the global
 //! layer (import-time code of every source file) plus, per covering test, a
-//! digest of the defs/classes that test executed. Editing `foo` re-runs only
+//! digest of the defs and methods that test executed. Editing `foo` re-runs only
 //! the mutants whose tests ran `foo`, and an edit in another file reaches the
 //! mutants whose tests call into it — which neither `file` nor `scope` mode
 //! sees.
@@ -63,7 +63,7 @@ impl CovIdentity {
         }
 
         let mut globals = Sha256::new();
-        globals.update(b"cov-globals:v2\n");
+        globals.update(b"cov-globals:v3\n");
         // Functions that ran at import (`app = create_app()`): credited to a
         // collect context, not to the tests that use what they built.
         let mut import_time: BTreeSet<(usize, usize)> = BTreeSet::new();
@@ -88,7 +88,7 @@ impl CovIdentity {
                 };
                 for id in ids {
                     ran.entry(id.as_str()).or_default().insert((i, s));
-                    if !id.contains("::") && !layout.scopes[s].class {
+                    if !id.contains("::") {
                         import_time.insert((i, s));
                     }
                 }
@@ -287,6 +287,32 @@ mod tests {
         let [a4, b4] = killer_digests(MOD, &format!("LIMIT = 1\n{UTIL}"));
         assert_ne!(a, a4);
         assert_ne!(b, b4);
+    }
+
+    /// Mutants on line 4 (`Api.one`, run by test_a) and line 6 (`Api.two`,
+    /// run by test_b) of `module`.
+    fn method_hashes(module: &str) -> [String; 2] {
+        let files = r#""mod.py": {"contexts": {
+            "4": ["tests/t.py::test_a|run"], "6": ["tests/t.py::test_b|run"]}}"#;
+        hashes(module, "", files, [4, 6])
+    }
+
+    const METHODS: &str = "class Api:\n    LIMIT = 1\n    def one(self):\n        return 1\n    def two(self):\n        return 2\n";
+
+    #[test]
+    fn a_method_edit_reaches_only_that_methods_tests() {
+        let [one, two] = method_hashes(METHODS);
+        let [one2, two2] = method_hashes(&METHODS.replace("return 2", "return 3"));
+        assert_eq!(one, one2);
+        assert_ne!(two, two2);
+        // The class header (bases) reaches every method.
+        let [one3, two3] = method_hashes(&METHODS.replace("class Api:", "class Api(Base):"));
+        assert_ne!(one, one3);
+        assert_ne!(two, two3);
+        // A class field is import-time code: everything.
+        let [one4, two4] = method_hashes(&METHODS.replace("LIMIT = 1", "LIMIT = 2"));
+        assert_ne!(one, one4);
+        assert_ne!(two, two4);
     }
 
     /// Line 9 (`bar`, run by test_a) of `module`, where import ran lines 2 (a

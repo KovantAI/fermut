@@ -13,6 +13,10 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
   killing test never runs, not only across test edits. A one-line edit in a
   helper used by 225 of pyjwt's tests now serves 369 kills from the cache
   instead of re-running them, with the same verdicts as a cold run.
+- `coverage` cache mode tracks each class method on its own, not the whole
+  class: editing one method re-runs only the mutants whose tests run that
+  method. Changing a class's bases still reaches every method, and class
+  fields still re-run everything. Caches from earlier versions miss once.
 
 ## [0.10.0] - 2026-12-21
 

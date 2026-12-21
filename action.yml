@@ -1,7 +1,7 @@
 # fermut PR mutation gate.
 #
 #   - uses: actions/checkout@<sha>
-#   - uses: KovantAI/fermut@v0.9.3
+#   - uses: KovantAI/fermut@v0.10.0
 #     with:
 #       fail-under: "80"
 #
@@ -50,8 +50,8 @@ inputs:
   fermut-version:
     description: >-
       fermut release to install from PyPI. Empty installs the version matching
-      the action ref (`@v0.9.3` → fermut 0.9.3), else the latest release.
-      "project" uses the fermut already installed in the project environment.
+      the action ref (`@v0.10.0` or its commit SHA → fermut 0.10.0), else the latest release.
+      "latest" always installs the latest release. "project" uses the fermut already installed in the project environment.
     required: false
     default: ""
   python-version:
@@ -102,7 +102,7 @@ inputs:
     required: false
     default: "false"
   cache:
-    description: '"true" caches the verdict cache, kill-order history and the coverage DB across runs.'
+    description: '"true" caches the verdict cache, kill-order history, flaky-test list and the coverage DB across runs.'
     required: false
     default: "true"
   cache-key-hash:
@@ -245,6 +245,7 @@ runs:
         path: |
           ${{ inputs.working-directory }}/.fermut/cache.json
           ${{ inputs.working-directory }}/.fermut/kill-order.json
+          ${{ inputs.working-directory }}/.fermut/flaky.json
         key: ${{ inputs.cache-key-prefix }}-verdicts-pr-${{ runner.os }}-${{ steps.key.outputs.hash }}
         restore-keys: |
           ${{ inputs.cache-key-prefix }}-verdicts-pr-${{ runner.os }}-

@@ -1,7 +1,7 @@
 # Files written by fermut 0.9.3
 
 Real output of the PyPI `fermut==0.9.3` wheel on `examples/sample`, read by
-`reads_files_written_by_0_9_3` in `tests/e2e.rs` to keep the upgrade promise in
+`reads_files_written_by_0_9_3` in `tests/e2e/` to keep the upgrade promise in
 VERSIONING.md. Don't edit them by hand; add a new `v<X.Y.Z>/` folder for a
 newer release instead.
 

@@ -186,11 +186,12 @@ fermut score --history-path .fermut/agent-history.jsonl --format json
 ```json
 { "score": 85.7, "delta": 3.7, "baseline_score": 82.0,
   "new_survivors": [], "newly_killed": ["/repo/src/auth.py@812:…"],
-  "regressed": false }
+  "newly_excluded": [], "regressed": false }
 ```
 
 `regressed` is `true` when the score dropped or a previously killed mutant
-survives again. `--baseline N` compares against `N` runs back;
+survives again. A survivor the agent ledgered as equivalent lands in
+`newly_excluded`, not `newly_killed`: it isn't a kill. `--baseline N` compares against `N` runs back;
 `--fail-on-regression <pts>` makes it exit non-zero, for a gate. All
 fields: [JSON output → `fermut score`](../reference/json.md#fermut-score).
 

@@ -5,7 +5,7 @@ answers the migration-risk question a team actually cares about: **if I switch
 from mutmut to fermut, do I lose detection?** It is the cross-tool comparison
 [the landscape page](../concepts/landscape.md) used to defer.
 
-Short answer, measured on four repos (re-run 2026-12-10, fermut 0.9.3):
+Short answer, measured on four repos (re-run 2026-12-10, fermut v0.9.3):
 **fermut's operators produce a mutation on ~99% of the source lines mutmut
 mutates.** Of the 3,019 mutations both tools generate at the same place and
 both ran, mutmut kills 5 that fermut lets survive. Three are real fermut

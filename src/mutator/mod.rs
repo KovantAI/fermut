@@ -72,7 +72,7 @@ pub struct Mutant {
     /// `<file>::<def>@<offset in def>:<operator>:<original>-><replacement>`:
     /// the id that survives edits elsewhere in the file. `<def>` is the
     /// enclosing top-level `def`/`class` (`name#2` for a second definition).
-    /// Equal to `id` at module level. Absent in reports from fermut 0.9.3 and
+    /// Equal to `id` at module level. Absent in reports from fermut v0.9.3 and
     /// older.
     // File part absolute, like `id`; see `Mutant::relative_key`.
     #[serde(default, skip_serializing_if = "String::is_empty")]

@@ -8,7 +8,25 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-21
+
 ### Added
+- The GitHub actions' `fermut-version` input accepts `latest`, which always
+  installs the latest fermut release.
+- fermut remembers tests it has seen flake (a kill that didn't happen again,
+  a no-mutant re-check that failed then passed) in `.fermut/flaky.json`. A
+  later kill by one of them is re-run against that test alone before it
+  counts; if it passes, the mutant runs again in full and that verdict is
+  reported. Kills by other tests cost nothing extra. See
+  [Flaky tests](docs/reference/troubleshooting/errored-outcomes.md#flaky-tests).
+- The cache audit also re-runs a sample of full cache hits (each with
+  probability `--cache-audit-rate` ÷ 5, 1 % by default; not when every
+  mutant in the run is a cache hit). A mutant can steer a
+  test into code the unmutated run never reached, and edits there don't
+  change its cache key; a fresh run that disagrees with the cached
+  verdict replaces it, with a warning. The end-of-run `cache:` line
+  counts the audits and disagreements. `--no-cache-audit` turns it off.
+  See [Caching](docs/concepts/caching.md).
 - `fermut coverage` uses rstest when the project's venv has it (or
   `runner = "rstest"`): the full rebuild runs on rstest's worker pool,
   which keeps per-test contexts, instead of a single pytest process
@@ -101,6 +119,9 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
   the ledger.
 
 ### Changed
+- With no `fermut-version`, an action pinned to a commit SHA installs the
+  fermut release that commit carries instead of the latest release, so a
+  dependabot bump of the pin also bumps fermut.
 - `fermut show` (and `fermut results`) with no selector now lists every
   mutant a test could still kill: survived, timeout, error and uncovered,
   as `mutmut results` does. Before, it listed only survived and timeout.
@@ -111,6 +132,25 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
   tokens or your username.
 
 ### Fixed
+- `fermut coverage` recovers when pytest-cov fails to combine its data, for
+  example on a `[tool.coverage.paths]` entry with a wildcard in its first
+  path. Before, it printed `Wrote .coverage` and exited 0 with no
+  `.coverage` written, so later runs silently lost per-test selection. Now
+  it combines the leftover data files itself, without the project's
+  coverage config, and warns. It counts the run as passed when every test
+  passed, despite pytest's exit 3. If that combine fails too, it exits 3 and
+  names the files. See [Coverage pitfalls](docs/guides/coverage.md#pitfalls).
+- `fermut score` no longer counts a survivor you marked equivalent with
+  `fermut ledger add` as `newly_killed`: it is listed under the new
+  `newly_excluded` instead, and `fermut trend`'s survivor diff shows it the
+  same way. History entries record the ids marked equivalent
+  (`excluded_ids`) for this.
+- Schemata no longer leaves forked test processes running when a run ends
+  early. When fermut was killed, interrupted or stopped mid-run, a child stuck
+  in a hanging mutant could outlive it and spin at 100% CPU indefinitely. The
+  template now kills its running children on any exit, fermut lets it do so
+  before stopping it, and on Linux a child dies with its template however the
+  template ends.
 - `--diff-only` and `--since` no longer filter out every mutant when git
   config changes `git diff` output (`diff.mnemonicPrefix`, `diff.noprefix`,
   `color.diff = always`, an external diff tool). The
@@ -913,7 +953,8 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
 
 Baseline release. Earlier history is recorded in the git log and release notes.
 
-[Unreleased]: https://github.com/KovantAI/fermut/compare/v0.9.3...HEAD
+[Unreleased]: https://github.com/KovantAI/fermut/compare/v0.10.0...HEAD
+[0.10.0]: https://github.com/KovantAI/fermut/compare/v0.9.3...v0.10.0
 [0.9.3]: https://github.com/KovantAI/fermut/compare/v0.9.2...v0.9.3
 [0.9.2]: https://github.com/KovantAI/fermut/compare/v0.9.1...v0.9.2
 [0.9.1]: https://github.com/KovantAI/fermut/compare/v0.9.0...v0.9.1

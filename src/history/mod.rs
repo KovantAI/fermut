@@ -26,7 +26,7 @@ mod render;
 
 pub use analytics::{
     branch_scoped_regression, mixed_config_hashes, regression_against, survivor_age_map,
-    survivor_diff, survivors_by_file, trailing_streak, StreakDir,
+    survivor_diff, survivors_by_file, trailing_streak, StreakDir, SurvivorDiff,
 };
 pub(crate) use entry::trend_step;
 pub use entry::HistoryEntry;

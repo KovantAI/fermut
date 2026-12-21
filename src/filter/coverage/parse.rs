@@ -61,7 +61,7 @@ impl CoverageContexts {
                 src = source_root.display(),
             );
         }
-        if is_sqlite(path)? {
+        if super::db::is_sqlite(path)? {
             Self::from_coverage_db(path, source_root, project_root)
         } else {
             Self::from_json(path, source_root, project_root)
@@ -80,112 +80,7 @@ impl CoverageContexts {
         source_root: &Path,
         project_root: &Path,
     ) -> Result<Arc<Self>> {
-        use rusqlite::Connection;
-
-        // Read-only: the filter is a pure consumer, and a plain `open` would
-        // silently create an empty DB at a mistyped path.
-        let conn = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
-            .with_context(|| format!("opening coverage database {}", path.display()))?;
-
-        // context id -> nodeid string (with the `|run|setup|teardown` phase
-        // suffix still attached; clean_test_ids strips it later).
-        let mut ctx_by_id: HashMap<i64, String> = HashMap::new();
-        {
-            let mut stmt = conn
-                .prepare("SELECT id, context FROM context")
-                .context("preparing context query")?;
-            let rows = stmt
-                .query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))
-                .context("querying context table")?;
-            for row in rows {
-                let (id, ctx) = row.context("reading context row")?;
-                ctx_by_id.insert(id, ctx);
-            }
-        }
-
-        // file id -> path string (coverage.py stores these absolute).
-        let mut path_by_file: HashMap<i64, String> = HashMap::new();
-        {
-            let mut stmt = conn
-                .prepare("SELECT id, path FROM file")
-                .context("preparing file query")?;
-            let rows = stmt
-                .query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))
-                .context("querying file table")?;
-            for row in rows {
-                let (id, p) = row.context("reading file row")?;
-                path_by_file.insert(id, p);
-            }
-        }
-
-        // Invert line_bits (and, under branch coverage, arc) into
-        // file_key -> line -> raw nodeids.
-        let mut per_file: HashMap<String, HashMap<u32, Vec<String>>> = HashMap::new();
-        let mut record = |fid: i64, cid: i64, executed: &mut dyn Iterator<Item = u32>| {
-            let Some(file_key) = path_by_file.get(&fid) else {
-                return;
-            };
-            let Some(nodeid) = ctx_by_id.get(&cid) else {
-                return;
-            };
-            let lines = per_file.entry(file_key.clone()).or_default();
-            for line in executed {
-                lines.entry(line).or_default().push(nodeid.clone());
-            }
-        };
-        {
-            let mut stmt = conn
-                .prepare("SELECT file_id, context_id, numbits FROM line_bits")
-                .context("preparing line_bits query")?;
-            let rows = stmt
-                .query_map([], |r| {
-                    Ok((
-                        r.get::<_, i64>(0)?,
-                        r.get::<_, i64>(1)?,
-                        r.get::<_, Vec<u8>>(2)?,
-                    ))
-                })
-                .context("querying line_bits table")?;
-            for row in rows {
-                let (fid, cid, blob) = row.context("reading line_bits row")?;
-                record(fid, cid, &mut numbits_to_lines(&blob).into_iter());
-            }
-        }
-        // With `branch = true`, coverage.py records `arc(file_id, context_id,
-        // fromno, tono)` instead of `line_bits`. The executed lines are every
-        // positive arc endpoint (negative numbers mark code-object entry/exit),
-        // which is exactly how coverage.py's own `CoverageData.lines()` derives
-        // them. Collapse per (file, context) first: each line is the endpoint
-        // of several arcs.
-        if has_table(&conn, "arc")? {
-            let mut arc_lines: HashMap<(i64, i64), BTreeSet<u32>> = HashMap::new();
-            let mut stmt = conn
-                .prepare("SELECT file_id, context_id, fromno, tono FROM arc")
-                .context("preparing arc query")?;
-            let rows = stmt
-                .query_map([], |r| {
-                    Ok((
-                        r.get::<_, i64>(0)?,
-                        r.get::<_, i64>(1)?,
-                        r.get::<_, i64>(2)?,
-                        r.get::<_, i64>(3)?,
-                    ))
-                })
-                .context("querying arc table")?;
-            for row in rows {
-                let (fid, cid, from, to) = row.context("reading arc row")?;
-                let set = arc_lines.entry((fid, cid)).or_default();
-                set.extend(
-                    [from, to]
-                        .into_iter()
-                        .filter(|&n| n > 0)
-                        .filter_map(|n| u32::try_from(n).ok()),
-                );
-            }
-            for ((fid, cid), lines) in arc_lines {
-                record(fid, cid, &mut lines.into_iter());
-            }
-        }
+        let per_file = super::db::executed_lines(path)?;
 
         let records: CoverageRecords = per_file
             .into_iter()
@@ -392,10 +287,6 @@ fn widen_import_time(per_line: &mut HashMap<u32, Vec<String>>) {
     }
 }
 
-/// Coverage.py tags every context with a phase suffix: `|run`, `|setup`,
-/// `|teardown`. Strip it so we get a stable pytest nodeid back. Empty contexts
-/// (the `""` covering import-time execution) are dropped — they don't map to
-/// a test we can run.
 /// Fewest distinct tests before [`one_test_per_line`] judges a DB: a tiny
 /// suite can honestly have no line two tests share.
 const MIN_TESTS_FOR_SHARING_CHECK: usize = 10;
@@ -420,6 +311,10 @@ pub(super) fn one_test_per_line(map: &HashMap<PathBuf, HashMap<u32, Vec<String>>
     tests.len() >= MIN_TESTS_FOR_SHARING_CHECK
 }
 
+/// Coverage.py tags every context with a phase suffix: `|run`, `|setup`,
+/// `|teardown`. Strip it so we get a stable pytest nodeid back. Empty contexts
+/// (the `""` covering import-time execution) are dropped — they don't map to
+/// a test we can run.
 fn clean_test_ids(raw: &[String]) -> Vec<String> {
     let mut seen: BTreeSet<String> = BTreeSet::new();
     for id in raw {
@@ -437,47 +332,6 @@ fn clean_test_ids(raw: &[String]) -> Vec<String> {
         }
     }
     seen.into_iter().collect()
-}
-
-/// Decode a coverage.py `numbits` bitmap blob into line numbers. Byte `b`
-/// bit `i` (LSB-first) set means line number `b * 8 + i` was executed. This
-/// is the inverse of coverage.py's `nums_to_numbits`.
-pub(super) fn numbits_to_lines(blob: &[u8]) -> Vec<u32> {
-    let mut out = Vec::new();
-    for (b, byte) in blob.iter().enumerate() {
-        for i in 0..8u32 {
-            if byte & (1 << i) != 0 {
-                out.push(b as u32 * 8 + i);
-            }
-        }
-    }
-    out
-}
-
-/// Whether the coverage database has table `name`. coverage.py creates `arc`
-/// only for branch coverage and `tracer` only when a plugin recorded one.
-pub(crate) fn has_table(conn: &rusqlite::Connection, name: &str) -> Result<bool> {
-    conn.query_row(
-        "SELECT count(*) > 0 FROM sqlite_master WHERE type = 'table' AND name = ?1",
-        [name],
-        |r| r.get(0),
-    )
-    .with_context(|| format!("checking for coverage table {name}"))
-}
-
-/// Sniff whether a file is a SQLite database by its 16-byte magic header
-/// (`SQLite format 3\0`). coverage.py's `.coverage` is SQLite; the
-/// `coverage json` export is JSON. We check the header rather than the
-/// extension because the DB has no canonical name.
-pub(crate) fn is_sqlite(path: &Path) -> Result<bool> {
-    use std::io::Read;
-    let mut f = std::fs::File::open(path)
-        .with_context(|| format!("opening coverage file {}", path.display()))?;
-    let mut header = [0u8; 16];
-    match f.read(&mut header) {
-        Ok(n) => Ok(n >= 16 && &header == b"SQLite format 3\0"),
-        Err(e) => Err(e).with_context(|| format!("reading coverage file {}", path.display())),
-    }
 }
 
 /// Find the directory `coverage run` was invoked from by probing for the
@@ -604,3 +458,6 @@ fn rebase_node_id(
         None => rebased_path,
     })
 }
+
+#[cfg(test)]
+mod tests;

@@ -1,0 +1,1 @@
+{"v":1,"timestamp":"2026-12-21T04:54:58Z","mutation_score":84.69980632666237,"killed":1303,"survived":237,"timed_out":9,"skipped":2348,"errored":0,"equivalent":0,"total":3897,"duration_ms":1108754,"config_hash":"pytest_fermut-2shards-v1","fermut_version":"0.9.3","git_sha":"891fb07","git_branch":"main"}

@@ -44,8 +44,8 @@ use crate::mutator::{self, Mutant};
 use crate::runner::exit::{
     classify_exit, is_collection_failure, is_project_config_error, ExitVerdict, TestTool,
 };
+use crate::runner::process::wait_draining_stdout;
 use crate::runner::process_group::kill_group;
-use crate::runner::pytest::wait_draining_stdout;
 use crate::runner::{apply_patch, configure_mirror_cmd, Mirror};
 
 /// `fermut hom` arguments.
@@ -465,7 +465,7 @@ fn any_test_fails(
         let mut cmd = crate::runner::pytest::framework_command(python, exe);
         cmd.arg("-x").arg("--tb=no").arg("-q");
         cmd.args(extra);
-        crate::runner::pytest::single_worker(&mut cmd, exe, &[]);
+        crate::runner::process::single_worker(&mut cmd, exe, &[]);
         cmd.args(tests);
         configure_mirror_cmd(&mut cmd, mirror, private_home)?;
         Ok(cmd)

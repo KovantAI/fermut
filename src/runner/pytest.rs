@@ -10,24 +10,23 @@
 //! one implementation drives either; only the program name differs.
 
 use std::collections::HashMap;
-use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, ExitStatus, Stdio};
+use std::process::{Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
-use wait_timeout::ChildExt;
+
+mod select;
 
 use super::exit::{
     anomaly_message, classify_exit, is_collection_failure, is_project_config_error, ExitVerdict,
     TestTool, PYTEST_INTERNAL_ERROR, PYTEST_USAGE_ERROR,
 };
 use super::pristine::{record_clean_run, Pristine};
+use super::process::{single_worker, wait_draining_stdout, wait_draining_stdout_extending};
 use super::process_group::kill_group;
-#[cfg(all(test, unix))]
-use super::process_group::with_new_process_group;
 use super::pytest_result::{RunResult, REPORTER_MODULE, RESULT_ENV};
 use super::{
     build_baseline_mirror, configure_mirror_cmd, mirror_pythonpath, run_baseline_with_timeout,
@@ -38,6 +37,7 @@ use crate::filter::coverage::CoverageContexts;
 use crate::mutator::Mutant;
 use crate::report::{MutantOutcome, Timing};
 use crate::sync::lock_recover;
+use select::{fits_argv, select_args, Selection};
 
 pub struct PytestRunner {
     pub(super) tests: PathBuf,
@@ -685,267 +685,6 @@ fn plugin_pythonpath(mirror: &super::Mirror) -> Result<std::ffi::OsString> {
     std::env::join_paths(paths).context("joining PYTHONPATH")
 }
 
-/// Whether to capture the per-mutant pytest stdout to learn the killing test.
-/// Only worth it when something consumes the killer — smart ordering or the
-/// killer-keyed cache (`learn`) — AND more than one test was selected: with a
-/// single selected test the killer is that test (no parse needed), and with
-/// zero there's nothing to name, so the pipe + read + `-rfE` are pure
-/// overhead. Kept pure so the wiring is tested.
-#[must_use]
-fn should_capture(learn: bool, selected_len: usize) -> bool {
-    learn && selected_len > 1
-}
-
-/// Per-mutant test selection: either coverage-selected node ids or the
-/// whole-tests-dir sweep. Returned by [`select_args`] so the caller keeps the
-/// sweep path as an `OsStr` (no lossy conversion) while the id wiring stays pure
-/// and testable.
-enum Selection {
-    /// Positional args to append after the base flags: the (reordered) node
-    /// ids, plus `-rfE` when `capture` is set so the summary names the killer.
-    Ids { args: Vec<String>, capture: bool },
-    /// No coverage selection → run the whole tests dir. Never captures.
-    Sweep,
-}
-
-/// Decide the per-mutant selection. Pure — no mirror, no spawn — so the arg
-/// wiring (smart reordering, the `-rfE` capture flag, and the sweep fallback)
-/// is unit-tested without launching pytest. `ids` is the coverage selection;
-/// `None` or empty falls back to [`Selection::Sweep`]. `capture_killer` asks
-/// for the killer from stdout (smart ordering or the killer-keyed cache want
-/// it, and the reporter plugin isn't supplying it).
-#[must_use]
-fn select_args(
-    ids: Option<&[String]>,
-    smart_order: bool,
-    capture_killer: bool,
-    kill_order: &crate::kill_order::KillOrder,
-    key_file: &str,
-    key_op: &str,
-) -> Selection {
-    match ids {
-        Some(ids) if !ids.is_empty() => {
-            let ordered = modules_last(if smart_order {
-                kill_order.order(ids, key_file, key_op)
-            } else {
-                ids.to_vec()
-            });
-            let capture = should_capture(capture_killer, ordered.len());
-            let mut args = ordered;
-            if capture {
-                // `-rfE` prints a `FAILED`/`ERROR <nodeid>` summary line so a
-                // kill tells us *which* test did it — a mutant can die by a
-                // failed assertion or a raised error, so accept either.
-                args.push("-rfE".to_string());
-            }
-            Selection::Ids { args, capture }
-        }
-        _ => Selection::Sweep,
-    }
-}
-
-/// Put whole test modules (import-time coverage ids, no `::`) after every node
-/// id, and drop node ids inside a module that is selected whole. pytest 8.4
-/// collects a module twice when its node ids straddle another module's path
-/// argument; a one-shot parametrize iterator (click's `chain(...)`) is empty the
-/// second time, so those ids are "not found" and the run exits 4. Modules first
-/// is no better: pytest then silently drops some of the node ids that follow.
-fn modules_last(ids: Vec<String>) -> Vec<String> {
-    let (modules, nodes): (Vec<String>, Vec<String>) =
-        ids.into_iter().partition(|id| !id.contains("::"));
-    let mut out: Vec<String> = nodes
-        .into_iter()
-        .filter(|id| {
-            id.split_once("::")
-                .is_none_or(|(file, _)| !modules.iter().any(|m| m == file))
-        })
-        .collect();
-    out.extend(modules);
-    out
-}
-
-/// How long to wait for the stdout drain to *settle* once the direct child has
-/// exited. An exited child has already flushed and closed its own write end, so
-/// its bytes are sitting in the pipe and the reader EOFs after a microsecond
-/// memcpy — this only needs to cover reading whatever is buffered, even a large
-/// flood. If it overruns, the write end is still open, which after the leader
-/// exited means a *grandchild* inherited it: the process group is therefore
-/// still alive, so it is safe to release the pipe by killing the group. Kept
-/// short so a test that leaks a background subprocess costs ~this, not the full
-/// [`DRAIN_GRACE`], per captured mutant.
-const DRAIN_SETTLE: Duration = Duration::from_millis(500);
-
-/// Upper bound on the *final* collect after the process group has been killed
-/// (grandchild reaped, pipe closing). Only a backstop — the reader EOFs almost
-/// immediately once the write end is gone.
-const DRAIN_GRACE: Duration = Duration::from_secs(5);
-
-/// Wait for `child` with `timeout` while concurrently draining its stdout on a
-/// dedicated thread. Draining concurrently is load-bearing: if the child fills
-/// its stdout pipe (~64 KiB) it blocks on `write`, which would wedge
-/// `wait_timeout` forever and turn a kill into a false timeout — silently
-/// changing the verdict. `on_timeout` terminates the child's process group;
-/// it fires on the timeout path, and also on the rare grace-overrun path below.
-/// Returns the exit status (`None` = timed out) and the captured stdout (`None`
-/// when stdout wasn't piped, or when even the group-kill couldn't recover it).
-///
-/// The drain result is delivered over a channel, not a bare `JoinHandle::join`,
-/// so the wait for it is *bounded*: if the child exits but a grandchild still
-/// holds the pipe's write end the read never EOFs, and joining would wedge this
-/// worker forever. We wait only [`DRAIN_SETTLE`] for the drain to finish; on
-/// overrun (⇒ a grandchild holds the pipe) we call `on_timeout` (the same
-/// process-group kill used on the timeout path) to reap the lingering grandchild
-/// — closing the write end so the reader EOFs and its thread exits instead of
-/// leaking for the worker's lifetime — then make one final collect bounded by
-/// [`DRAIN_GRACE`], which usually *recovers* the datapoint the child already
-/// wrote. Bytes are decoded lossily rather than via `read_to_string` so a single
-/// non-UTF-8 byte can't discard the whole capture.
-pub(crate) fn wait_draining_stdout(
-    child: Child,
-    timeout: Duration,
-    on_timeout: impl FnMut(&mut Child),
-) -> Result<(Option<ExitStatus>, Option<String>)> {
-    wait_draining_stdout_with_grace(
-        child,
-        timeout,
-        || None,
-        DRAIN_SETTLE,
-        DRAIN_GRACE,
-        on_timeout,
-    )
-}
-
-/// [`wait_draining_stdout`], but at the deadline `extend` may grant the child
-/// more time (once): `Some(more)` waits `more` longer before killing it.
-fn wait_draining_stdout_extending(
-    child: Child,
-    timeout: Duration,
-    extend: impl FnOnce() -> Option<Duration>,
-    on_timeout: impl FnMut(&mut Child),
-) -> Result<(Option<ExitStatus>, Option<String>)> {
-    wait_draining_stdout_with_grace(
-        child,
-        timeout,
-        extend,
-        DRAIN_SETTLE,
-        DRAIN_GRACE,
-        on_timeout,
-    )
-}
-
-/// [`wait_draining_stdout`] with the settle and grace injected, so a test can
-/// prove the bounds hold without waiting the full [`DRAIN_SETTLE`]/[`DRAIN_GRACE`].
-fn wait_draining_stdout_with_grace(
-    mut child: Child,
-    timeout: Duration,
-    extend: impl FnOnce() -> Option<Duration>,
-    settle: Duration,
-    grace: Duration,
-    mut on_timeout: impl FnMut(&mut Child),
-) -> Result<(Option<ExitStatus>, Option<String>)> {
-    // `eof_reached` is flipped by the reader thread the instant `read_to_end`
-    // returns — which happens only when *every* write end of the pipe is
-    // closed. It is the provable "pipe is closed" signal the success arm needs:
-    // an atomic load can't lag the way an `mpsc` delivery can under a loaded
-    // scheduler, so `!eof_reached` after the settle means a write end is still
-    // open (a grandchild inherited it), not merely that the drained string is
-    // slow to arrive over the channel.
-    let eof_reached = Arc::new(AtomicBool::new(false));
-    let mut reader = child.stdout.take().map(|mut out| {
-        let (tx, rx) = std::sync::mpsc::channel();
-        let eof_reached = Arc::clone(&eof_reached);
-        std::thread::spawn(move || {
-            let mut buf = Vec::new();
-            let _ = out.read_to_end(&mut buf);
-            // Record EOF before the (potentially large) lossy decode + send, so
-            // the flag reflects "pipe closed" the moment it is true, regardless
-            // of how long delivery takes.
-            eof_reached.store(true, Ordering::Release);
-            let _ = tx.send(String::from_utf8_lossy(&buf).into_owned());
-        });
-        rx
-    });
-    let had_pipe = reader.is_some();
-    // Take the drained output within `wait`. On overrun the receiver is left in
-    // place (`reader` untouched) so a later attempt can still reap it; on success
-    // it's consumed. `None` when stdout wasn't piped or `wait` elapsed.
-    let collect =
-        |reader: &mut Option<std::sync::mpsc::Receiver<String>>, wait: Duration| match reader {
-            Some(rx) => match rx.recv_timeout(wait) {
-                Ok(s) => {
-                    *reader = None;
-                    Some(s)
-                }
-                Err(_) => None,
-            },
-            None => None,
-        };
-
-    let mut status = child
-        .wait_timeout(timeout)
-        .context("waiting on test runner")?;
-    if status.is_none() {
-        if let Some(more) = extend() {
-            status = child.wait_timeout(more).context("waiting on test runner")?;
-        }
-    }
-    match status {
-        Some(status) => {
-            // Only the short settle here — an exited leader's own output drains
-            // in microseconds, so an *un-EOF'd* pipe past the settle means a
-            // grandchild holds the write end (group still alive), not a slow
-            // normal read.
-            let mut output = collect(&mut reader, settle);
-            // Two distinct reasons the collect can come back `None`:
-            //
-            //   1. A grandchild inherited the write end, so `read_to_end` is
-            //      still blocked and `eof_reached` is false. The group is alive:
-            //      kill it to release the pipe (also reaping the stray
-            //      subprocess), then make one final bounded collect — this closes
-            //      the reader's EOF so its thread exits instead of leaking, and
-            //      usually recovers the datapoint the child already wrote.
-            //   2. The pipe already EOF'd (`eof_reached` true) but the drained
-            //      string is merely lagging over the channel on a loaded box.
-            //      `kill(-pgid)` MUST NOT fire: `wait_timeout` already reaped the
-            //      leader, freeing its pid, and if no member keeps the pgid
-            //      reserved the id can be recycled — the kill would land on an
-            //      unrelated group. Just wait out the grace for the lagging
-            //      bytes; no signal.
-            //
-            //      Accepted cost: EOF means every write end is *closed*, but a
-            //      grandchild that closed its stdout copy could still be running
-            //      (and would keep the pgid reserved, making a kill technically
-            //      safe *here*). We still don't kill: we can't distinguish that
-            //      from the recycled-pgid case without a `kill(-pgid, 0)` probe
-            //      that carries the identical TOCTOU race. Such a grandchild is
-            //      left to run to completion rather than risk signalling a
-            //      recycled group. Do NOT add a kill back on this branch.
-            //
-            // The `eof_reached` load is what makes case 2 *provable* rather than
-            // inferred from timing — an atomic can't lag like the mpsc delivery.
-            // (Contrast the timeout arm below, which kills *before* the child is
-            // reaped, so recycling is impossible there.)
-            if output.is_none() && had_pipe {
-                if eof_reached.load(Ordering::Acquire) {
-                    output = collect(&mut reader, grace);
-                } else {
-                    on_timeout(&mut child);
-                    let _ = child.wait();
-                    output = collect(&mut reader, grace);
-                }
-            }
-            Ok((Some(status), output))
-        }
-        None => {
-            on_timeout(&mut child);
-            let _ = child.wait();
-            // Reap the drain now that the pipe has closed (bounded like above).
-            let _ = collect(&mut reader, grace);
-            Ok((None, None))
-        }
-    }
-}
-
 impl PytestRunner {
     /// One mutant run: the coverage selection, or only the tests in `only`
     /// (a cached survivor re-checked against new or changed tests). A run
@@ -1314,16 +1053,6 @@ impl Runner for PytestRunner {
     }
 }
 
-/// Command-line budget for baseline node ids, well under the OS limit
-/// (Windows: 32K chars for the whole command; macOS: 1 MiB `ARG_MAX`
-/// shared with the environment).
-const ARGV_BUDGET: usize = if cfg!(windows) { 16 * 1024 } else { 256 * 1024 };
-
-/// Whether `ids` fit [`ARGV_BUDGET`] as separate arguments.
-fn fits_argv(ids: &[String]) -> bool {
-    ids.iter().map(|id| id.len() + 1).sum::<usize>() <= ARGV_BUDGET
-}
-
 /// Whether the test interpreter can `import <module>` (a pytest plugin's
 /// flags are unrecognized arguments without it). A probe that can't even
 /// spawn answers `true`: keep the flag and let the pytest run report the real
@@ -1374,20 +1103,6 @@ pub(crate) fn framework_command(python: Option<&Path>, exe: &str) -> Command {
             cmd
         }
         None => Command::new(absolute_program(Path::new(exe))),
-    }
-}
-
-/// One rstest worker per mutant run. rstest defaults to a pool of one
-/// worker per core (`-n auto`), each collecting the suite, but fermut
-/// already runs a mutant per core: agent-library ran ~200 interpreters at
-/// once and every mutant hit its 30 s timeout. The baseline, a single run,
-/// keeps the pool. A `-n` the user passes wins.
-pub(crate) fn single_worker(cmd: &mut Command, exe: &str, user_args: &[String]) {
-    let set = user_args
-        .iter()
-        .any(|a| a.starts_with("-n") || a.starts_with("--numprocesses"));
-    if exe == "rstest" && !set {
-        cmd.arg("-n").arg("0");
     }
 }
 

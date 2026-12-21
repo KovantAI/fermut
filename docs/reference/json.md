@@ -33,7 +33,7 @@ Trimmed from a real run of `examples/sample` (checkout path shortened to
   "config_hash": "0386cc5f73a116a3…",
   "duration_ms": 10,
   "coverage_selection": true,
-  "env": { "fermut_version": "0.9.3", "build": "5688c09b6d", "ruff": "0.17.6",
+  "env": { "fermut_version": "0.9.3", "build": "5688c09b6d", "ruff": "0.17.8",
            "os": "macos", "arch": "aarch64", "command": ["fermut", "run"],
            "runner": "pytest", "python": "/repo/.venv/bin/python",
            "python_version": "3.13.13",

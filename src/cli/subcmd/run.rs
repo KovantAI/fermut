@@ -434,7 +434,7 @@ pub(crate) fn apply_selection(
     let mut sel = Selection::default();
     for s in mutants {
         if s.parse::<usize>().is_ok() {
-            let o = super::explain::locate_outcome_impl(&need()?.outcomes, &s)?;
+            let o = need()?.find(&s)?;
             let id = o.mutant().relative_key(&root);
             eprintln!("--mutant {s}: {id}");
             sel.selectors.push(id);

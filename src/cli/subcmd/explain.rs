@@ -33,9 +33,11 @@ use crate::llm::prompt::{
     SampleTest,
 };
 use crate::llm::{LlmCallOpts, DEFAULT_MODEL};
-use crate::mutator::{Mutant, Operator};
-use crate::report::{MutantOutcome, Report};
-use crate::util::search::{extract_ident, grep_symbol, indent_of, DEFAULT_GREP_MATCH_LIMIT};
+use crate::mutator::operators::{operator_hint, operator_slug};
+use crate::mutator::source::{enclosing_symbol, render_source_snippet, EnclosingSymbol};
+use crate::mutator::Mutant;
+use crate::report::MutantOutcome;
+use crate::util::search::{grep_symbol, DEFAULT_GREP_MATCH_LIMIT};
 
 pub struct ExplainOpts {
     pub report: PathBuf,
@@ -54,16 +56,6 @@ pub struct ExplainOpts {
 /// Built with a caller-resolved `project_root` (via
 /// [`crate::cli::current_project_root`]) rather than reading the cwd here, so
 /// the conversion is pure and unit-testable.
-/// `--tests` when given, else `<project_root>/tests` when that directory
-/// exists. clap's `default_missing_value` only covers a bare `--tests`; an
-/// omitted flag would otherwise mean no style samples and no apply target.
-pub(crate) fn tests_or_default(tests: Option<PathBuf>, project_root: &Path) -> Option<PathBuf> {
-    tests.or_else(|| {
-        let dir = project_root.join("tests");
-        dir.is_dir().then_some(dir)
-    })
-}
-
 impl From<(ExplainArgs, PathBuf)> for ExplainOpts {
     fn from((a, project_root): (ExplainArgs, PathBuf)) -> Self {
         let ExplainArgs {
@@ -83,7 +75,7 @@ impl From<(ExplainArgs, PathBuf)> for ExplainOpts {
             report,
             target: target.unwrap_or_default(),
             context_lines: context,
-            tests: tests_or_default(tests, &project_root),
+            tests: crate::cli::tests_or_default(tests, &project_root),
             coverage,
             llm,
             model,
@@ -206,7 +198,7 @@ pub fn explain(opts: ExplainOpts) -> Result<()> {
 pub(crate) fn build_explain_report(opts: &ExplainOpts) -> Result<ExplainReport> {
     let report = crate::report::load(&opts.report)?;
 
-    let outcome = locate_outcome(&report, &opts.target)?;
+    let outcome = report.find(&opts.target)?;
     let m = outcome.mutant();
     let enclosing = enclosing_symbol(m);
 
@@ -432,33 +424,6 @@ fn call_llm(
     })
 }
 
-/// Render `±context_lines` around the mutated line, with a `►` marker on
-/// the mutation row. Shared with `suggest` so both subcommands present the
-/// same view of the source. Empty string on read error or out-of-range
-/// `m.line` — callers are expected to tolerate a missing snippet.
-pub(crate) fn render_source_snippet(m: &Mutant, context_lines: usize) -> String {
-    let Ok(src) = std::fs::read_to_string(&m.file) else {
-        return String::new();
-    };
-    let lines: Vec<&str> = src.lines().collect();
-    let n = lines.len();
-    let line_idx = m.line.saturating_sub(1) as usize;
-    if line_idx >= n {
-        return String::new();
-    }
-    let lo = line_idx.saturating_sub(context_lines);
-    let hi = (line_idx + context_lines + 1).min(n);
-    let mut out = String::new();
-    for (i, line) in lines.iter().enumerate().take(hi).skip(lo) {
-        let marker = if i == line_idx { '►' } else { ' ' };
-        out.push(marker);
-        out.push(' ');
-        out.push_str(line);
-        out.push('\n');
-    }
-    out
-}
-
 fn sample_tests_for_symbol(tests_dir: Option<&Path>, symbol: Option<&str>) -> Vec<SampleTest> {
     let (Some(dir), Some(sym)) = (tests_dir, symbol) else {
         return Vec::new();
@@ -636,330 +601,6 @@ fn print_llm(r: &ExplainReport) {
     if let Some(l) = &r.llm {
         let tag = if l.cached { " (cached)" } else { "" };
         println!("\nllm ({}){tag}:\n{}", l.model, l.response);
-    }
-}
-
-// ---------------------------------------------------------------------------
-// Explain-specific helpers (enclosing-symbol scan, operator hint/slug table).
-// Generic text scanning lives in `crate::util::search`.
-// ---------------------------------------------------------------------------
-
-#[derive(Debug, Clone)]
-pub(crate) struct EnclosingSymbol {
-    pub kind: &'static str,
-    pub name: String,
-}
-
-/// Walk backwards from the mutant line, find the nearest `def`/`class` whose
-/// indentation is strictly less than the mutant line's indentation. Good
-/// enough for clean Python; deliberately not a real parser.
-pub(crate) fn enclosing_symbol(m: &Mutant) -> Option<EnclosingSymbol> {
-    let src = std::fs::read_to_string(&m.file).ok()?;
-    let lines: Vec<&str> = src.lines().collect();
-    let idx = (m.line as usize).checked_sub(1)?;
-    if idx >= lines.len() {
-        return None;
-    }
-    let target_indent = indent_of(lines[idx]);
-    for back in (0..=idx).rev() {
-        let line = lines[back];
-        let ind = indent_of(line);
-        if back != idx && ind >= target_indent {
-            continue;
-        }
-        let stripped = &line[ind..];
-        if let Some(rest) = stripped.strip_prefix("def ") {
-            if let Some(name) = extract_ident(rest) {
-                return Some(EnclosingSymbol { kind: "def", name });
-            }
-        } else if let Some(rest) = stripped.strip_prefix("async def ") {
-            if let Some(name) = extract_ident(rest) {
-                return Some(EnclosingSymbol { kind: "def", name });
-            }
-        } else if let Some(rest) = stripped.strip_prefix("class ") {
-            if let Some(name) = extract_ident(rest) {
-                return Some(EnclosingSymbol {
-                    kind: "class",
-                    name,
-                });
-            }
-        }
-    }
-    None
-}
-
-pub(crate) fn operator_hint(op: Operator) -> &'static str {
-    match op {
-        Operator::BoundaryShift => {
-            "boundary shift (`>=`↔`>`, `<=`↔`<`). Tests likely cover non-equal cases \
-             but miss the exact boundary value. Add a test where the input equals the bound."
-        }
-        Operator::CompareOpSwap => {
-            "comparison flipped. Tests likely assert truthiness, not the specific \
-             ordering. Add a case where the swapped comparator would yield a different result."
-        }
-        Operator::ArithOpSwap => {
-            "arithmetic op swapped. Tests likely assert a property (positive, non-empty) \
-             rather than the exact numeric result. Pin an exact value."
-        }
-        Operator::BoolOpSwap => {
-            "`and`↔`or` swap. Tests likely cover both-true and both-false; add a case \
-             where exactly one operand is true."
-        }
-        Operator::RelationalToEquality => {
-            "ordering compare replaced with `!=`/`==`. The tests never take the side of \
-             the bound the original rejects (or never hit the bound). Add a case on the \
-             other side of the comparison and assert the result."
-        }
-        Operator::CompareToConst | Operator::RegionRest => {
-            "comparison replaced with a constant. The tests only exercise one outcome \
-             of it. Add a case where the comparison goes the other way."
-        }
-        Operator::BoolOperandDrop => {
-            "`and`/`or` replaced with one operand. The dropped operand never decides \
-             the outcome in the tests. Add a case where only that operand changes the \
-             result."
-        }
-        Operator::BoolOpToConst => {
-            "`and`/`or` replaced with a constant. The tests never take the branch where \
-             the condition goes the other way. Add a case for it."
-        }
-        Operator::NotInsertion => {
-            "extra `not` survived. Tests likely don't check the negative path. Add a \
-             test that exercises the false branch."
-        }
-        Operator::ReturnValueToNone => {
-            "return value replaced with `None`. Tests likely call the function for \
-             side effects without asserting the return value."
-        }
-        Operator::AssignValueToNone => {
-            "assignment replaced with `None`. Tests likely never read this attribute/\
-             local in a way that would distinguish `None` from the real value."
-        }
-        Operator::ConstantReplace => {
-            "constant tweaked. Tests likely don't assert the exact constant; add an \
-             equality assertion against a known expected value."
-        }
-        Operator::NumberShift | Operator::NumberToZero | Operator::NumberToNeg => {
-            "numeric value mutated. Tests likely tolerate a range; assert on the exact \
-             expected value."
-        }
-        Operator::StringToEmpty | Operator::StringSentinel => {
-            "string replaced. Tests likely check truthiness only; assert the exact string."
-        }
-        Operator::BytesSentinel => {
-            "bytes replaced. Tests likely check length/truthiness; assert the exact bytes."
-        }
-        Operator::AugAssignSwap => {
-            "augmented assignment swapped (`+=`↔`-=`, ...). Tests likely don't observe \
-             the accumulator value over multiple iterations."
-        }
-        Operator::UnaryOpSwap => {
-            "unary op flipped (`-`↔`+`, `not`↔identity). Add a test with a non-zero \
-             input that distinguishes sign."
-        }
-        Operator::BreakContinueSwap => {
-            "`break`↔`continue` swap. Tests likely don't observe which iteration the \
-             loop exited on. Assert on the loop's side effects, not just the final state."
-        }
-        Operator::RemoveDecorator => {
-            "decorator removed (e.g. `@cache`, `@property`). Tests likely don't exercise \
-             the decorator's effect; add one that does."
-        }
-        Operator::DefaultArgToNone => {
-            "default arg replaced with `None`. Tests likely always pass the argument \
-             explicitly. Add a test that calls without it."
-        }
-        Operator::LambdaBodyToNone => {
-            "lambda body replaced with `None`. Tests likely don't invoke the lambda \
-             or don't assert its return value."
-        }
-        Operator::SliceBoundDrop | Operator::SliceStepMutate => {
-            "slice bounds/step mutated. Tests likely don't assert on slice contents at \
-             the boundary; add a case sensitive to off-by-one."
-        }
-        Operator::KeywordArgDrop => {
-            "keyword arg dropped. Tests likely pass this kwarg but don't assert on the \
-             behavior it controls."
-        }
-        Operator::DictItemDrop => {
-            "dict item dropped. Tests likely don't read this key; assert it is present \
-             with the expected value."
-        }
-        Operator::ArgToNone => {
-            "call argument replaced with `None`. Tests likely don't assert on behavior \
-             that depends on this argument's value. Add a case where the argument matters."
-        }
-        Operator::NoneToValue => {
-            "`None` replaced with a value. Tests likely never exercise the `is None` / \
-             optional-default branch. Add a case that distinguishes `None` from a value."
-        }
-        Operator::ExprToNone => {
-            "expression replaced with `None` (call result / attribute / subscript). \
-             Tests likely don't assert on the value this expression produces."
-        }
-        Operator::PositionalDrop => {
-            "positional argument or container element dropped. Tests likely don't \
-             observe the missing item; assert on behavior that depends on it."
-        }
-        Operator::StringCaseSwap => {
-            "string literal case-swapped. Tests likely compare case-insensitively or \
-             don't assert the exact string; assert the exact value."
-        }
-        Operator::ExceptionClassSwap | Operator::BareExcept => {
-            "exception handling mutated. Tests likely assert on a value but don't assert \
-             the exception type. Add a `pytest.raises(SpecificError)` test."
-        }
-        Operator::ZeroIterationForLoop | Operator::OneIterationForLoop => {
-            "loop iteration count mutated. Tests likely don't assert on the number of \
-             iterations or their cumulative effect."
-        }
-        Operator::AwaitDrop => {
-            "`await` dropped — the expression now yields the coroutine/awaitable \
-             instead of its result. Tests likely don't assert on the awaited value. \
-             Add an assertion on what the awaited call returns."
-        }
-        Operator::AsyncForToSync | Operator::AsyncWithToSync => {
-            "`async` dropped from an `async for` / `async with`. Tests likely never \
-             drive this async path under a running loop. Add a test that awaits the \
-             coroutine so the async iteration / context manager actually executes."
-        }
-        Operator::MatchGuardNegate => {
-            "`match`/`case` guard negated (`if g` → `if not (g)`). Tests likely don't \
-             cover both sides of the guard. Add a case where the guard's truth value \
-             decides which arm handles the subject."
-        }
-        Operator::RaiseFromDrop => {
-            "explicit exception chaining dropped (`raise X from e` → `raise X`). Tests \
-             likely assert the exception type but not `__cause__`. Assert on \
-             `exc.__cause__` (or use `pytest.raises(...)` and inspect `.value.__cause__`)."
-        }
-        Operator::NumericTypeSwap => {
-            "numeric type annotation swapped (`int` ↔ `float`). Only observable when \
-             the type is enforced at runtime (pydantic / dataclass validation, \
-             `beartype`). Add a test that feeds a value the swapped type would coerce \
-             or reject differently."
-        }
-        Operator::OptionalTypeDrop => {
-            "optionality dropped from an annotation (`Optional[T]` / `T | None` → `T`). \
-             If the type is runtime-validated, passing `None` should now be rejected. \
-             Add a test that passes `None` and asserts it is accepted (or rejected)."
-        }
-        Operator::ContainerTypeSwap => {
-            "container type annotation swapped (`list` → `tuple`, `set` → `frozenset`). \
-             Observable under runtime validation/coercion. Add a test that depends on \
-             the concrete container type the annotation declares."
-        }
-    }
-}
-
-pub(crate) fn operator_slug(op: Operator) -> &'static str {
-    match op {
-        Operator::BoundaryShift => "boundary",
-        Operator::CompareOpSwap => "compare",
-        Operator::ArithOpSwap => "arith",
-        Operator::BoolOpSwap | Operator::BoolOperandDrop | Operator::BoolOpToConst => "bool_logic",
-        Operator::RelationalToEquality | Operator::CompareToConst | Operator::RegionRest => {
-            "compare"
-        }
-        Operator::NotInsertion => "negation",
-        Operator::ReturnValueToNone | Operator::AssignValueToNone => "return_value",
-        Operator::ConstantReplace
-        | Operator::NumberShift
-        | Operator::NumberToZero
-        | Operator::NumberToNeg => "constant",
-        Operator::StringToEmpty | Operator::StringSentinel | Operator::BytesSentinel => "literal",
-        Operator::AugAssignSwap => "aug_assign",
-        Operator::UnaryOpSwap => "unary",
-        Operator::BreakContinueSwap => "loop_exit",
-        Operator::RemoveDecorator => "decorator",
-        Operator::DefaultArgToNone => "default_arg",
-        Operator::LambdaBodyToNone => "lambda_body",
-        Operator::SliceBoundDrop | Operator::SliceStepMutate => "slice",
-        Operator::KeywordArgDrop => "kwarg",
-        Operator::DictItemDrop => "dict_item",
-        Operator::ArgToNone => "arg_value",
-        Operator::NoneToValue => "none_value",
-        Operator::ExceptionClassSwap | Operator::BareExcept | Operator::RaiseFromDrop => {
-            "exception"
-        }
-        Operator::ZeroIterationForLoop | Operator::OneIterationForLoop => "loop_count",
-        Operator::AwaitDrop | Operator::AsyncForToSync | Operator::AsyncWithToSync => "async",
-        Operator::MatchGuardNegate => "match",
-        Operator::NumericTypeSwap | Operator::OptionalTypeDrop | Operator::ContainerTypeSwap => {
-            "type_annotation"
-        }
-        Operator::ExprToNone => "return_value",
-        Operator::PositionalDrop => "arg_value",
-        Operator::StringCaseSwap => "literal",
-    }
-}
-
-fn locate_outcome<'a>(report: &'a Report, target: &str) -> Result<&'a MutantOutcome> {
-    locate_outcome_impl(&report.outcomes, target)
-}
-
-/// Resolve a selector to exactly one outcome: a 1-based index, the full
-/// `mutant.id` or key (absolute or relative, see [`Mutant::relative_key`]), or
-/// any substring of either key or id, or of the printed `describe()` row (so the
-/// `file:line@offset …` form shown in `run`/`show` works). A partial selector
-/// like `file:line@offset` can match several mutants when one offset hosts
-/// multiple operators — return an error listing the candidates rather than
-/// silently picking the first (which may be a *killed* mutant, poisoning an
-/// agent loop). An exact `id` match always wins and is never ambiguous.
-pub(crate) fn locate_outcome_impl<'a>(
-    outcomes: &'a [MutantOutcome],
-    target: &str,
-) -> Result<&'a MutantOutcome> {
-    anyhow::ensure!(!target.is_empty(), "missing mutant selector (index or id)");
-    if let Ok(idx) = target.parse::<usize>() {
-        if idx >= 1 {
-            return outcomes
-                .get(idx - 1)
-                .ok_or_else(|| anyhow::anyhow!("no outcome at index {idx}"));
-        }
-    }
-    // Exact id or key wins outright — unique by construction, never ambiguous.
-    if let Some(o) = outcomes
-        .iter()
-        .find(|o| o.mutant().id == target || o.mutant().key == target)
-    {
-        return Ok(o);
-    }
-    // A relative key or id: the absolute one ends with a separator + it.
-    let ends = |s: &str| {
-        s.strip_suffix(target)
-            .is_some_and(|head| head.ends_with(['/', '\\']))
-    };
-    let suffixed: Vec<&MutantOutcome> = outcomes
-        .iter()
-        .filter(|o| ends(&o.mutant().id) || ends(&o.mutant().key))
-        .collect();
-    if let [one] = suffixed.as_slice() {
-        return Ok(one);
-    }
-    let matches: Vec<&MutantOutcome> = outcomes
-        .iter()
-        .filter(|o| {
-            let m = o.mutant();
-            m.id.contains(target) || m.key.contains(target) || m.describe().contains(target)
-        })
-        .collect();
-    match matches.as_slice() {
-        [] => Err(anyhow::anyhow!("no mutant matches `{target}`")),
-        [one] => Ok(one),
-        many => {
-            let list = many
-                .iter()
-                .map(|o| format!("  {}  [{}]", o.mutant().id, o.status_label()))
-                .collect::<Vec<_>>()
-                .join("\n");
-            Err(anyhow::anyhow!(
-                "selector `{target}` is ambiguous — {} mutants match (e.g. multiple operators \
-                 at one offset):\n{list}\nPass the full mutant id or the outcome index.",
-                many.len()
-            ))
-        }
     }
 }
 

@@ -13,6 +13,7 @@ mod lexeme;
 pub mod loader;
 pub mod operators;
 pub mod region;
+pub(crate) mod source;
 mod text_range_serde;
 pub mod visitor;
 

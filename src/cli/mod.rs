@@ -801,6 +801,16 @@ pub(crate) fn current_project_root() -> PathBuf {
     std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
 }
 
+/// `--tests` when given, else `<project_root>/tests` when that directory
+/// exists. clap's `default_missing_value` only covers a bare `--tests`; an
+/// omitted flag would otherwise mean no style samples and no apply target.
+pub(crate) fn tests_or_default(tests: Option<PathBuf>, project_root: &Path) -> Option<PathBuf> {
+    tests.or_else(|| {
+        let dir = project_root.join("tests");
+        dir.is_dir().then_some(dir)
+    })
+}
+
 /// `.fermut/last.json` under `path`'s project root — `run` always writes the
 /// report here, and report-reading subcommands default to it.
 pub(crate) fn last_report_path(path: &Path) -> PathBuf {
@@ -868,6 +878,22 @@ impl Cli {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn omitted_tests_defaults_to_existing_tests_dir() {
+        let tmp = tempfile::tempdir().unwrap();
+        assert_eq!(tests_or_default(None, tmp.path()), None, "no tests/ → None");
+        std::fs::create_dir(tmp.path().join("tests")).unwrap();
+        assert_eq!(
+            tests_or_default(None, tmp.path()),
+            Some(tmp.path().join("tests"))
+        );
+        let explicit = PathBuf::from("spec");
+        assert_eq!(
+            tests_or_default(Some(explicit.clone()), tmp.path()),
+            Some(explicit)
+        );
+    }
 
     #[test]
     fn long_version_names_ruff_pin() {

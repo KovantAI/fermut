@@ -9,6 +9,8 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
 ## [Unreleased]
 
 ### Added
+- The GitHub actions' `fermut-version` input accepts `latest`, which always
+  installs the latest fermut release.
 - fermut remembers tests it has seen flake (a kill that didn't happen again,
   a no-mutant re-check that failed then passed) in `.fermut/flaky.json`. A
   later kill by one of them is re-run against that test alone before it
@@ -115,6 +117,9 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
   the ledger.
 
 ### Changed
+- With no `fermut-version`, an action pinned to a commit SHA installs the
+  fermut release that commit carries instead of the latest release, so a
+  dependabot bump of the pin also bumps fermut.
 - `fermut show` (and `fermut results`) with no selector now lists every
   mutant a test could still kill: survived, timeout, error and uncovered,
   as `mutmut results` does. Before, it listed only survived and timeout.

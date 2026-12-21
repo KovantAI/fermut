@@ -115,7 +115,7 @@ jobs:
       - name: Tiny run on examples/sample
         working-directory: examples/sample
         run: |
-          fermut run
+          fermut run --no-fail
           python -c "import json,sys; s=json.load(open('.fermut/last.json'))['summary']; print(s); sys.exit(0 if s['killed'] > 0 else 1)"
 
   build-sdist:

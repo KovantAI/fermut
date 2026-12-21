@@ -22,26 +22,49 @@ pub fn mixed_config_hashes(entries: &[HistoryEntry]) -> bool {
     false
 }
 
-/// Set diff of survivor IDs between two entries. Returns
-/// `(newly_surviving, newly_killed)`: the first list is mutants that
-/// survive `curr` but didn't survive `prev` (regressions); the second
-/// is mutants that survived `prev` but no longer survive `curr`
-/// (improvements). Both lists are sorted for stable output. Returns
-/// `None` when either entry lacks recorded survivor IDs — older
-/// entries from before that field existed can't be diffed.
+/// How the survivors changed between two entries; every list sorted.
+#[derive(Debug, Default, PartialEq)]
+pub struct SurvivorDiff<'a> {
+    /// Survive `curr` but didn't survive `prev` (regressions).
+    pub new_survivors: Vec<&'a str>,
+    /// Survived `prev`, no longer survive `curr`, and weren't marked
+    /// equivalent there (improvements).
+    pub newly_killed: Vec<&'a str>,
+    /// Survived `prev`, marked equivalent in `curr` (ledger or equivalence
+    /// check): out of the score, not killed.
+    pub newly_excluded: Vec<&'a str>,
+}
+
+/// Set diff of survivor IDs between two entries. `None` when either entry
+/// lacks recorded survivor IDs — older entries from before that field
+/// existed can't be diffed. A `curr` without `excluded_ids` (older entry)
+/// counts every vanished survivor as killed.
 pub fn survivor_diff<'a>(
     prev: &'a HistoryEntry,
     curr: &'a HistoryEntry,
-) -> Option<(Vec<&'a str>, Vec<&'a str>)> {
-    let prev_ids = prev.survivor_ids.as_ref()?;
-    let curr_ids = curr.survivor_ids.as_ref()?;
-    let prev_set: std::collections::HashSet<&str> = prev_ids.iter().map(String::as_str).collect();
-    let curr_set: std::collections::HashSet<&str> = curr_ids.iter().map(String::as_str).collect();
-    let mut newly_surviving: Vec<&str> = curr_set.difference(&prev_set).copied().collect();
-    let mut newly_killed: Vec<&str> = prev_set.difference(&curr_set).copied().collect();
-    newly_surviving.sort_unstable();
-    newly_killed.sort_unstable();
-    Some((newly_surviving, newly_killed))
+) -> Option<SurvivorDiff<'a>> {
+    use std::collections::HashSet;
+    let set = |ids: Option<&'a Vec<String>>| -> HashSet<&'a str> {
+        ids.into_iter().flatten().map(String::as_str).collect()
+    };
+    let prev_set = set(Some(prev.survivor_ids.as_ref()?));
+    let curr_set = set(Some(curr.survivor_ids.as_ref()?));
+    let excluded = set(curr.excluded_ids.as_ref());
+    let mut d = SurvivorDiff {
+        new_survivors: curr_set.difference(&prev_set).copied().collect(),
+        ..SurvivorDiff::default()
+    };
+    for id in prev_set.difference(&curr_set).copied() {
+        if excluded.contains(id) {
+            d.newly_excluded.push(id);
+        } else {
+            d.newly_killed.push(id);
+        }
+    }
+    d.new_survivors.sort_unstable();
+    d.newly_killed.sort_unstable();
+    d.newly_excluded.sort_unstable();
+    Some(d)
 }
 
 /// Same-direction score moves trailing the window. Walks from the most
@@ -271,6 +294,7 @@ mod tests {
             git_sha: None,
             git_branch: branch.map(str::to_string),
             survivor_ids: None,
+            excluded_ids: None,
             baseline: false,
             partial: false,
             projects: Vec::new(),
@@ -342,9 +366,20 @@ mod tests {
     fn survivor_diff_finds_new_and_killed() {
         let prev = mk_with_survivors(90.0, Some(&["a", "b", "c"]));
         let curr = mk_with_survivors(85.0, Some(&["b", "c", "d", "e"]));
-        let (new_surv, new_killed) = survivor_diff(&prev, &curr).unwrap();
-        assert_eq!(new_surv, vec!["d", "e"]);
-        assert_eq!(new_killed, vec!["a"]);
+        let d = survivor_diff(&prev, &curr).unwrap();
+        assert_eq!(d.new_survivors, vec!["d", "e"]);
+        assert_eq!(d.newly_killed, vec!["a"]);
+        assert!(d.newly_excluded.is_empty());
+    }
+
+    #[test]
+    fn survivor_diff_splits_survivors_marked_equivalent_from_kills() {
+        let prev = mk_with_survivors(90.0, Some(&["a", "b", "c"]));
+        let mut curr = mk_with_survivors(95.0, Some(&["c"]));
+        curr.excluded_ids = Some(vec!["b".into(), "z".into()]);
+        let d = survivor_diff(&prev, &curr).unwrap();
+        assert_eq!(d.newly_killed, vec!["a"]);
+        assert_eq!(d.newly_excluded, vec!["b"]);
     }
 
     #[test]
@@ -359,8 +394,7 @@ mod tests {
     fn survivor_diff_handles_empty_sets() {
         let a = mk_with_survivors(100.0, Some(&[]));
         let b = mk_with_survivors(100.0, Some(&[]));
-        let (n, k) = survivor_diff(&a, &b).unwrap();
-        assert!(n.is_empty() && k.is_empty());
+        assert_eq!(survivor_diff(&a, &b).unwrap(), SurvivorDiff::default());
     }
 
     #[test]

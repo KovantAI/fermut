@@ -8,7 +8,7 @@
 #     runs-on: ubuntu-latest
 #     steps:
 #       - uses: actions/checkout@<sha>
-#       - uses: KovantAI/fermut/sweep@v0.9.3
+#       - uses: KovantAI/fermut/sweep@v0.10.0
 #         with:
 #           shard: ${{ matrix.shard }}/4
 #
@@ -26,7 +26,7 @@
 #     needs: shard
 #     steps:
 #       - uses: actions/checkout@<sha>
-#       - uses: KovantAI/fermut/sweep@v0.9.3
+#       - uses: KovantAI/fermut/sweep@v0.10.0
 #         with:
 #           leftovers: true
 #   trend:
@@ -41,7 +41,7 @@
 #       project: [packages/auth, packages/billing]
 #       shard: [1, 2]
 #     ...
-#       - uses: KovantAI/fermut/sweep@v0.9.3
+#       - uses: KovantAI/fermut/sweep@v0.10.0
 #         with:
 #           project: ${{ matrix.project }}
 #           shard: ${{ matrix.shard }}/2
@@ -75,8 +75,8 @@ inputs:
     default: ""
   fermut-version:
     description: >-
-      fermut release to install from PyPI. Empty matches the action ref, else
-      the latest release. "project" uses the project's own fermut.
+      fermut release to install from PyPI. Empty matches the action tag or SHA, else
+      the latest release. "latest" always installs the latest release. "project" uses the project's own fermut.
     required: false
     default: ""
   python-version:
@@ -100,7 +100,7 @@ inputs:
     required: false
     default: "true"
   cache:
-    description: '"true" caches the verdict cache, kill-order history and the coverage DB across runs.'
+    description: '"true" caches the verdict cache, kill-order history, flaky-test list and the coverage DB across runs.'
     required: false
     default: "true"
   cache-key-hash:
@@ -252,6 +252,7 @@ runs:
         path: |
           ${{ steps.setup.outputs.wd }}/.fermut/cache.json
           ${{ steps.setup.outputs.wd }}/.fermut/kill-order.json
+          ${{ steps.setup.outputs.wd }}/.fermut/flaky.json
         key: ${{ inputs.cache-key-prefix }}-verdicts-${{ steps.setup.outputs.artifact }}-${{ runner.os }}-${{ steps.key.outputs.hash }}
         restore-keys: |
           ${{ inputs.cache-key-prefix }}-verdicts-${{ steps.setup.outputs.artifact }}-${{ runner.os }}-

@@ -8,10 +8,13 @@ use std::sync::Arc;
 use anyhow::{Context, Result};
 use serde::Serialize;
 
+use super::identity::{
+    compute_killer_scope, compute_mutant_scope, compute_scope_prefix, deselection_key,
+    mutant_identity_hash, survivor_basis,
+};
 use super::{
-    analyze_unique_files, compute_killer_scope, compute_mutant_scope, compute_scope_prefix,
-    deselection_key, mutant_identity_hash, narrow_to_baseline, prepare_candidates,
-    retain_requested_ops, select_candidates, survivor_basis, FileArtifacts,
+    analyze_unique_files, narrow_to_baseline, prepare_candidates, retain_requested_ops,
+    select_candidates, FileArtifacts,
 };
 use crate::cache::Cache;
 use crate::config::{CacheScope, Config, Selection};

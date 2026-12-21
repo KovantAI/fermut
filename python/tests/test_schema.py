@@ -826,6 +826,52 @@ def test_a_child_that_loses_its_event_pipe_still_times_out(served):
     server.close()
 
 
+def start_spinning(server, idx):
+    """A child stuck in the `spin` mutant's endless loop, with no timeout:
+    only the template can end it. Returns its pid."""
+    assert server.recv()["ready"] is True
+    server.send({"idx": idx["spin"], "ids": ["tests/test_core.py::test_spin"]})
+    return server.recv()["pid"]
+
+
+def gone(pid, wait=5):
+    for _ in range(int(wait / 0.05)):
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return True
+        time.sleep(0.05)
+    os.killpg(pid, 9)  # don't leave it spinning past the test
+    return False
+
+
+def test_a_caller_that_stops_reading_takes_running_children_with_it(served):
+    server, idx = served
+    spinning = start_spinning(server, idx)
+    server.proc.stdout.close()  # the next answer hits a broken pipe
+    server.send({"idx": 0, "ids": ["tests/test_core.py::test_add"]})
+    assert gone(spinning)
+    server.proc.stdin.close()
+    server.proc.wait(timeout=10)
+
+
+def test_an_interrupted_template_takes_running_children_with_it(served):
+    server, idx = served
+    spinning = start_spinning(server, idx)
+    server.proc.send_signal(2)  # Ctrl-C reaches the template, not the child's group
+    assert gone(spinning)
+    server.proc.wait(timeout=10)
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="PR_SET_PDEATHSIG")
+def test_a_killed_templates_children_die_with_it(served):
+    server, idx = served
+    spinning = start_spinning(server, idx)
+    server.proc.kill()
+    server.proc.wait(timeout=10)
+    assert gone(spinning)
+
+
 @pytest.mark.skipif(not hasattr(os, "waitid"), reason="no waitid: can't sweep safely")
 def test_a_crashed_childs_helpers_are_swept(served, tmp_path):
     server, idx = served

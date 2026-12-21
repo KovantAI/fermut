@@ -16,6 +16,7 @@
 //! | `ast_hash` | Structural AST hash of a Python source file (whitespace/comment-insensitive) |
 //! | `report` | Outcome types + writers (json/junit/html/markdown) + GHA annotations |
 //! | `history` | Per-run history log (`.fermut/history.jsonl`) powering `trend`/`score` |
+//! | `flaky` | Tests seen to flake; their kills are re-checked before they stand |
 //! | `kill_order` | Smart test ordering — historical "which test killed this mutant kind" first |
 //! | `ledger` | Mutant ledger (`.fermut/ledger.toml`): mark mutants equivalent/accepted by key |
 //! | `subsume` | Dominator mutants from recorded kill-sets (`fermut subsume`) + dominator score |
@@ -32,6 +33,7 @@ pub(crate) mod emit;
 pub(crate) mod engine;
 pub(crate) mod equiv;
 pub(crate) mod filter;
+pub(crate) mod flaky;
 pub(crate) mod history;
 pub(crate) mod kill_order;
 pub(crate) mod ledger;

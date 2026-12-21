@@ -13,6 +13,7 @@ One recorded run: one line of `.fermut/history.jsonl`, read by `trend`, `score` 
 | `duration_ms` | integer or null | no | Wall time of the run in milliseconds. Absent from old entries. |
 | `equivalent` | integer | yes | Mutants with status `equivalent`. |
 | `errored` | integer | yes | Mutants with status `error`. |
+| `excluded_ids` | array of string or null | no | Ids of the mutants marked equivalent (a ledger entry or the equivalence check): out of the score, neither killed nor surviving. Absent from old entries. |
 | `fermut_version` | string or null | no | fermut release that produced this entry, so a score shift can be put down to a tool upgrade rather than a code change. |
 | `git_branch` | string or null | no | Current git branch, when known. |
 | `git_sha` | string or null | no | Short git sha of the checkout, when it is a git repo. |

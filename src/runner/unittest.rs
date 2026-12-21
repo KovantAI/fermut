@@ -430,6 +430,76 @@ fn is_module_name(file: &str) -> bool {
         && chars.all(|c| c == '_' || c.is_alphanumeric())
 }
 
+/// The schemata runner's view of this runner.
+#[cfg(unix)]
+mod schemata {
+    use super::*;
+    use crate::runner::schema::{SchemaEnv, SchemaInner, Served};
+    use crate::runner::Mirror;
+    use std::ffi::OsString;
+    use std::os::unix::process::ExitStatusExt;
+    use std::process::ExitStatus;
+
+    /// unittest never narrows per mutant: each fork runs the whole suite,
+    /// failfast, as `python -m unittest discover -f` does.
+    impl SchemaInner for UnittestRunner {
+        fn schema_env(&self) -> SchemaEnv {
+            SchemaEnv {
+                tests: self.tests.clone(),
+                isolation: self.isolation,
+                python: self.python.clone(),
+                private_home: self.private_home,
+                mem_cap: self.mem_cap,
+                baseline_timeout: self.baseline_timeout,
+                rstest: false,
+            }
+        }
+
+        fn timeout(&self) -> Duration {
+            self.timeout
+        }
+
+        fn serve_args(&self, mirror: &Mirror, schema_json: &Path) -> Vec<OsString> {
+            // The baseline already ran `discover_command`, which fails on a
+            // directory outside the project, so the mapping holds here.
+            let (top, cwd) = self
+                .mirror_dirs(mirror)
+                .unwrap_or_else(|_| (None, mirror.root.clone()));
+            vec![
+                "serve-unittest".into(),
+                mirror.root.clone().into(),
+                schema_json.into(),
+                mirror.tests.clone().into(),
+                self.pattern.clone().into(),
+                top.unwrap_or_default().into(),
+                cwd.into(),
+            ]
+        }
+
+        fn selection(&self, _mutant: &Arc<Mutant>, only: Option<&str>) -> Option<Vec<String>> {
+            only.map(|k| vec![k.to_string()])
+        }
+
+        /// A failing test (1), or a KeyboardInterrupt the interpreter died of.
+        fn killed(&self, status: ExitStatus) -> bool {
+            status.code() == Some(1) || status.signal() == Some(libc::SIGINT)
+        }
+
+        fn served_outcome(&self, mutant: &Arc<Mutant>, served: &Served, _: bool) -> MutantOutcome {
+            let outcome = match served.status {
+                None => {
+                    MutantOutcome::timed_out_in(mutant.clone(), served.result.unfinished.clone())
+                }
+                Some(status) => super::verdict(mutant, status.code()),
+            };
+            outcome.with_timing(Timing {
+                duration_ms: u64::try_from(served.wall.as_millis()).unwrap_or(u64::MAX),
+                test_ms: None,
+            })
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

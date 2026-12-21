@@ -521,6 +521,7 @@ fn basis(tests: &[(&str, &str)]) -> SurvivorBasis {
             .iter()
             .map(|(t, fp)| (test_unit(t).to_string(), (*fp).to_string()))
             .collect(),
+        sources: BTreeMap::new(),
     }
 }
 
@@ -539,6 +540,45 @@ fn delta_is_new_tests_and_tests_in_changed_units() {
     // a.py::y was removed: not in the delta.
     assert_eq!(now.delta_from(&old), vec!["b.py::z", "c.py::w"]);
     assert!(old.delta_from(&old).is_empty());
+}
+
+#[test]
+fn delta_includes_tests_whose_source_changed() {
+    let with = |a: &str, b: &str| {
+        let mut x = basis(&[("a.py::x", "1"), ("a.py::y", "1")]);
+        x.sources = [("a.py::x".into(), a.into()), ("a.py::y".into(), b.into())].into();
+        x
+    };
+    assert_eq!(
+        with("s1", "s2").delta_from(&with("s1", "s1")),
+        vec!["a.py::y"]
+    );
+    assert!(with("s1", "s1").delta_from(&with("s1", "s1")).is_empty());
+    // No sources recorded before: every test counts as changed once.
+    let old = basis(&[("a.py::x", "1"), ("a.py::y", "1")]);
+    assert_eq!(with("s1", "s1").delta_from(&old).len(), 2);
+}
+
+#[test]
+fn survivor_with_sources_is_served_across_a_source_edit() {
+    let mut b = basis(&[("a.py::x", "1")]);
+    let mut c = Cache::default();
+    let put = |c: &mut Cache, b: &SurvivorBasis| {
+        c.insert_checked(
+            "s".into(),
+            "h".into(),
+            "sc".into(),
+            MutantOutcome::survived(make_mutant("s")),
+            false,
+            None,
+            Some(b.clone()),
+        );
+    };
+    put(&mut c, &b);
+    assert!(c.lookup_survivor("s", "other").is_none(), "no sources");
+    b.sources = [("a.py::x".into(), "s1".into())].into();
+    put(&mut c, &b);
+    assert_eq!(c.lookup_survivor("s", "other").map(|(_, _, b)| b), Some(b));
 }
 
 #[test]

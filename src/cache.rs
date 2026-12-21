@@ -249,18 +249,27 @@ pub struct SurvivorBasis {
     /// chain and the shared support files. Older entries key whole files;
     /// those lookups miss, so every test counts as changed once.
     pub files: BTreeMap<String, String>,
+    /// Covering node id → digest of the source it ran
+    /// ([`CovIdentity::test_digest`](crate::cov_identity::CovIdentity::test_digest)),
+    /// in `coverage` cache mode. When present, a source edit re-runs only the
+    /// tests whose digest changed, instead of the whole mutant.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub sources: BTreeMap<String, String>,
 }
 
 impl SurvivorBasis {
     /// The tests in `self` (the current basis) that `old` didn't vouch for:
-    /// new to the covering set, or in a unit whose fingerprint changed.
+    /// new to the covering set, in a unit whose fingerprint changed, or
+    /// running source that changed.
     #[must_use]
     pub fn delta_from(&self, old: &SurvivorBasis) -> Vec<String> {
         self.tests
             .iter()
             .filter(|t| {
                 let unit = test_unit(t);
-                !old.tests.contains(*t) || old.files.get(unit) != self.files.get(unit)
+                !old.tests.contains(*t)
+                    || old.files.get(unit) != self.files.get(unit)
+                    || old.sources.get(*t) != self.sources.get(*t)
             })
             .cloned()
             .collect()
@@ -659,22 +668,25 @@ impl Cache {
     /// Survivor-delta fallback for a [`lookup_entry`](Self::lookup_entry) miss:
     /// the cached outcome, its `equiv_checked` flag and its basis, when the
     /// entry is a `Survived`/`Equivalent` verdict with a basis and the source
-    /// hash still matches. The caller compares bases and runs the delta.
+    /// hash still matches (not needed when the basis records each test's
+    /// `sources`: a source edit then shows up as changed tests). The caller
+    /// compares bases and runs the delta.
     pub fn lookup_survivor(
         &self,
         mutant_id: &str,
         file_hash: &str,
     ) -> Option<(MutantOutcome, bool, SurvivorBasis)> {
         let entry = self.entries.get(mutant_id)?;
-        if entry.file_hash != file_hash
-            || !matches!(
-                entry.outcome,
-                MutantOutcome::Survived { .. } | MutantOutcome::Equivalent { .. }
-            )
-        {
+        if !matches!(
+            entry.outcome,
+            MutantOutcome::Survived { .. } | MutantOutcome::Equivalent { .. }
+        ) {
             return None;
         }
         let basis = entry.basis.clone()?;
+        if entry.file_hash != file_hash && basis.sources.is_empty() {
+            return None;
+        }
         Some((entry.outcome.clone(), entry.equiv_checked, basis))
     }
 

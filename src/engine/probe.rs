@@ -218,7 +218,7 @@ fn classify(
             format!("other covering tests changed, but its killer {killer} didn't"),
         );
     }
-    let current = survivor_basis(prefix, cfg, tree, m);
+    let current = survivor_basis(prefix, cfg, tree, files.cov.as_ref(), m);
     if cfg.record_kill_sets.is_none() {
         if let (Some((_, _, old)), Some(cur)) = (cache.lookup_survivor(&key, &hash), &current) {
             if cur.prefix == old.prefix {
@@ -360,7 +360,7 @@ mod tests {
         let m = all.iter().find(|m| m.line == 1).unwrap();
         let key = m.relative_key(&files.root);
         let hash = mutant_identity_hash(&cfg, m, &files.hashes, &files.scope_maps, None).unwrap();
-        let basis = survivor_basis(&prefix, &cfg, &tree, m).unwrap();
+        let basis = survivor_basis(&prefix, &cfg, &tree, None, m).unwrap();
         let one = |hash: &str, outcome, killer_scope, basis| {
             let mut c = Cache::default();
             c.insert_checked(
@@ -484,7 +484,7 @@ mod tests {
         let mut put = |m: &Arc<Mutant>, h: String, scope: &str, outcome, killer_scope, basis| {
             cache.insert_checked(key(m), h, scope.into(), outcome, false, killer_scope, basis);
         };
-        let basis = survivor_basis(&prefix, &cfg, &tree, l1[2]).unwrap();
+        let basis = survivor_basis(&prefix, &cfg, &tree, None, l1[2]).unwrap();
         let mut edited = basis.clone();
         edited.files.values_mut().for_each(|fp| *fp = "old".into());
         let mut other_shape = basis.clone();
@@ -541,7 +541,7 @@ mod tests {
             None,
         );
         // Same basis as now: only removals, nothing to re-run.
-        let same = survivor_basis(&prefix, &cfg, &tree, l1[6]);
+        let same = survivor_basis(&prefix, &cfg, &tree, None, l1[6]);
         put(
             l1[6],
             hash(l1[6]),

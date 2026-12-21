@@ -143,7 +143,13 @@ pub(super) fn evaluate_admitted(ctx: &EvalCtx, mutant: &Arc<Mutant>) -> MutantOu
                     outcome.clone(),
                     new_checked,
                     None,
-                    survivor_basis(ctx.scope_prefix, ctx.cfg, ctx.test_tree, mutant),
+                    survivor_basis(
+                        ctx.scope_prefix,
+                        ctx.cfg,
+                        ctx.test_tree,
+                        ctx.cov_identity,
+                        mutant,
+                    ),
                 );
             }
             return outcome;
@@ -228,7 +234,15 @@ pub(super) fn record(
             outcome,
             MutantOutcome::Survived { .. } | MutantOutcome::Equivalent { .. }
         )
-        .then(|| survivor_basis(ctx.scope_prefix, ctx.cfg, ctx.test_tree, mutant))
+        .then(|| {
+            survivor_basis(
+                ctx.scope_prefix,
+                ctx.cfg,
+                ctx.test_tree,
+                ctx.cov_identity,
+                mutant,
+            )
+        })
         .flatten();
         // A detector-on run classified any surviving mutant just above, so
         // the stored outcome is already post-equiv — mark it checked so warm

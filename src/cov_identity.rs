@@ -122,15 +122,16 @@ impl CovIdentity {
         }
     }
 
-    /// Digest of what one test `killer` runs: the global layer plus the scopes
-    /// it executed. A cached kill holds while this (and the killer's test
-    /// source) is unchanged, whatever else in the source moved.
-    pub fn killer_digest(&self, killer: &str) -> String {
+    /// Digest of what one test runs: the global layer plus the scopes it
+    /// executed. While this and the test's own source are unchanged, the test
+    /// passes or fails against a mutant as it did before, whatever else in the
+    /// source moved: a cached kill by it holds, and a survivor needn't re-run it.
+    pub fn test_digest(&self, test: &str) -> String {
         let mut h = Sha256::new();
         h.update(b"cov-killer:v1\n");
         h.update(self.globals.as_bytes());
         h.update(b"\n");
-        h.update(self.tests.get(killer).map_or("", String::as_str).as_bytes());
+        h.update(self.tests.get(test).map_or("", String::as_str).as_bytes());
         hex::encode(h.finalize())
     }
 
@@ -249,9 +250,9 @@ mod tests {
         assert_eq!(cov_hashes(&helper, UTIL), all);
     }
 
-    /// `killer_digest` of test_a (runs `bar` + `util.helper`) and test_b
+    /// `test_digest` of test_a (runs `bar` + `util.helper`) and test_b
     /// (runs `foo`), with `cov_hashes`' coverage.
-    fn killer_digests(module: &str, util: &str) -> [String; 2] {
+    fn test_digests(module: &str, util: &str) -> [String; 2] {
         let tmp = tempfile::tempdir().unwrap();
         let py = tmp.path().join("mod.py");
         std::fs::write(&py, module).unwrap();
@@ -268,23 +269,23 @@ mod tests {
         .unwrap();
         let cov = CoverageContexts::from_json(&cov_path, tmp.path(), tmp.path()).unwrap();
         let id = CovIdentity::build(&cov, &tmp.path().join("tests"), [py.as_path()]);
-        ["tests/t.py::test_a", "tests/t.py::test_b"].map(|t| id.killer_digest(t))
+        ["tests/t.py::test_a", "tests/t.py::test_b"].map(|t| id.test_digest(t))
     }
 
     #[test]
-    fn killer_digest_tracks_only_the_killers_own_code() {
-        let [a, b] = killer_digests(MOD, UTIL);
+    fn test_digest_tracks_only_the_killers_own_code() {
+        let [a, b] = test_digests(MOD, UTIL);
         assert_ne!(a, b);
         // foo's body: only test_b ran it.
-        let [a2, b2] = killer_digests(&MOD.replace("x * 2", "x * 3"), UTIL);
+        let [a2, b2] = test_digests(&MOD.replace("x * 2", "x * 3"), UTIL);
         assert_eq!(a, a2);
         assert_ne!(b, b2);
         // util.helper: only test_a ran it.
-        let [a3, b3] = killer_digests(MOD, &UTIL.replace('3', "4"));
+        let [a3, b3] = test_digests(MOD, &UTIL.replace('3', "4"));
         assert_ne!(a, a3);
         assert_eq!(b, b3);
         // Import-time code reaches every killer.
-        let [a4, b4] = killer_digests(MOD, &format!("LIMIT = 1\n{UTIL}"));
+        let [a4, b4] = test_digests(MOD, &format!("LIMIT = 1\n{UTIL}"));
         assert_ne!(a, a4);
         assert_ne!(b, b4);
     }

@@ -487,20 +487,51 @@ fn patch_guard_restore_failure_does_not_panic() {
     // drop only logs (a panic in drop during unwinding would abort).
     let tmp = tempfile::tempdir().unwrap();
     let path = tmp.path().join("gone/app.py");
-    drop(PatchGuard {
-        path: path.clone(),
-        original: Some(b"x = 1\n".to_vec()),
+    let log = crate::util::logged(|| {
+        drop(PatchGuard {
+            path: path.clone(),
+            original: Some(b"x = 1\n".to_vec()),
+        })
     });
     assert!(!path.exists());
+    assert!(log.contains("failed to restore mirror file"), "{log}");
+    assert!(log.contains("app.py"), "{log}");
 }
 
 #[test]
 fn precompile_is_best_effort() {
     let (_tmp, root, _tests, _src) = fake_project();
     // An interpreter that exits non-zero, and one that can't be spawned.
-    super::precompile(&root, std::path::Path::new("false"));
-    super::precompile(&root, &root.join("no-such-python"));
+    let log = crate::util::logged(|| {
+        super::precompile(&root, std::path::Path::new("false"));
+        super::precompile(&root, &root.join("no-such-python"));
+    });
     assert!(!root.join("__pycache__").exists());
+    assert!(log.contains("compileall exited"), "{log}");
+    assert!(log.contains("can't run"), "{log}");
+}
+
+#[test]
+fn patch_of_a_missing_or_non_utf8_mirror_file_errors() {
+    let (_tmp, root, tests, src) = fake_project();
+    let mirror = Mirror::build(&tests, IsolationMode::Copy).unwrap();
+    let rel = src.strip_prefix(&root).unwrap();
+    let in_mirror = mirror.root.join(rel);
+
+    fs::write(&in_mirror, b"\xff\xfe").unwrap();
+    let err = apply_patch(&mirror, &make_mutant(src.clone(), 0, 1, "x"))
+        .err()
+        .unwrap();
+    assert!(format!("{err:#}").contains("not utf8"), "{err:#}");
+
+    fs::remove_file(&in_mirror).unwrap();
+    let err = apply_patch(&mirror, &make_mutant(src, 0, 1, "x"))
+        .err()
+        .unwrap();
+    assert!(
+        format!("{err:#}").contains("reading mirror file"),
+        "{err:#}"
+    );
 }
 
 #[test]
@@ -533,7 +564,7 @@ fn mirror_without_project_root_uses_the_tests_parent() {
 }
 
 #[test]
-fn patch_guard_without_original_and_with_unwritable_path_does_not_panic() {
+fn patch_guard_without_original_does_not_touch_the_path() {
     let tmp = tempfile::tempdir().unwrap();
     let gone = tmp.path().join("missing-dir").join("a.py");
     // Nothing to restore.
@@ -541,20 +572,7 @@ fn patch_guard_without_original_and_with_unwritable_path_does_not_panic() {
         path: gone.clone(),
         original: None,
     });
-    // Both restore attempts fail (parent dir missing): logged, not raised.
-    drop(PatchGuard {
-        path: gone.clone(),
-        original: Some(b"x = 1\n".to_vec()),
-    });
     assert!(!gone.exists());
-}
-
-#[test]
-fn precompile_failure_is_best_effort() {
-    let tmp = tempfile::tempdir().unwrap();
-    // `false` runs but exits non-zero: only costs the speedup.
-    super::precompile(tmp.path(), std::path::Path::new("false"));
-    assert!(!tmp.path().join("__pycache__").exists());
 }
 
 #[test]

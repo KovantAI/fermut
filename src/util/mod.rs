@@ -76,6 +76,7 @@ pub(crate) fn logged(f: impl FnOnce()) -> String {
     let sub = tracing_subscriber::fmt()
         .with_writer(move || w.clone())
         .with_ansi(false)
+        .with_max_level(tracing::Level::TRACE)
         .finish();
     tracing::subscriber::with_default(sub, f);
     let bytes = buf.0.lock().unwrap().clone();

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Installs fermut from PyPI with uv. An empty version follows the action ref:
-# `@v0.9.3` → fermut 0.9.3; a commit SHA → the version in that commit's
+# `@v0.10.0` → fermut 0.10.0; a commit SHA → the version in that commit's
 # Cargo.toml, so a dependabot SHA bump moves fermut with it; any other ref (a
 # branch) → the latest release. "latest" always installs the latest release.
 # "project" installs nothing; resolve-env.sh then finds the project's own fermut.

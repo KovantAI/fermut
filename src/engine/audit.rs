@@ -136,6 +136,11 @@ pub(super) fn audit_one(ctx: &EvalCtx, hit: &KillerHit) -> Option<MutantOutcome>
         return None;
     }
     ctx.stats.dropped.fetch_add(1, Ordering::Relaxed);
+    // Same mutant, same test, and the source and the test unchanged: a kill
+    // that won't happen again means the test flakes (or depends on order).
+    if !matches!(verdict, MutantOutcome::Error { .. }) {
+        ctx.flaky.add([hit.killer.clone()]);
+    }
     warn!(
         mutant = %hit.mutant.id,
         file = %hit.mutant.file.display(),
@@ -158,13 +163,68 @@ pub(super) fn audit_one(ctx: &EvalCtx, hit: &KillerHit) -> Option<MutantOutcome>
     Some(run_and_cache(ctx, &hit.mutant, key, scope, identity_hash))
 }
 
+/// A fresh kill by a test seen to flake (see [`crate::flaky`]) is re-run
+/// against that test alone, mutant still applied, before it stands. If the
+/// test passes, the kill was the flake's: the mutant is re-run once in full
+/// and that verdict is the one reported. Kills by any other test, and kills
+/// the runner can't re-check, pass through untouched, so a suite with no
+/// known flakes pays nothing.
+pub(super) fn reproduce_flaky_kill(
+    ctx: &EvalCtx,
+    mutant: &Arc<Mutant>,
+    outcome: MutantOutcome,
+) -> MutantOutcome {
+    let Some(killer) = outcome
+        .killer()
+        .filter(|k| ctx.flaky.contains(k))
+        .map(str::to_string)
+    else {
+        return outcome;
+    };
+    let again = match ctx.runner.audit(mutant, &killer) {
+        Ok(Some(v)) => v,
+        // Can't re-check, or the re-check broke: no evidence against the kill.
+        Ok(None) | Err(_) => return outcome,
+    };
+    ctx.stats.flaky_rechecked.fetch_add(1, Ordering::Relaxed);
+    if matches!(
+        again,
+        MutantOutcome::Killed { .. } | MutantOutcome::Error { .. }
+    ) {
+        return outcome;
+    }
+    ctx.stats.flaky_unreproduced.fetch_add(1, Ordering::Relaxed);
+    ctx.flaky.add([killer.clone()]);
+    warn!(
+        mutant = %mutant.id,
+        file = %mutant.file.display(),
+        line = mutant.line,
+        killer = %killer,
+        "a kill by a test known to flake didn't happen again with the mutant \
+         applied; re-running the mutant"
+    );
+    ctx.runner
+        .run(mutant)
+        .unwrap_or_else(|e| MutantOutcome::error(mutant.clone(), e.to_string()))
+}
+
+/// Full hits are audited at this share of `cache_audit_rate` (1 % at the
+/// default 5 %). A fully cached run skips the baseline and the schemata
+/// template, so each audited hit is a cold run: at 5 %, pyjwt's 0.5 s warm run
+/// took 10 s (87 of 1800). Every one of the 1800, re-run, agreed.
+const FULL_HIT_AUDIT_SHARE: f64 = 0.2;
+
 /// Whether this run audits the full hit `key`: with probability
-/// `cache_audit_rate`, decided by a per-run random hash so each run checks a
-/// different sample. No minimum, unlike killer hits: a warm run is mostly
-/// full hits, and a fully cached run shouldn't always pay for a mutant run.
+/// `cache_audit_rate × FULL_HIT_AUDIT_SHARE`, decided by a per-run random
+/// hash so each run checks a different sample. No minimum, unlike killer
+/// hits: a warm run is mostly full hits, and a fully cached run shouldn't
+/// always pay for a mutant run. Off when the whole run is cached: a stale
+/// verdict needs an edit to code the mutant reaches, and that code's own
+/// mutants then miss, so a fully cached run is low risk, and its first
+/// mutant run would pay the whole start-up (pyjwt: 0.5 s → 6 s at 1 %).
 pub(super) fn picks_full_hit(ctx: &EvalCtx, key: &str) -> bool {
-    let rate = ctx.cfg.cache_audit_rate;
-    if rate <= 0.0 {
+    let rate = ctx.cfg.cache_audit_rate * FULL_HIT_AUDIT_SHARE;
+    if rate <= 0.0 || ctx.stats.fully_cached {
         return false;
     }
     let h = std::hash::BuildHasher::hash_one(&ctx.stats.audit_seed, key);
@@ -426,6 +486,7 @@ mod tests {
             deadline,
             stats: &stats,
             killer_hits: &killer_hits,
+            flaky: &crate::flaky::Flaky::default(),
         };
         f(&ctx)
     }
@@ -537,5 +598,116 @@ mod tests {
             audit_killer_hits(&cfg, ctx, &ms, &mut outs).unwrap();
         });
         assert!(matches!(outs[0], MutantOutcome::Killed { .. }));
+    }
+
+    /// A runner that kills by `TEST_A` on `run` unless `survive`, and whose
+    /// audit kills only when `audit_kills`.
+    fn script(survive: bool, audit_kills: bool) -> ScriptRunner {
+        ScriptRunner {
+            survive,
+            audit_kills,
+            ..ScriptRunner::killing(Some(TEST_A))
+        }
+    }
+
+    #[test]
+    fn a_kill_by_a_flaky_test_that_does_not_happen_again_is_re_run() {
+        let cfg = base_test_config();
+        let m = Arc::new(arith_mutant("return x + 0", "+", "-"));
+        let r = script(true, false);
+        let (out, rechecked, unreproduced) = with_ctx(&cfg, &r, None, vec![], |ctx| {
+            ctx.flaky.add([TEST_A.to_string()]);
+            let kill = MutantOutcome::killed_by(m.clone(), Some(TEST_A.into()));
+            (
+                reproduce_flaky_kill(ctx, &m, kill),
+                ctx.stats.flaky_rechecked.load(Ordering::Relaxed),
+                ctx.stats.flaky_unreproduced.load(Ordering::Relaxed),
+            )
+        });
+        assert!(matches!(out, MutantOutcome::Survived { .. }), "{out:?}");
+        assert_eq!((r.audits.load(Ordering::Relaxed), r.runs()), (1, 1));
+        assert_eq!((rechecked, unreproduced), (1, 1));
+    }
+
+    #[test]
+    fn a_kill_by_a_flaky_test_that_happens_again_stands() {
+        let cfg = base_test_config();
+        let m = Arc::new(arith_mutant("return x + 0", "+", "-"));
+        let r = script(true, true);
+        let (out, unreproduced) = with_ctx(&cfg, &r, None, vec![], |ctx| {
+            ctx.flaky.add([TEST_A.to_string()]);
+            let kill = MutantOutcome::killed_by(m.clone(), Some(TEST_A.into()));
+            (
+                reproduce_flaky_kill(ctx, &m, kill),
+                ctx.stats.flaky_unreproduced.load(Ordering::Relaxed),
+            )
+        });
+        assert!(is_killed(&out));
+        assert_eq!((r.audits.load(Ordering::Relaxed), r.runs()), (1, 0));
+        assert_eq!(unreproduced, 0);
+    }
+
+    #[test]
+    fn a_kill_by_a_test_not_known_to_flake_is_not_re_checked() {
+        let cfg = base_test_config();
+        let m = Arc::new(arith_mutant("return x + 0", "+", "-"));
+        let r = script(true, false);
+        let out = with_ctx(&cfg, &r, None, vec![], |ctx| {
+            let kill = MutantOutcome::killed_by(m.clone(), Some(TEST_A.into()));
+            reproduce_flaky_kill(ctx, &m, kill)
+        });
+        assert!(is_killed(&out));
+        assert_eq!((r.audits.load(Ordering::Relaxed), r.runs()), (0, 0));
+    }
+
+    #[test]
+    fn a_cached_kill_that_does_not_reproduce_marks_its_killer_flaky() {
+        let cfg = Config {
+            cache_audit_rate: 1.0,
+            ..base_test_config()
+        };
+        let (ms, hits, mut outs) = one_hit();
+        let r = script(true, false);
+        let flaky = with_bare_ctx(&cfg, &r, &[], None, hits, |ctx| {
+            audit_killer_hits(&cfg, ctx, &ms, &mut outs).unwrap();
+            ctx.flaky.contains(TEST_A)
+        });
+        assert!(flaky);
+    }
+
+    #[test]
+    fn a_fully_cached_run_audits_no_full_hits() {
+        // Rate 5 × the full-hit share (0.2): every full hit, unless cached.
+        let cfg = Config {
+            cache_audit_rate: 5.0,
+            ..base_test_config()
+        };
+        let picks = |fully_cached: bool| {
+            let stats = CacheStats {
+                fully_cached,
+                ..CacheStats::default()
+            };
+            let ctx = EvalCtx {
+                cfg: &cfg,
+                filters: &[],
+                runner: &PanicRunner,
+                cache: &Mutex::new(Cache::default()),
+                file_hashes: &HashMap::new(),
+                scope_maps: &HashMap::new(),
+                cov_identity: None,
+                root: Path::new(""),
+                scope_prefix: "",
+                test_tree: &TestTree::default(),
+                equiv: None,
+                file_sources: &HashMap::new(),
+                deadline: None,
+                stats: &stats,
+                killer_hits: &Mutex::new(Vec::new()),
+                flaky: &crate::flaky::Flaky::default(),
+            };
+            picks_full_hit(&ctx, "k")
+        };
+        assert!(picks(false));
+        assert!(!picks(true));
     }
 }

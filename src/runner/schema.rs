@@ -158,6 +158,9 @@ pub struct SchemaRunner<R> {
     audited: AtomicU64,
     disagreed: AtomicU64,
     first_audited: AtomicBool,
+    /// Tests whose fork kill didn't happen again (see [`Self::reproduces`]),
+    /// for [`Runner::take_flakes`].
+    flakes: Mutex<Vec<String>>,
 }
 
 /// Why a mutant ran the normal way instead of from the schema, counted for
@@ -338,6 +341,7 @@ impl<R: SchemaInner> SchemaRunner<R> {
             audited: AtomicU64::new(0),
             disagreed: AtomicU64::new(0),
             first_audited: AtomicBool::new(false),
+            flakes: Mutex::new(Vec::new()),
         }
     }
 
@@ -616,6 +620,11 @@ impl<R: SchemaInner> SchemaRunner<R> {
         );
         if !ok {
             warn_unreproduced(served, &again);
+            // The re-run finished and didn't fail the same way: the tests
+            // that failed the first time flake (with this mutant, at least).
+            if matches!(&again, Ok(s) if s.error.is_none() && s.status.is_some()) {
+                lock_recover(&self.flakes).extend(served.result.failures.iter().cloned());
+            }
         }
         ok
     }
@@ -1240,6 +1249,12 @@ impl<R: SchemaInner> Runner for SchemaRunner<R> {
 
     fn take_kill_sets(&self) -> Vec<super::kill_sets::KillSetRecord> {
         self.inner.take_kill_sets()
+    }
+
+    fn take_flakes(&self) -> Vec<String> {
+        let mut flakes = std::mem::take(&mut *lock_recover(&self.flakes));
+        flakes.extend(self.inner.take_flakes());
+        flakes
     }
 }
 

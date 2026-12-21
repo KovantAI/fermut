@@ -100,7 +100,7 @@ inputs:
     required: false
     default: "true"
   cache:
-    description: '"true" caches the verdict cache, kill-order history and the coverage DB across runs.'
+    description: '"true" caches the verdict cache, kill-order history, flaky-test list and the coverage DB across runs.'
     required: false
     default: "true"
   cache-key-hash:
@@ -252,6 +252,7 @@ runs:
         path: |
           ${{ steps.setup.outputs.wd }}/.fermut/cache.json
           ${{ steps.setup.outputs.wd }}/.fermut/kill-order.json
+          ${{ steps.setup.outputs.wd }}/.fermut/flaky.json
         key: ${{ inputs.cache-key-prefix }}-verdicts-${{ steps.setup.outputs.artifact }}-${{ runner.os }}-${{ steps.key.outputs.hash }}
         restore-keys: |
           ${{ inputs.cache-key-prefix }}-verdicts-${{ steps.setup.outputs.artifact }}-${{ runner.os }}-

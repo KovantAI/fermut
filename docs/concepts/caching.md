@@ -67,6 +67,8 @@ All of fermut's sidecar state lives in one `.fermut/` directory at the
 `src/`): `cache.json` (this cache) and `cache.journal` (its crash log,
 see [Interrupted runs](#interrupted-runs)), `history.jsonl` (trend log),
 `kill-order.json` (smart test ordering's kill history),
+`flaky.json` (tests seen to flake, see
+[Flaky tests](../reference/troubleshooting/errored-outcomes.md#flaky-tests)),
 `ty-cache.json` (the ty pre-filter's baseline-diagnostic cache), plus
 `dominators.json` and `llm-cache.json` once you use `fermut subsume`
 or the LLM-backed commands.
@@ -161,8 +163,12 @@ mutant, and re-runs the mutant fully. Tune with `--cache-audit-rate` /
 benchmarks. The end-of-run `cache:` log line counts full hits, killer
 hits, audits (and drops), and misses.
 
-Full hits are audited too, at the same rate but with no minimum: each
-full hit is re-run in full with probability `--cache-audit-rate`. The
+Full hits are audited too, at a fifth of the rate and with no minimum:
+each full hit is re-run in full with probability `--cache-audit-rate` ÷ 5
+(1 % by default). A run where every mutant is a cache hit skips this
+audit: it skips the baseline too, so its first audited hit would pay the
+whole start-up, and a stale verdict needs an edit to code the mutant
+reaches, whose own mutants would then miss the cache. The
 cache key covers the code the covering tests ran *without* the mutant; a
 mutant can send a test down a path the baseline never took (an error
 handler, the other branch), and an edit there doesn't change the key. If

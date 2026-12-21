@@ -243,8 +243,8 @@ pub(crate) struct RunConfigArgs {
     /// A cached kill by test `T` is reused across edits to *other* tests; the
     /// audit re-runs a sample of those against `T` alone and re-tests any
     /// that no longer die (flaky or order-dependent kills). At least one hit
-    /// is audited when any occur. Full hits are re-run in full at the same
-    /// rate (no minimum). Default 0.05. Also `cache_audit_rate`.
+    /// is audited when any occur. Full hits are re-run in full at a fifth of
+    /// the rate (no minimum). Default 0.05. Also `cache_audit_rate`.
     #[arg(long, value_name = "RATE", value_parser = build_config::parse_audit_rate)]
     pub cache_audit_rate: Option<f64>,
 

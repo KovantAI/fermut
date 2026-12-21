@@ -30,8 +30,23 @@ that depends on another. Then move the shared setup into a fixture.
 
 A test that fails only once in that re-check still counts as a kill, because
 fermut needs two failures in a row before turning a kill into an error. So a
-flaky test can still produce an occasional false kill. To keep flaky tests
-out of mutation runs, deselect them in config:
+flaky test can still produce an occasional false kill.
+
+fermut remembers the tests it has seen flake, in `.fermut/flaky.json`: a test
+that failed in that re-check and then passed, a `--schemata` kill that didn't
+happen again, or a cached kill that didn't reproduce against its killing test
+alone. From then on, a kill by one of those tests is re-run against that test
+alone, mutant still applied, before it counts. If the test passes, the
+mutant runs once more in full and that verdict is reported; the run warns:
+
+```text
+a kill by a test known to flake didn't happen again with the mutant applied; re-running the mutant
+```
+
+Kills by other tests cost nothing extra. `fermut clean` forgets the list. In
+CI, cache `.fermut/flaky.json` with `.fermut/kill-order.json` so runs keep
+it. To keep flaky tests out of mutation runs altogether, deselect them in
+config:
 
 ```toml
 [tool.fermut]

@@ -100,7 +100,7 @@ pub struct Config {
     /// just the recorded killing test, to catch flaky or order-dependent kills
     /// (at least one hit is audited whenever any occur and the rate is > 0). A
     /// disagreement drops the entry and re-runs the mutant fully. Full hits
-    /// are re-run in full at the same rate (no minimum). `0.0`
+    /// are re-run in full at a fifth of the rate (no minimum). `0.0`
     /// disables the audit. Default [`DEFAULT_CACHE_AUDIT_RATE`]; set via
     /// `--cache-audit-rate` / `--no-cache-audit` / `cache_audit_rate`.
     pub cache_audit_rate: f64,

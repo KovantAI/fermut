@@ -472,6 +472,7 @@ fn eval_with_deadline(runner: &dyn Runner, deadline: Option<Instant>) -> MutantO
         deadline,
         stats: &CacheStats::default(),
         killer_hits: &Mutex::new(Vec::new()),
+        flaky: &crate::flaky::Flaky::default(),
     };
     evaluate(&ctx, &m)
 }
@@ -586,6 +587,7 @@ fn eval_in_file(
         deadline: None,
         stats: &CacheStats::default(),
         killer_hits: &Mutex::new(Vec::new()),
+        flaky: &crate::flaky::Flaky::default(),
     };
     evaluate(&ctx, m)
 }
@@ -925,6 +927,7 @@ fn eval_with(
         deadline: None,
         stats: &stats,
         killer_hits: &killer_hits,
+        flaky: &crate::flaky::Flaky::default(),
     };
     let mut outcomes = vec![evaluate(&ctx, &m)];
     if audit {
@@ -1577,9 +1580,10 @@ fn full_hit_audit_disagreement_uses_the_fresh_run() {
     let first = ScriptRunner::killing(Some(TEST_A));
     eval_cached(&fx, &first, &cache, "src-1", None);
     // Nothing changed: a full hit. Code the mutant reaches changed outside its
-    // identity, so a fresh run now survives.
+    // identity, so a fresh run now survives. Rate 5 × the full-hit share
+    // (0.2) audits every full hit.
     let second = ScriptRunner::surviving();
-    let (out, stats) = eval_cached(&fx, &second, &cache, "src-1", Some(1.0));
+    let (out, stats) = eval_cached(&fx, &second, &cache, "src-1", Some(5.0));
     assert_eq!(stats.full_hits.load(Ordering::Relaxed), 1);
     assert_eq!(second.runs(), 1);
     assert_eq!(stats.full_audited.load(Ordering::Relaxed), 1);
@@ -1604,7 +1608,7 @@ fn full_hit_audit_agreement_keeps_the_cached_verdict() {
         None,
     );
     let second = ScriptRunner::killing(Some(TEST_A));
-    let (out, stats) = eval_cached(&fx, &second, &cache, "src-1", Some(1.0));
+    let (out, stats) = eval_cached(&fx, &second, &cache, "src-1", Some(5.0));
     assert_eq!(second.runs(), 1);
     assert_eq!(stats.full_audited.load(Ordering::Relaxed), 1);
     assert_eq!(stats.full_disagreed.load(Ordering::Relaxed), 0);
@@ -1681,6 +1685,7 @@ pub(super) fn with_ctx<R>(
         deadline,
         stats: &stats,
         killer_hits: &killer_hits,
+        flaky: &crate::flaky::Flaky::default(),
     };
     f(&ctx)
 }

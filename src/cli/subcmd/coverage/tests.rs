@@ -484,6 +484,13 @@ fn a_combined_run_with_failing_tests_is_not_a_baseline() {
     assert!(!fingerprints_path(&proj.join(".coverage")).exists());
 }
 
+#[test]
+fn fragments_of_a_rootless_or_bare_db_path() {
+    assert!(fragments(Path::new("/")).is_empty());
+    // A bare name lists the cwd; the crate root holds no `.fermut-no-such.*`.
+    assert!(fragments(Path::new(".fermut-no-such")).is_empty());
+}
+
 #[cfg(unix)]
 #[test]
 fn fragments_fermut_cannot_combine_either_are_an_error() {

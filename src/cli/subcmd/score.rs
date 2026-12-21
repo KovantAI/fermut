@@ -378,6 +378,7 @@ mod tests {
         assert_eq!(r.newly_killed, vec!["b"]);
         assert_eq!(r.newly_excluded, vec!["a"]);
         assert!(!r.regressed);
+        print_human(&r); // wiring smoke for the "newly excluded" count
     }
 
     #[test]

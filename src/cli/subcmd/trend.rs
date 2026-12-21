@@ -483,18 +483,27 @@ fn print_survivor_diff(entries: &[HistoryEntry], expand: bool) {
     }
     let prev = &entries[entries.len() - 2];
     let curr = &entries[entries.len() - 1];
-    let Some((new_surv, new_killed)) = history::survivor_diff(prev, curr) else {
+    let Some(history::SurvivorDiff {
+        new_survivors: new_surv,
+        newly_killed: new_killed,
+        newly_excluded: new_excluded,
+    }) = history::survivor_diff(prev, curr)
+    else {
         return;
     };
-    if new_surv.is_empty() && new_killed.is_empty() {
+    if new_surv.is_empty() && new_killed.is_empty() && new_excluded.is_empty() {
         return;
     }
     println!();
     println!(
-        "diff vs prev: +{} new survivor{}, -{} newly killed",
+        "diff vs prev: +{} new survivor{}, -{} newly killed{}",
         new_surv.len(),
         if new_surv.len() == 1 { "" } else { "s" },
         new_killed.len(),
+        match new_excluded.len() {
+            0 => String::new(),
+            n => format!(", -{n} newly excluded"),
+        },
     );
     if !expand {
         return;
@@ -519,10 +528,15 @@ fn print_survivor_diff(entries: &[HistoryEntry], expand: bool) {
             println!("  age {age:>3}  {id}");
         }
     }
-    if !new_killed.is_empty() {
-        println!("newly killed ({}):", new_killed.len());
-        for id in &new_killed {
-            println!("  {id}");
+    for (label, ids) in [
+        ("newly killed", &new_killed),
+        ("newly excluded", &new_excluded),
+    ] {
+        if !ids.is_empty() {
+            println!("{label} ({}):", ids.len());
+            for id in ids {
+                println!("  {id}");
+            }
         }
     }
 }
@@ -565,6 +579,7 @@ mod tests {
             git_sha: None,
             git_branch: branch.map(str::to_string),
             survivor_ids: None,
+            excluded_ids: None,
             baseline: false,
             partial: false,
             projects: Vec::new(),
@@ -1094,6 +1109,11 @@ mod tests {
         print_grouping(&entries, TrendGroupBy::File);
         // An identical pair has an empty diff → silent early return.
         print_survivor_diff(&entries[..2], true);
+        // A survivor marked equivalent is listed as excluded, not killed.
+        let mut d = entries[2].clone();
+        d.survivor_ids = Some(vec!["src/b.py@1:new".into()]);
+        d.excluded_ids = Some(vec!["src/a.py@1:old".into()]);
+        print_survivor_diff(&[entries[2].clone(), d], true);
     }
 
     #[test]

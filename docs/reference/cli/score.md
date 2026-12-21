@@ -44,6 +44,7 @@ comparable on either side — the same best-effort rule the
   "delta": 5.0,
   "new_survivors": [],
   "newly_killed": ["src/a.py@10:x->y"],
+  "newly_excluded": [],
   "regressed": false
 }
 ```
@@ -58,12 +59,17 @@ comparable on either side — the same best-effort rule the
   Regressions. Empty when either entry predates the survivor-id field.
 - **`newly_killed`** — mutants the baseline reported as survivors that are
   now killed. The agent's progress this iteration.
+- **`newly_excluded`** — mutants the baseline reported as survivors that are
+  now marked equivalent, by a [`fermut ledger`](ledger.md) entry or the
+  equivalence check. They left the score without a test killing them, so
+  they are not progress. Older baselines are compared as before: a survivor
+  that vanished counts as killed.
 - **`regressed`** — `true` when the score dropped more than 0.05 pts (the
   float-noise floor) or a new survivor appeared. The "consider reverting
   this iteration" flag. Always `false` without a baseline.
 - **`survivor_ids_compared`** — present and `false` only when either entry
   lacks recorded survivor ids (e.g. a baseline that predates the field).
-  Then `new_survivors` / `newly_killed` are empty regardless of reality and
+  Then `new_survivors` / `newly_killed` / `newly_excluded` are empty regardless of reality and
   `regressed` is score-delta-only. Omitted (treat as `true`) otherwise.
 
 `baseline_score`, `baseline_timestamp`, and `delta` are absent from the

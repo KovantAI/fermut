@@ -72,6 +72,11 @@ pub struct HistoryEntry {
     /// Empty when the run had none; absent from old entries.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub survivor_ids: Option<Vec<String>>,
+    /// Ids of the mutants marked equivalent (a ledger entry or the
+    /// equivalence check): out of the score, neither killed nor surviving.
+    /// Absent from old entries.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub excluded_ids: Option<Vec<String>>,
     /// `true` on the entry `fermut baseline` writes: run zero of the trend.
     #[serde(default, skip_serializing_if = "is_false")]
     pub baseline: bool,
@@ -87,6 +92,13 @@ pub struct HistoryEntry {
     /// `config_hash` scoping that project's trend.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub projects: Vec<ProjectSummary>,
+}
+
+fn in_project(ids: &[String], prefix: &str) -> Vec<String> {
+    ids.iter()
+        .filter(|id| id.starts_with(prefix))
+        .cloned()
+        .collect()
 }
 
 fn is_false(b: &bool) -> bool {
@@ -106,14 +118,19 @@ impl HistoryEntry {
         let counts = report.counts();
         let total =
             counts.killed + counts.survived + counts.timed_out + counts.skipped + counts.errored;
-        let survivor_ids: Vec<String> = report
-            .outcomes
-            .iter()
-            .filter_map(|o| match o {
-                MutantOutcome::Survived { mutant, .. } => Some(mutant.id.clone()),
-                _ => None,
-            })
-            .collect();
+        let ids = |survived: bool| -> Vec<String> {
+            report
+                .outcomes
+                .iter()
+                .filter_map(|o| match o {
+                    MutantOutcome::Survived { mutant, .. } if survived => Some(mutant.id.clone()),
+                    MutantOutcome::Equivalent { mutant, .. } if !survived => {
+                        Some(mutant.id.clone())
+                    }
+                    _ => None,
+                })
+                .collect()
+        };
         // A run is "partial" when the --max-time budget cut it short — any
         // mutant recorded skipped/`time-budget`. Such a run scored over a
         // nondeterministic subset, so it must be excluded from regression/trend
@@ -139,7 +156,8 @@ impl HistoryEntry {
             fermut_version: Some(env!("CARGO_PKG_VERSION").to_string()),
             git_sha: git_short_sha(project_root),
             git_branch: current_git_branch(project_root),
-            survivor_ids: Some(survivor_ids),
+            survivor_ids: Some(ids(true)),
+            excluded_ids: Some(ids(false)),
             baseline: false,
             partial,
             projects: report.projects.clone(),
@@ -182,12 +200,14 @@ impl HistoryEntry {
             total: Some(c.killed + c.survived + c.timed_out + c.skipped + c.errored),
             duration_ms: None,
             config_hash: p.config_hash.clone(),
-            survivor_ids: self.survivor_ids.as_ref().map(|ids| {
-                ids.iter()
-                    .filter(|id| id.starts_with(&prefix))
-                    .cloned()
-                    .collect()
-            }),
+            survivor_ids: self
+                .survivor_ids
+                .as_ref()
+                .map(|ids| in_project(ids, &prefix)),
+            excluded_ids: self
+                .excluded_ids
+                .as_ref()
+                .map(|ids| in_project(ids, &prefix)),
             projects: Vec::new(),
             ..self.clone()
         })
@@ -251,6 +271,7 @@ mod tests {
             git_sha: None,
             git_branch: branch.map(str::to_string),
             survivor_ids: None,
+            excluded_ids: None,
             baseline: false,
             partial: false,
             projects: Vec::new(),
@@ -287,6 +308,24 @@ mod tests {
         let report = Report::new(vec![MutantOutcome::killed(mutant("x"))]);
         let e = HistoryEntry::from_report(&report, Path::new("."), None, None);
         assert_eq!(e.fermut_version.as_deref(), Some(env!("CARGO_PKG_VERSION")));
+    }
+
+    #[test]
+    fn from_report_splits_survivor_and_equivalent_ids() {
+        let report = Report::new(vec![
+            MutantOutcome::killed(mutant("k")),
+            MutantOutcome::survived(mutant("s")),
+            MutantOutcome::equivalent(mutant("e"), "no-op", "ledger:equivalent"),
+        ]);
+        let e = HistoryEntry::from_report(&report, Path::new("."), None, None);
+        assert_eq!(
+            e.survivor_ids,
+            Some(vec![report.outcomes[1].mutant().id.clone()])
+        );
+        assert_eq!(
+            e.excluded_ids,
+            Some(vec![report.outcomes[2].mutant().id.clone()])
+        );
     }
 
     #[test]

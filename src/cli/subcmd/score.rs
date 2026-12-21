@@ -58,6 +58,10 @@ pub(crate) struct ScoreReport {
     /// Mutants the baseline reported as survivors that are now killed
     /// (progress).
     newly_killed: Vec<String>,
+    /// Mutants the baseline reported as survivors that are now marked
+    /// equivalent (a ledger entry or the equivalence check): they left the
+    /// score without being killed.
+    newly_excluded: Vec<String>,
     /// True when the score dropped or a new survivor appeared vs the
     /// baseline: consider reverting the last change.
     /// Always `false` without a baseline.
@@ -201,6 +205,7 @@ fn build_report(current: &HistoryEntry, baseline: Option<&HistoryEntry>) -> Scor
         delta,
         new_survivors,
         newly_killed,
+        newly_excluded,
         regressed,
         survivor_ids_compared,
     ) = match baseline {
@@ -215,14 +220,18 @@ fn build_report(current: &HistoryEntry, baseline: Option<&HistoryEntry>) -> Scor
             } else {
                 Some(current.mutation_score - base.mutation_score)
             };
-            let (new_surv, new_kill, compared) = match history::survivor_diff(base, current) {
-                Some((s, k)) => (
-                    s.into_iter().map(str::to_string).collect(),
-                    k.into_iter().map(str::to_string).collect(),
-                    true,
-                ),
-                None => (Vec::new(), Vec::new(), false),
-            };
+            let owned =
+                |ids: Vec<&str>| -> Vec<String> { ids.into_iter().map(str::to_string).collect() };
+            let (new_surv, new_kill, new_excl, compared) =
+                match history::survivor_diff(base, current) {
+                    Some(d) => (
+                        owned(d.new_survivors),
+                        owned(d.newly_killed),
+                        owned(d.newly_excluded),
+                        true,
+                    ),
+                    None => (Vec::new(), Vec::new(), Vec::new(), false),
+                };
             // Regressed when the score dropped beyond float noise or a
             // mutant the baseline killed now survives. Mirrors the rollback
             // rule in the coding-agents guide. When survivor ids weren't
@@ -237,11 +246,21 @@ fn build_report(current: &HistoryEntry, baseline: Option<&HistoryEntry>) -> Scor
                 delta,
                 new_surv,
                 new_kill,
+                new_excl,
                 regressed,
                 compared,
             )
         }
-        None => (None, None, None, Vec::new(), Vec::new(), false, true),
+        None => (
+            None,
+            None,
+            None,
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            false,
+            true,
+        ),
     };
     ScoreReport {
         score: current.mutation_score,
@@ -255,6 +274,7 @@ fn build_report(current: &HistoryEntry, baseline: Option<&HistoryEntry>) -> Scor
         delta,
         new_survivors,
         newly_killed,
+        newly_excluded,
         regressed,
         survivor_ids_compared,
     }
@@ -274,8 +294,12 @@ fn print_human(r: &ScoreReport) {
             let sign = if d >= 0.0 { "+" } else { "" };
             let base = r.baseline_score.unwrap_or(0.0);
             println!("delta: {sign}{d:.1} pts vs baseline {base:.1}%");
+            let excluded = match r.newly_excluded.len() {
+                0 => String::new(),
+                n => format!(", -{n} newly excluded"),
+            };
             println!(
-                "  +{} new survivor{}, -{} newly killed{}",
+                "  +{} new survivor{}, -{} newly killed{excluded}{}",
                 r.new_survivors.len(),
                 if r.new_survivors.len() == 1 { "" } else { "s" },
                 r.newly_killed.len(),
@@ -320,6 +344,7 @@ mod tests {
             git_sha: None,
             git_branch: branch.map(str::to_string),
             survivor_ids: Some(survivors.iter().map(|s| s.to_string()).collect()),
+            excluded_ids: None,
             baseline: false,
             partial: false,
             projects: Vec::new(),
@@ -340,6 +365,20 @@ mod tests {
         assert_eq!(r.newly_killed, vec!["a"]);
         assert!(r.new_survivors.is_empty());
         assert!(!r.regressed);
+    }
+
+    #[test]
+    fn a_survivor_marked_equivalent_is_excluded_not_killed() {
+        let mut now = entry("t2", 100.0, Some("main"), &[]);
+        now.excluded_ids = Some(vec!["a".into()]);
+        let es = vec![entry("t1", 80.0, Some("main"), &["a", "b"]), now];
+        let win = comparable_window(&es, None);
+        let (cur, base) = pick(&win, 1).unwrap();
+        let r = build_report(cur, base);
+        assert_eq!(r.newly_killed, vec!["b"]);
+        assert_eq!(r.newly_excluded, vec!["a"]);
+        assert!(!r.regressed);
+        print_human(&r); // wiring smoke for the "newly excluded" count
     }
 
     #[test]

@@ -40,6 +40,13 @@
         "type": "string"
       }
     },
+    "newly_excluded": {
+      "description": "Mutants the baseline reported as survivors that are now marked\nequivalent (a ledger entry or the equivalence check): they left the\nscore without being killed.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
     "newly_killed": {
       "description": "Mutants the baseline reported as survivors that are now killed\n(progress).",
       "type": "array",
@@ -92,6 +99,7 @@
     "timestamp",
     "new_survivors",
     "newly_killed",
+    "newly_excluded",
     "regressed"
   ]
 }

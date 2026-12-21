@@ -181,6 +181,7 @@ many on stderr.
 | `delta` | `score - baseline_score`; omitted without a baseline. |
 | `new_survivors` | Mutants that survive now but were killed in the baseline run. |
 | `newly_killed` | Mutants that survived in the baseline run and are killed now. |
+| `newly_excluded` | Mutants that survived in the baseline run and are now marked equivalent (ledger or equivalence check): out of the score, not killed. |
 | `regressed` | `true` when the score dropped or a new survivor appeared: consider reverting the last change. |
 | `survivor_ids_compared` | Present only as `false`, when either run predates survivor ids in history; the id lists are then empty and `regressed` reflects the score alone. |
 
@@ -202,6 +203,7 @@ run, read by `trend`, `score` and `dashboard`.
 | `config_hash` | As in the run report. Runs are compared only with runs of the same hash and `fermut_version`. |
 | `fermut_version`, `git_sha`, `git_branch` | Where the run came from, when known. |
 | `survivor_ids` | Ids of the surviving mutants, which `score` diffs between runs. |
+| `excluded_ids` | Ids of the mutants marked equivalent (a ledger entry or the equivalence check), so `score` reports a survivor that became equivalent as excluded, not killed. Absent from old entries. |
 | `baseline` | `true` on the entry `fermut baseline` writes: run zero of the trend. |
 | `partial` | `true` when `--max-time` ran out before every mutant was tested. Partial runs are never compared. |
 | `projects` | As in the run report, on an aggregated merge's entry. Each project's `config_hash` scopes its own trend. |

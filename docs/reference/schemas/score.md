@@ -13,6 +13,7 @@ The latest comparable run against a baseline run. Baseline fields are absent whe
 | `delta` | number or null | no | `score - baseline_score`. |
 | `killed` | integer | yes | Latest run's killed mutants. |
 | `new_survivors` | array of string | yes | Mutants surviving now that the baseline killed (regressions). Empty when either entry lacks recorded survivor ids. |
+| `newly_excluded` | array of string | yes | Mutants the baseline reported as survivors that are now marked equivalent (a ledger entry or the equivalence check): they left the score without being killed. |
 | `newly_killed` | array of string | yes | Mutants the baseline reported as survivors that are now killed (progress). |
 | `regressed` | boolean | yes | True when the score dropped or a new survivor appeared vs the baseline: consider reverting the last change. Always `false` without a baseline. |
 | `score` | number | yes | Latest run's mutation score, percent. `100.0` (the placeholder) when `scored` is 0: check `scored` before treating it as a result. |

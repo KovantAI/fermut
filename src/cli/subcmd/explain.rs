@@ -307,10 +307,10 @@ fn resolve_coverage(
         Some(r) => r,
         None => std::env::current_dir()?,
     };
-    let Some(db) = crate::cli::build_config::discover_coverage_db(&root) else {
+    let Some(db) = crate::filter::coverage::discover_coverage_db(&root) else {
         return Ok(None);
     };
-    if crate::cli::build_config::stale_coverage_witness(&db, &root, tests, &root, &root).is_some() {
+    if crate::filter::coverage::stale_coverage_witness(&db, &root, tests, &root, &root).is_some() {
         return Ok(None);
     }
     let sig = build_coverage_signal(&db, m)?;

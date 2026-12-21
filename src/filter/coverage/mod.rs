@@ -56,6 +56,10 @@ mod parse;
 mod select;
 
 pub(crate) mod db;
+mod freshness;
+pub(crate) use freshness::{
+    discover_coverage_db, newer_source_than_coverage, stale_coverage_witness,
+};
 pub use select::{read_selection, SelectionFilter, SELECTION_FILTER};
 
 /// Per-file, per-line index of test node ids that touched the line.

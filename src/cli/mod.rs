@@ -16,6 +16,9 @@ mod schema;
 mod subcmd;
 pub(crate) mod watch;
 
+// `filter::coverage::freshness` reads the `fermut coverage` fingerprint sidecar.
+pub(crate) use subcmd::coverage::content_staleness;
+
 use std::path::{Path, PathBuf};
 
 use anyhow::Result;

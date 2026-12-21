@@ -155,6 +155,19 @@ pub(crate) fn project_root(start: &std::path::Path) -> Option<std::path::PathBuf
 }
 
 #[cfg(test)]
+/// Stamp `path`'s mtime to `epoch_secs` so freshness tests are deterministic
+/// regardless of filesystem timestamp resolution.
+pub(crate) fn set_mtime(path: &std::path::Path, epoch_secs: u64) {
+    let t = std::time::UNIX_EPOCH + std::time::Duration::from_secs(epoch_secs);
+    std::fs::File::options()
+        .write(true)
+        .open(path)
+        .unwrap()
+        .set_modified(t)
+        .unwrap();
+}
+
+#[cfg(test)]
 mod tests {
     use super::{absolutize, relative_under, retry_etxtbsy};
     use std::path::Path;

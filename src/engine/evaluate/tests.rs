@@ -1,6 +1,6 @@
 use super::*;
 use crate::engine::tests::{
-    arith_mutant, base_test_config, is_killed, with_ctx, KillRunner, PanicRunner,
+    arith_mutant, base_test_config, is_killed, with_ctx, KillRunner, PanicRunner, SurviveRunner,
 };
 use crate::mutator::Operator;
 use anyhow::Result;
@@ -325,12 +325,117 @@ fn erroring_filter_admits_the_mutant() {
     let cfg = base_test_config();
     let filters: Vec<Box<dyn Filter>> = vec![Box::new(Broken)];
     let m = Arc::new(arith_mutant("x + 0", "+", "-"));
-    with_ctx(&cfg, &KillRunner, None, Vec::new(), |ctx| {
-        let ctx = EvalCtx {
-            filters: &filters,
-            ..*ctx
-        };
-        assert!(precheck(&ctx, &m).is_none(), "an erroring filter admits");
-        assert!(is_killed(&evaluate(&ctx, &m)));
+    // A live subscriber so the `warn!` on the error arm is actually built.
+    let logs = Arc::new(Mutex::new(Vec::<u8>::new()));
+    let sink = logs.clone();
+    let sub = tracing_subscriber::fmt()
+        .with_ansi(false)
+        .with_writer(move || Capture(sink.clone()))
+        .finish();
+    tracing::subscriber::with_default(sub, || {
+        with_ctx(&cfg, &KillRunner, None, Vec::new(), |ctx| {
+            let ctx = EvalCtx {
+                filters: &filters,
+                ..*ctx
+            };
+            assert!(precheck(&ctx, &m).is_none(), "an erroring filter admits");
+            assert!(is_killed(&evaluate(&ctx, &m)));
+        });
     });
+    let logs = String::from_utf8(logs.lock().unwrap().clone()).unwrap();
+    assert!(
+        logs.contains("filter errored; admitting mutant") && logs.contains("filter crashed"),
+        "{logs}"
+    );
+}
+
+/// `MakeWriter` target that appends into a shared buffer.
+struct Capture(Arc<Mutex<Vec<u8>>>);
+impl std::io::Write for Capture {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(buf);
+        Ok(buf.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+#[test]
+fn runner_error_becomes_an_error_outcome() {
+    struct Failing;
+    impl Runner for Failing {
+        fn run(&self, _m: &Arc<Mutant>) -> Result<MutantOutcome> {
+            anyhow::bail!("runner exploded")
+        }
+        fn baseline(&self) -> Result<crate::runner::BaselineStatus> {
+            unreachable!()
+        }
+    }
+    let cfg = base_test_config();
+    let m = Arc::new(arith_mutant("x + 0", "+", "-"));
+    with_ctx(&cfg, &Failing, None, Vec::new(), |ctx| {
+        match evaluate(ctx, &m) {
+            MutantOutcome::Error { message, .. } => assert!(message.contains("runner exploded")),
+            other => panic!("expected Error, got {other:?}"),
+        }
+    });
+}
+
+#[test]
+fn warm_hit_on_unchecked_survivor_rewrites_entry_as_checked() {
+    // A detector-off run caches an unchecked survivor; the next detector-on
+    // run serves it from cache (no runner) and rewrites the entry checked,
+    // so later warm runs never reclassify it.
+    let cfg = base_test_config();
+    let m = Arc::new(arith_mutant("x + 0", "+", "-"));
+    let cache = Mutex::new(Cache::default());
+    let mut hashes = HashMap::new();
+    hashes.insert(m.file.clone(), "h".to_string());
+    let pipeline = EquivPipeline::default_pipeline();
+    let stats = CacheStats::default();
+    let ctx = EvalCtx {
+        cfg: &cfg,
+        filters: &[],
+        runner: &SurviveRunner,
+        cache: &cache,
+        file_hashes: &hashes,
+        scope_maps: &HashMap::new(),
+        cov_identity: None,
+        root: Path::new(""),
+        scope_prefix: "",
+        test_tree: &TestTree::default(),
+        equiv: None,
+        file_sources: &HashMap::new(),
+        deadline: None,
+        stats: &stats,
+        killer_hits: &Mutex::new(Vec::new()),
+        flaky: &crate::flaky::Flaky::default(),
+    };
+    assert!(matches!(evaluate(&ctx, &m), MutantOutcome::Survived { .. }));
+
+    let key = m.relative_key(ctx.root);
+    let hash = mutant_identity_hash(&cfg, &m, &hashes, ctx.scope_maps, None).unwrap();
+    let scope = compute_mutant_scope("", &cfg, ctx.test_tree, &m);
+    let checked = || {
+        cache
+            .lock()
+            .unwrap()
+            .lookup_entry(&key, &hash, &scope)
+            .unwrap()
+            .1
+    };
+    assert!(!checked(), "detector-off run stores the entry unchecked");
+
+    let warm = EvalCtx {
+        runner: &PanicRunner,
+        equiv: Some(&pipeline),
+        ..ctx
+    };
+    assert!(matches!(
+        evaluate(&warm, &m),
+        MutantOutcome::Survived { .. }
+    ));
+    assert_eq!(stats.full_hits.load(Ordering::Relaxed), 1);
+    assert!(checked(), "warm detector-on hit rewrites the entry checked");
 }

@@ -158,21 +158,19 @@ pub(super) fn find_mutmut_table(
 pub(super) fn load_table_at(path: &Path) -> Result<(PathBuf, BTreeMap<String, String>)> {
     let text = fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
     // Try TOML first, then INI [mutmut] / [cosmic-ray].
-    if let Ok(value) = toml::from_str::<toml::Value>(&text) {
-        if let Some(tbl) = value.as_table() {
-            // If the file is itself a single [tool.mutmut]-style nested table, dig.
-            // Only `[tool.mutmut]` — never silently read `[tool.fermut]`, which
-            // would feed valid fermut keys back through translate_mutmut_key and
-            // emit every one as "unknown mutmut key".
-            if let Some(inner) = tbl
-                .get("tool")
-                .and_then(|t| t.get("mutmut"))
-                .and_then(|x| x.as_table())
-            {
-                return Ok((path.to_path_buf(), toml_table_to_strings(inner)));
-            }
-            return Ok((path.to_path_buf(), toml_table_to_strings(tbl)));
+    if let Ok(tbl) = toml::from_str::<toml::Table>(&text) {
+        // If the file is itself a single [tool.mutmut]-style nested table, dig.
+        // Only `[tool.mutmut]` — never silently read `[tool.fermut]`, which
+        // would feed valid fermut keys back through translate_mutmut_key and
+        // emit every one as "unknown mutmut key".
+        if let Some(inner) = tbl
+            .get("tool")
+            .and_then(|t| t.get("mutmut"))
+            .and_then(|x| x.as_table())
+        {
+            return Ok((path.to_path_buf(), toml_table_to_strings(inner)));
         }
+        return Ok((path.to_path_buf(), toml_table_to_strings(&tbl)));
     }
     if let Some(tbl) = parse_ini_section(&text, "mutmut") {
         return Ok((path.to_path_buf(), tbl));

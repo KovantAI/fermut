@@ -297,7 +297,7 @@ impl Runner for KillRunner {
 }
 
 /// Runner that reports every mutant survived.
-struct SurviveRunner;
+pub(super) struct SurviveRunner;
 impl Runner for SurviveRunner {
     fn run(&self, m: &Arc<Mutant>) -> Result<MutantOutcome> {
         Ok(MutantOutcome::survived(m.clone()))

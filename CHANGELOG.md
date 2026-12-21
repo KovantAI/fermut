@@ -17,6 +17,14 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
   class: editing one method re-runs only the mutants whose tests run that
   method. Changing a class's bases still reaches every method, and class
   fields still re-run everything. Caches from earlier versions miss once.
+- In `coverage` cache mode a cached survivor is re-checked after a source
+  edit against only the covering tests that run the edited code, instead of
+  being re-run in full.
+
+### Fixed
+- A run could hang for good with every process idle: the embedded ty filter's
+  own parallel work ran on fermut's worker pool, and a waiting worker could
+  pick up another mutant's type check and block on a lock it already held.
 
 ## [0.10.0] - 2026-12-21
 

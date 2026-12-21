@@ -43,27 +43,7 @@ pub(super) fn audit_inferred(
     let failed: Vec<MutantOutcome> = pool.install(|| {
         picked
             .par_iter()
-            .filter_map(|hit| {
-                let verdict = match ctx.runner.audit(&hit.mutant, &hit.killer) {
-                    // The runner can't audit (unittest): nothing to compare.
-                    Ok(None) => return None,
-                    Ok(Some(v)) => v,
-                    Err(e) => MutantOutcome::error(hit.mutant.clone(), e.to_string()),
-                };
-                if matches!(verdict, MutantOutcome::Killed { .. }) {
-                    return None;
-                }
-                warn!(
-                    mutant = %hit.mutant.id,
-                    file = %hit.mutant.file.display(),
-                    line = hit.mutant.line,
-                    killer = %hit.killer,
-                    audit = verdict.status_label(),
-                    "inferred kill did not reproduce against its killing test; \
-                     re-running the mutant (re-record kill-sets and re-run `fermut subsume`)"
-                );
-                Some(evaluate_admitted(ctx, &hit.mutant))
-            })
+            .filter_map(|hit| audit_inferred_one(ctx, hit))
             .collect()
     });
     let n = failed.len();
@@ -74,6 +54,30 @@ pub(super) fn audit_inferred(
     }
     info!(audited = picked.len(), failed = n, "inferred-kill audit");
     Ok(n)
+}
+
+/// Audit one inferred kill. `None` when the kill reproduced (or the runner
+/// can't audit); otherwise the mutant's fresh full-run outcome.
+pub(super) fn audit_inferred_one(ctx: &EvalCtx, hit: &KillerHit) -> Option<MutantOutcome> {
+    let verdict = match ctx.runner.audit(&hit.mutant, &hit.killer) {
+        // The runner can't audit (unittest): nothing to compare.
+        Ok(None) => return None,
+        Ok(Some(v)) => v,
+        Err(e) => MutantOutcome::error(hit.mutant.clone(), e.to_string()),
+    };
+    if matches!(verdict, MutantOutcome::Killed { .. }) {
+        return None;
+    }
+    warn!(
+        mutant = %hit.mutant.id,
+        file = %hit.mutant.file.display(),
+        line = hit.mutant.line,
+        killer = %hit.killer,
+        audit = verdict.status_label(),
+        "inferred kill did not reproduce against its killing test; \
+         re-running the mutant (re-record kill-sets and re-run `fermut subsume`)"
+    );
+    Some(evaluate_admitted(ctx, &hit.mutant))
 }
 
 /// Re-verify a random sample of this run's killer hits by re-running each
@@ -518,11 +522,7 @@ mod tests {
         });
         assert_eq!(n, 1);
         assert_eq!(r.runs(), 1);
-        assert!(
-            matches!(outs[0], MutantOutcome::Survived { .. }),
-            "{:?}",
-            outs[0]
-        );
+        assert!(matches!(outs[0], MutantOutcome::Survived { .. }));
 
         // Audit errors: counted as a failure and re-run too.
         let (ms, hits, mut outs) = one_hit();
@@ -709,5 +709,109 @@ mod tests {
         };
         assert!(picks(false));
         assert!(!picks(true));
+    }
+
+    fn hit(id: &str) -> KillerHit {
+        let mut m = arith_mutant("return x + 0", "+", "-");
+        m.id = id.into();
+        KillerHit {
+            mutant: Arc::new(m),
+            killer: TEST_A.into(),
+        }
+    }
+
+    #[test]
+    fn an_unreproduced_audit_warns_with_the_mutant_and_its_killer() {
+        let cfg = base_test_config();
+        let runner = AuditByIdRunner::new();
+        let h = hit("m-survive");
+        let log = crate::util::logged(|| {
+            with_ctx(&cfg, &runner, None, vec![], |ctx| {
+                assert!(audit_one(ctx, &h).is_some());
+                assert!(audit_inferred_one(ctx, &h).is_some());
+            });
+        });
+        assert!(log.contains("cached kill did not reproduce"), "{log}");
+        assert!(log.contains("inferred kill did not reproduce"), "{log}");
+        assert!(log.contains("m-survive") && log.contains(TEST_A), "{log}");
+    }
+
+    #[test]
+    fn audits_past_the_deadline_say_why_they_skipped() {
+        let cfg = Config {
+            inferred_audit_rate: 1.0,
+            cache_audit_rate: 1.0,
+            ..base_test_config()
+        };
+        let past = Instant::now() - Duration::from_secs(1);
+        let log = crate::util::logged(|| {
+            let (ms, hits, mut outs) = one_hit();
+            let (_, inferred, _) = one_hit();
+            with_bare_ctx(&cfg, &PanicRunner, &[], Some(past), hits, |ctx| {
+                audit_inferred(&cfg, ctx, &ms, &mut outs, inferred).unwrap();
+                audit_killer_hits(&cfg, ctx, &ms, &mut outs).unwrap();
+            });
+        });
+        assert!(log.contains("inferred-kill audit skipped"), "{log}");
+        assert!(log.contains("cache audit skipped"), "{log}");
+    }
+
+    #[test]
+    fn audit_inferred_with_nothing_picked_or_an_unknown_mutant_changes_nothing() {
+        let runner = AuditByIdRunner::new();
+        let none = Config {
+            inferred_audit_rate: 0.0,
+            ..base_test_config()
+        };
+        let n = with_ctx(&none, &runner, None, vec![], |ctx| {
+            audit_inferred(&none, ctx, &[], &mut [], vec![hit("x")]).unwrap()
+        });
+        assert_eq!(n, 0);
+        assert_eq!(runner.runs.load(Ordering::Relaxed), 0);
+
+        // A failed audit whose mutant isn't in the run's list: counted, but
+        // there's no outcome to replace.
+        let all = Config {
+            inferred_audit_rate: 1.0,
+            ..base_test_config()
+        };
+        let n = with_ctx(&all, &runner, None, vec![], |ctx| {
+            audit_inferred(&all, ctx, &[], &mut [], vec![hit("x")]).unwrap()
+        });
+        assert_eq!(n, 1);
+    }
+
+    #[test]
+    fn a_flaky_kill_the_runner_cannot_re_check_stands() {
+        let cfg = base_test_config();
+        let m = Arc::new(arith_mutant("return x + 0", "+", "-"));
+        let err = ErrAuditRunner {
+            runs: AtomicUsize::new(0),
+        };
+        for runner in [&KillRunner as &dyn Runner, &err] {
+            let rechecked = with_ctx(&cfg, runner, None, vec![], |ctx| {
+                ctx.flaky.add([TEST_A.to_string()]);
+                let kill = MutantOutcome::killed_by(m.clone(), Some(TEST_A.into()));
+                assert!(is_killed(&reproduce_flaky_kill(ctx, &m, kill)));
+                ctx.stats.flaky_rechecked.load(Ordering::Relaxed)
+            });
+            assert_eq!(rechecked, 0);
+        }
+        assert_eq!(err.runs.load(Ordering::Relaxed), 0);
+    }
+
+    #[test]
+    fn an_unreproduced_flaky_kill_warns() {
+        let cfg = base_test_config();
+        let m = Arc::new(arith_mutant("return x + 0", "+", "-"));
+        let r = script(true, false);
+        let log = crate::util::logged(|| {
+            with_ctx(&cfg, &r, None, vec![], |ctx| {
+                ctx.flaky.add([TEST_A.to_string()]);
+                let kill = MutantOutcome::killed_by(m.clone(), Some(TEST_A.into()));
+                reproduce_flaky_kill(ctx, &m, kill);
+            });
+        });
+        assert!(log.contains("known to flake didn't happen again"), "{log}");
     }
 }

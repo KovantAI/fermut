@@ -246,7 +246,7 @@ fn dict_key_typo_ignores_non_string_keys() {
 For non-trivial operators, add a sample function to
 `examples/sample/src/` that exercises the new mutation and a test in
 `examples/sample/tests/` that *catches* the mutation. This makes the
-end-to-end e2e harness in `tests/e2e.rs` continue to make sense.
+end-to-end e2e harness in `tests/e2e/examples.rs` continue to make sense.
 
 ### Step 5 — Update docs
 

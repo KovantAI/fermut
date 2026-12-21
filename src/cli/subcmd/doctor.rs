@@ -273,7 +273,8 @@ fn collect_checks(start: &Path) -> Vec<Check> {
         // doctor cry wolf, so gate on the same sniff.
         let root = crate::runner::find_project_root(&scope).unwrap_or_else(|| scope.clone());
         let candidate = root.join(".coverage");
-        if candidate.is_file() && matches!(crate::filter::coverage::is_sqlite(&candidate), Ok(true))
+        if candidate.is_file()
+            && matches!(crate::filter::coverage::db::is_sqlite(&candidate), Ok(true))
         {
             out.push(check_coverage_file(&root, Path::new(".coverage")));
         }
@@ -514,7 +515,7 @@ fn check_coverage_file(base: &Path, rel: &Path) -> Check {
     // or a `coverage json` export. Sniff the format and validate per-test
     // contexts accordingly — the old JSON-only text scan false-failed on a
     // SQLite DB, which fermut now reads directly.
-    match crate::filter::coverage::is_sqlite(&path) {
+    match crate::filter::coverage::db::is_sqlite(&path) {
         Ok(true) => check_coverage_sqlite(&path),
         Ok(false) => check_coverage_json(&path),
         Err(e) => Check::fail(
@@ -554,15 +555,12 @@ fn check_coverage_json(path: &Path) -> Check {
 /// (a `context` table with pytest-nodeid rows, not just the empty default or a
 /// single static label).
 fn check_coverage_sqlite(path: &Path) -> Check {
-    let conn = match rusqlite::Connection::open_with_flags(
-        path,
-        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
-    ) {
+    let conn = match crate::filter::coverage::db::open_read_only(path) {
         Ok(c) => c,
         Err(e) => {
             return Check::fail(
                 "coverage-data",
-                format!("{}: {e}", path.display()),
+                format!("{}: {e:#}", path.display()),
                 "regenerate the coverage report",
             );
         }
@@ -573,11 +571,7 @@ fn check_coverage_sqlite(path: &Path) -> Check {
     // green-light it. Per-test contexts are pytest nodeids, which always contain
     // `::` (e.g. `tests/test_x.py::test_foo`); require that marker so a static
     // label can't masquerade as per-test data.
-    let named: rusqlite::Result<i64> = conn.query_row(
-        "SELECT count(*) FROM context WHERE context LIKE '%::%'",
-        [],
-        |r| r.get(0),
-    );
+    let named = crate::filter::coverage::db::per_test_contexts(&conn);
     match named {
         Ok(n) if n > 0 => Check::ok(
             "coverage-data",

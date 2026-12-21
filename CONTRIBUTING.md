@@ -65,8 +65,11 @@ when navigating an unfamiliar area.
    `fix-cache-hash-collision`).
 2. **Make your change**. Keep it focused — one PR, one concern.
 3. **Run `cargo test --all-features` locally**. Add tests alongside the code
-   you change. Tests live in `#[cfg(test)] mod tests {}` at the bottom of
-   each file (see e.g. `src/mutator/operators.rs`).
+   you change. Under ~500 lines of tests, keep them inline in
+   `#[cfg(test)] mod tests {}` at the bottom of the file (see e.g.
+   `src/mutator/operators.rs`). Above that, use `#[cfg(test)] mod tests;`
+   and a sibling `tests.rs` (`src/engine.rs` → `src/engine/tests.rs`,
+   `src/runner/mod.rs` → `src/runner/tests.rs`).
 4. **Run `cargo fmt --all` and `cargo clippy --all-targets --all-features --
    -D warnings`**, plus `ruff format` if you touched Python — same gates CI
    runs.

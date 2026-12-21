@@ -9,8 +9,9 @@ use anyhow::Result;
 use rayon::prelude::*;
 use tracing::{info, warn};
 
+use super::evaluate::{evaluate_admitted, record, run_and_cache, EvalCtx};
 use super::identity::{compute_mutant_scope, mutant_identity_hash};
-use super::{build_pool, evaluate_admitted, record, run_and_cache, EvalCtx, KillerHit};
+use super::{build_pool, KillerHit};
 use crate::config::Config;
 use crate::mutator::Mutant;
 use crate::report::MutantOutcome;

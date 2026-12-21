@@ -19,8 +19,8 @@ fermut run [PATH] [flags...]
 | `--pytest-arg <ARG>`        | none, repeatable                 | Forward arbitrary args to pytest.                                   |
 | `--no-cache`                | cache on                         | Disable the result cache.                                           |
 | `--cache-path <p>`          | `<project-root>/.fermut/cache.json`     | Custom cache file location. Project root = nearest ancestor holding `pyproject.toml`, `setup.cfg`, `pytest.ini`, `.pytest.ini`, `tox.ini`, `setup.py` or `.git`; failing that, the nearest ancestor with a `.fermut/` directory. |
-| `--cache-audit-rate <r>`    | `0.05`                           | Fraction (0–1) of killer-keyed cache hits re-verified against their killing test (at least one when any occur). |
-| `--no-cache-audit`          | audit on                         | Skip the killer-hit audit (same as `--cache-audit-rate 0`).         |
+| `--cache-audit-rate <r>`    | `0.05`                           | Fraction (0–1) of killer-keyed cache hits re-verified against their killing test (at least one when any occur), and a fifth of that share of full hits re-run in full. |
+| `--no-cache-audit`          | audit on                         | Skip the cache audits (same as `--cache-audit-rate 0`).             |
 | `--no-history`              | history on                       | Skip the run-history log append for this run.                        |
 | `--history-path <p>`        | `<project-root>/.fermut/history.jsonl`  | Custom history log location (same anchor as the cache).             |
 | `--sample <r>`              | `1.0`                            | Test only this fraction of mutants (0.0–1.0), deterministic.         |

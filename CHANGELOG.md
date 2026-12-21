@@ -9,6 +9,20 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
 ## [Unreleased]
 
 ### Added
+- fermut remembers tests it has seen flake (a kill that didn't happen again,
+  a no-mutant re-check that failed then passed) in `.fermut/flaky.json`. A
+  later kill by one of them is re-run against that test alone before it
+  counts; if it passes, the mutant runs again in full and that verdict is
+  reported. Kills by other tests cost nothing extra. See
+  [Flaky tests](docs/reference/troubleshooting/errored-outcomes.md#flaky-tests).
+- The cache audit also re-runs a sample of full cache hits (each with
+  probability `--cache-audit-rate` ÷ 5, 1 % by default; not when every
+  mutant in the run is a cache hit). A mutant can steer a
+  test into code the unmutated run never reached, and edits there don't
+  change its cache key; a fresh run that disagrees with the cached
+  verdict replaces it, with a warning. The end-of-run `cache:` line
+  counts the audits and disagreements. `--no-cache-audit` turns it off.
+  See [Caching](docs/concepts/caching.md).
 - `fermut coverage` uses rstest when the project's venv has it (or
   `runner = "rstest"`): the full rebuild runs on rstest's worker pool,
   which keeps per-test contexts, instead of a single pytest process

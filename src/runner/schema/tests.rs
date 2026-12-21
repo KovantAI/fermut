@@ -1178,15 +1178,24 @@ done"#
 /// writing into the shared tree, #349) goes to the spawn path.
 #[test]
 fn a_kill_that_does_not_reproduce_goes_to_the_spawn_path() {
-    for (again, spawned) in [
+    // (re-run reply, spawned, tests marked flaky)
+    for (again, spawned, flaky) in [
         (
             r#"{"status":256,"failed":["t.py::a"],"ran":["t.py::a"]}"#,
             0,
+            false,
         ),
-        (r#"{"status":0,"ran":["t.py::a"]}"#, 1),
+        (r#"{"status":0,"ran":["t.py::a"]}"#, 1, true),
         (
             r#"{"status":256,"failed":["t.py::b"],"ran":["t.py::b"]}"#,
             1,
+            true,
+        ),
+        // The re-run itself broke: no evidence the test flakes.
+        (
+            r#"{"status":256,"error":"boom","ran":["t.py::a"]}"#,
+            1,
+            false,
         ),
     ] {
         let tmp = tempfile::tempdir().unwrap();
@@ -1224,6 +1233,8 @@ done"#,
                 Some(&1)
             );
         }
+        let want: &[&str] = if flaky { &["t.py::a"] } else { &[] };
+        assert_eq!(runner.take_flakes(), want, "again={again}");
     }
 }
 

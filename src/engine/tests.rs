@@ -472,6 +472,7 @@ fn eval_with_deadline(runner: &dyn Runner, deadline: Option<Instant>) -> MutantO
         deadline,
         stats: &CacheStats::default(),
         killer_hits: &Mutex::new(Vec::new()),
+        flaky: &crate::flaky::Flaky::default(),
     };
     evaluate(&ctx, &m)
 }
@@ -586,6 +587,7 @@ fn eval_in_file(
         deadline: None,
         stats: &CacheStats::default(),
         killer_hits: &Mutex::new(Vec::new()),
+        flaky: &crate::flaky::Flaky::default(),
     };
     evaluate(&ctx, m)
 }
@@ -925,6 +927,7 @@ fn eval_with(
         deadline: None,
         stats: &stats,
         killer_hits: &killer_hits,
+        flaky: &crate::flaky::Flaky::default(),
     };
     let mut outcomes = vec![evaluate(&ctx, &m)];
     if audit {
@@ -1570,6 +1573,53 @@ fn zero_audit_rate_never_audits() {
     assert_eq!(second.audits.load(Ordering::Relaxed), 0);
 }
 
+#[test]
+fn full_hit_audit_disagreement_uses_the_fresh_run() {
+    let fx = two_covering();
+    let cache = Mutex::new(Cache::default());
+    let first = ScriptRunner::killing(Some(TEST_A));
+    eval_cached(&fx, &first, &cache, "src-1", None);
+    // Nothing changed: a full hit. Code the mutant reaches changed outside its
+    // identity, so a fresh run now survives. Rate 5 × the full-hit share
+    // (0.2) audits every full hit.
+    let second = ScriptRunner::surviving();
+    let mut res = None;
+    let log = crate::util::logged(|| {
+        res = Some(eval_cached(&fx, &second, &cache, "src-1", Some(5.0)));
+    });
+    let (out, stats) = res.unwrap();
+    assert!(log.contains("disagrees with a fresh run"), "{log}");
+    assert_eq!(stats.full_hits.load(Ordering::Relaxed), 1);
+    assert_eq!(second.runs(), 1);
+    assert_eq!(stats.full_audited.load(Ordering::Relaxed), 1);
+    assert_eq!(stats.full_disagreed.load(Ordering::Relaxed), 1);
+    assert!(matches!(out, MutantOutcome::Survived { .. }), "{out:?}");
+    // The fresh verdict replaced the stale kill in the cache.
+    let third = ScriptRunner::surviving();
+    let (out, _) = eval_cached(&fx, &third, &cache, "src-1", None);
+    assert_eq!(third.runs(), 0);
+    assert!(matches!(out, MutantOutcome::Survived { .. }));
+}
+
+#[test]
+fn full_hit_audit_agreement_keeps_the_cached_verdict() {
+    let fx = two_covering();
+    let cache = Mutex::new(Cache::default());
+    eval_cached(
+        &fx,
+        &ScriptRunner::killing(Some(TEST_A)),
+        &cache,
+        "src-1",
+        None,
+    );
+    let second = ScriptRunner::killing(Some(TEST_A));
+    let (out, stats) = eval_cached(&fx, &second, &cache, "src-1", Some(5.0));
+    assert_eq!(second.runs(), 1);
+    assert_eq!(stats.full_audited.load(Ordering::Relaxed), 1);
+    assert_eq!(stats.full_disagreed.load(Ordering::Relaxed), 0);
+    assert!(is_killed(&out));
+}
+
 // ---- audits, persist, file analysis -----------------------------------
 
 /// Runner whose `audit` verdict is chosen by mutant id (`none`, `err`,
@@ -1640,6 +1690,7 @@ pub(super) fn with_ctx<R>(
         deadline,
         stats: &stats,
         killer_hits: &killer_hits,
+        flaky: &crate::flaky::Flaky::default(),
     };
     f(&ctx)
 }
@@ -1898,4 +1949,46 @@ fn runner_build_picks_each_kind_without_spawning() {
             assert!(r.audit(&m, TEST_A).unwrap().is_none());
         }
     }
+}
+
+#[test]
+fn save_flakes_merges_this_runs_flakes_and_logs_rechecks() {
+    let dir = tempfile::tempdir().unwrap();
+    let cfg = Config {
+        kill_order_path: dir.path().join("kill-order.json"),
+        ..base_test_config()
+    };
+    let log = crate::util::logged(|| {
+        with_ctx(&cfg, &KillRunner, None, Vec::new(), |ctx| {
+            ctx.flaky.add([TEST_A.to_string()]);
+            ctx.stats.flaky_rechecked.store(2, Ordering::Relaxed);
+            ctx.stats.flaky_unreproduced.store(1, Ordering::Relaxed);
+            save_flakes(&cfg, ctx);
+        });
+    });
+    assert!(
+        log.contains("2 kills re-checked, 1 didn't happen again"),
+        "{log}"
+    );
+    let path = crate::flaky::path_beside(&cfg.kill_order_path);
+    assert!(crate::flaky::Flaky::load(&path).contains(TEST_A));
+}
+
+#[test]
+fn save_flakes_warns_when_the_file_cannot_be_written() {
+    let dir = tempfile::tempdir().unwrap();
+    let cfg = Config {
+        kill_order_path: dir.path().join("kill-order.json"),
+        ..base_test_config()
+    };
+    // A directory where the file goes: the write fails, the run doesn't.
+    std::fs::create_dir(crate::flaky::path_beside(&cfg.kill_order_path)).unwrap();
+    let log = crate::util::logged(|| {
+        with_ctx(&cfg, &KillRunner, None, Vec::new(), |ctx| {
+            ctx.flaky.add([TEST_A.to_string()]);
+            save_flakes(&cfg, ctx);
+        });
+    });
+    assert!(log.contains("failed to save flaky tests"), "{log}");
+    assert!(!log.contains("re-checked"), "{log}");
 }

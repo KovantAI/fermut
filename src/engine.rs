@@ -158,6 +158,7 @@ pub fn run(cfg: &Config) -> Result<(Report, Option<HistoryEntry>)> {
         deadline: state.deadline,
         stats: &state.stats,
         killer_hits: &state.killer_hits,
+        flaky: &state.flaky,
     };
     let (mut outcomes, inferred) = if cfg.only_dominators {
         evaluate_with_dominators(cfg, &ctx, &mutants)?
@@ -166,6 +167,7 @@ pub fn run(cfg: &Config) -> Result<(Report, Option<HistoryEntry>)> {
     };
     audit_killer_hits(cfg, &ctx, &mutants, &mut outcomes)?;
     let audit_failures = audit_inferred(cfg, &ctx, &mutants, &mut outcomes, inferred)?;
+    save_flakes(cfg, &ctx);
     crate::ledger::apply(&cfg.ledger_path, &state.files.root, &mut outcomes, true)?;
 
     let (mut report, entry) = persist(
@@ -289,6 +291,8 @@ struct RunState {
     deadline: Option<Instant>,
     stats: CacheStats,
     killer_hits: Mutex<Vec<KillerHit>>,
+    /// Tests known to flake (see [`crate::flaky`]).
+    flaky: crate::flaky::Flaky,
     /// The run's config narrowed to the tests the baseline's pytest kept
     /// ([`narrow_to_baseline`]); the rest of the run reads it in place of the
     /// caller's.
@@ -320,6 +324,21 @@ struct CacheStats {
     delta_disagreed: AtomicUsize,
     /// The first delta survivor of a run is always audited.
     delta_first_audit_done: std::sync::atomic::AtomicBool,
+    /// Full hits re-run in full by [`audit::audit_full_hit`], and those whose
+    /// fresh verdict detected the mutant when the cached one didn't, or the
+    /// reverse.
+    full_audited: AtomicUsize,
+    full_disagreed: AtomicUsize,
+    /// Fresh kills by a known-flaky test re-checked against it alone, and
+    /// those that didn't happen again (the mutant was then re-run).
+    flaky_rechecked: AtomicUsize,
+    flaky_unreproduced: AtomicUsize,
+    /// Every mutant this run tests was a cache hit when the run started: the
+    /// full-hit audit is off ([`audit::picks_full_hit`]).
+    fully_cached: bool,
+    /// Picks the full hits to audit; random per run, so each run checks a
+    /// different sample.
+    audit_seed: std::collections::hash_map::RandomState,
 }
 
 /// A mutant served from the cache by its killer scope, queued for the
@@ -480,8 +499,12 @@ fn prepare(cfg: &Config, mutants: &[Arc<Mutant>]) -> Result<RunState> {
         scope_prefix,
         test_tree,
         deadline,
-        stats: CacheStats::default(),
+        stats: CacheStats {
+            fully_cached: to_run.is_empty(),
+            ..CacheStats::default()
+        },
         killer_hits: Mutex::new(Vec::new()),
+        flaky: crate::flaky::Flaky::load(&crate::flaky::path_beside(&cfg.kill_order_path)),
         narrowed,
     })
 }
@@ -595,6 +618,26 @@ fn is_cached(
                 compute_killer_scope(scope_prefix, cfg, test_tree, mutant, t)
             })
             .is_some()
+}
+
+/// Fold the tests seen to flake this run (by the runner and by the engine's
+/// own re-checks) into `.fermut/flaky.json`, and log the re-checks. Advisory:
+/// a failed write only forfeits the next run's re-checks.
+fn save_flakes(cfg: &Config, ctx: &EvalCtx) {
+    ctx.flaky.add(ctx.runner.take_flakes());
+    let path = crate::flaky::path_beside(&cfg.kill_order_path);
+    if let Err(e) = ctx.flaky.save(&path) {
+        warn!(path = %path.display(), error = %e, "failed to save flaky tests");
+    }
+    let rechecked = ctx.stats.flaky_rechecked.load(Ordering::Relaxed);
+    if rechecked > 0 {
+        let unreproduced = ctx.stats.flaky_unreproduced.load(Ordering::Relaxed);
+        info!(
+            rechecked,
+            unreproduced,
+            "flaky killers: {rechecked} kills re-checked, {unreproduced} didn't happen again"
+        );
+    }
 }
 
 /// Post-testing wrap-up: warn on a budget-truncated run, report cache
@@ -786,10 +829,14 @@ fn summarize_integrity(cfg: &Config, cache: &Mutex<Cache>, stats: &CacheStats) {
     let delta_full = stats.delta_full_tests.load(Ordering::Relaxed);
     let delta_audited = stats.delta_audited.load(Ordering::Relaxed);
     let delta_disagreed = stats.delta_disagreed.load(Ordering::Relaxed);
+    let full_audited = stats.full_audited.load(Ordering::Relaxed);
+    let full_disagreed = stats.full_disagreed.load(Ordering::Relaxed);
     info!(
         entries,
         dropped_on_load = dropped,
         full_hits = full,
+        full_audited,
+        full_disagreed,
         killer_hits = killer,
         audited,
         audit_dropped,
@@ -799,7 +846,8 @@ fn summarize_integrity(cfg: &Config, cache: &Mutex<Cache>, stats: &CacheStats) {
         delta_audited,
         delta_disagreed,
         misses,
-        "cache: {full} full hits, {killer} killer hits, {audited} audited \
+        "cache: {full} full hits ({full_audited} audited, {full_disagreed} \
+         disagreed), {killer} killer hits, {audited} audited \
          ({audit_dropped} dropped), {deltas} survivor deltas ({delta_tests} of \
          {delta_full} tests run, {delta_audited} audited, {delta_disagreed} \
          disagreed), {misses} misses"
@@ -830,6 +878,9 @@ struct EvalCtx<'a> {
     stats: &'a CacheStats,
     /// Killer hits served this run, for [`audit_killer_hits`].
     killer_hits: &'a Mutex<Vec<KillerHit>>,
+    /// Tests known to flake: a fresh kill by one is re-checked
+    /// ([`audit::reproduce_flaky_kill`]).
+    flaky: &'a crate::flaky::Flaky,
 }
 
 fn evaluate(ctx: &EvalCtx, mutant: &Arc<Mutant>) -> MutantOutcome {
@@ -902,6 +953,13 @@ fn evaluate_admitted(ctx: &EvalCtx, mutant: &Arc<Mutant>) -> MutantOutcome {
             // scope-prefix bump.
             let (outcome, rewrite) =
                 remap_cached_outcome(cached, checked, ctx.equiv, ctx.file_sources);
+            if audit::picks_full_hit(ctx, &key) {
+                if let Some(fresh) =
+                    audit::audit_full_hit(ctx, mutant, &outcome, &key, hash, &scope)
+                {
+                    return fresh;
+                }
+            }
             if let Some(new_checked) = rewrite {
                 // Only a `Survived` is ever rewritten, so no killer scope.
                 lock_recover(ctx.cache).insert_checked(
@@ -957,6 +1015,7 @@ fn run_and_cache(
         .runner
         .run(mutant)
         .unwrap_or_else(|e| MutantOutcome::error(mutant.clone(), e.to_string()));
+    let outcome = audit::reproduce_flaky_kill(ctx, mutant, outcome);
     record(ctx, mutant, key, scope, identity_hash, outcome)
 }
 

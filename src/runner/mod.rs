@@ -97,6 +97,13 @@ pub trait Runner: Send + Sync {
         Vec::new()
     }
 
+    /// Drain the tests seen to flake this run (failed, then passed when
+    /// re-run unchanged), for the engine to fold into [`crate::flaky`].
+    /// Default empty.
+    fn take_flakes(&self) -> Vec<String> {
+        Vec::new()
+    }
+
     /// Run `mutant` against only `tests`: a cached survivor re-checked against
     /// the covering tests that are new or changed since its verdict.
     /// `Ok(None)` when the runner can't select tests (the default), in which

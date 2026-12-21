@@ -59,6 +59,7 @@ jobs:
           path: |
             .fermut/cache.json
             .fermut/kill-order.json
+            .fermut/flaky.json
           key: fermut-cache-${{ runner.os }}-${{ hashFiles('uv.lock', 'src/**/*.py', 'tests/**/*.py') }}
           restore-keys: |
             fermut-cache-${{ runner.os }}-
@@ -217,6 +218,7 @@ jobs:
           path: |
             .fermut/cache.json
             .fermut/kill-order.json
+            .fermut/flaky.json
           key: fermut-nightly-cache
           restore-keys: |
             fermut-nightly-cache-
@@ -255,6 +257,7 @@ jobs:
           path: |
             .fermut/cache.json
             .fermut/kill-order.json
+            .fermut/flaky.json
           key: fermut-nightly-cache-${{ github.run_id }}
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2

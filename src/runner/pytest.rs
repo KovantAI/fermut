@@ -97,6 +97,8 @@ pub struct PytestRunner {
     /// Whether a killing run's ordered test ids pass with no mutant applied,
     /// by id list (see [`Self::confirms`]).
     confirmed: Mutex<HashMap<Vec<String>, bool>>,
+    /// Tests seen to flake this run (see [`Runner::take_flakes`]).
+    flakes: Mutex<Vec<String>>,
 }
 
 /// Construction parameters for [`PytestRunner`], bundled so the runner is
@@ -186,6 +188,7 @@ impl PytestRunner {
             keep_output,
             deselection: Mutex::new(None),
             confirmed: Mutex::new(HashMap::new()),
+            flakes: Mutex::new(Vec::new()),
         }
     }
 
@@ -1106,9 +1109,14 @@ impl PytestRunner {
         if let Some(&ok) = lock_recover(&self.confirmed).get(ids) {
             return ok;
         }
-        let failure = self
-            .no_mutant_failure(ids)
-            .and_then(|_| self.no_mutant_failure(ids));
+        let failure = self.no_mutant_failure(ids).and_then(|first| {
+            let again = self.no_mutant_failure(ids);
+            if again.is_none() {
+                // Failed, then passed unchanged: whatever failed flakes.
+                lock_recover(&self.flakes).extend(crate::kill_order::parse_all_failed(&first));
+            }
+            again
+        });
         if let Some(tail) = &failure {
             tracing::warn!(
                 "these tests fail with no mutant applied, run in this order: {}; \
@@ -1187,6 +1195,10 @@ impl Runner for PytestRunner {
 
     fn take_kill_sets(&self) -> Vec<super::kill_sets::KillSetRecord> {
         std::mem::take(&mut *lock_recover(&self.kill_set_sink))
+    }
+
+    fn take_flakes(&self) -> Vec<String> {
+        std::mem::take(&mut *lock_recover(&self.flakes))
     }
 
     fn run(&self, mutant: &Arc<Mutant>) -> Result<MutantOutcome> {

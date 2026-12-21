@@ -75,8 +75,8 @@ inputs:
     default: ""
   fermut-version:
     description: >-
-      fermut release to install from PyPI. Empty matches the action ref, else
-      the latest release. "project" uses the project's own fermut.
+      fermut release to install from PyPI. Empty matches the action tag or SHA, else
+      the latest release. "latest" always installs the latest release. "project" uses the project's own fermut.
     required: false
     default: ""
   python-version:

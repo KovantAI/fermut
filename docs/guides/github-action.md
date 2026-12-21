@@ -14,9 +14,10 @@ the job summary.
 
 All four are released under the repository's tags. Pin to a release
 tag such as `@v0.9.3`. With no `fermut-version` input, each action
-installs the fermut release that matches a `vX.Y.Z` tag. Any other ref,
-including a commit SHA or a branch, installs the latest fermut from
-PyPI, so a SHA pin should also set `fermut-version` explicitly.
+installs the fermut release that matches a `vX.Y.Z` tag, or for a commit
+SHA pin the version that commit was released as, so a dependabot bump of
+the pin moves fermut with it. A branch ref installs the latest fermut from
+PyPI. Set `fermut-version: latest` to always install the latest release.
 
 ## Permissions
 
@@ -394,7 +395,7 @@ Inputs shared by `KovantAI/fermut` and `sweep` (`merge` takes only
 |---|---|---|
 | `working-directory` | `.` | Project root, for monorepos |
 | `source` / `tests` | from `fermut.toml` | Source root and test directory |
-| `fermut-version` | match a `vX.Y.Z` action tag, else latest | A version, or `project` to use the fermut already in your environment |
+| `fermut-version` | match the action tag or SHA, else latest | A version, `latest`, or `project` to use the fermut already in your environment |
 | `python-version` | runner default | Passed to `setup-uv` |
 | `install-command` | `uv sync --all-extras --dev` | Empty skips it (install in your own step) |
 | `post-install-command` | — | E.g. create a test DB against your `services:` |

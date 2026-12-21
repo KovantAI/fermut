@@ -50,8 +50,8 @@ inputs:
   fermut-version:
     description: >-
       fermut release to install from PyPI. Empty installs the version matching
-      the action ref (`@v0.9.3` → fermut 0.9.3), else the latest release.
-      "project" uses the fermut already installed in the project environment.
+      the action ref (`@v0.9.3` or its commit SHA → fermut 0.9.3), else the latest release.
+      "latest" always installs the latest release. "project" uses the fermut already installed in the project environment.
     required: false
     default: ""
   python-version:

@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
-# Installs fermut from PyPI with uv. An empty version follows the action ref
-# (`@v0.9.3` → fermut 0.9.3), else the latest release. "project" installs
-# nothing; resolve-env.sh then finds the project's own fermut.
+# Installs fermut from PyPI with uv. An empty version follows the action ref:
+# `@v0.9.3` → fermut 0.9.3; a commit SHA → the version in that commit's
+# Cargo.toml, so a dependabot SHA bump moves fermut with it; any other ref (a
+# branch) → the latest release. "latest" always installs the latest release.
+# "project" installs nothing; resolve-env.sh then finds the project's own fermut.
 #
 # env: VERSION     fermut-version input
 #      ACTION_REF  github.action_ref
@@ -13,8 +15,12 @@ if [ "$VERSION" = "project" ]; then
   out spec project
   exit 0
 fi
-if [ -z "$VERSION" ] && [[ "$ACTION_REF" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
+if [ "$VERSION" = "latest" ]; then
+  VERSION=""
+elif [ -z "$VERSION" ] && [[ "$ACTION_REF" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
   VERSION="${BASH_REMATCH[1]}"
+elif [ -z "$VERSION" ] && [[ "$ACTION_REF" =~ ^[0-9a-f]{40}$ ]]; then
+  VERSION="$(sed -n 's/^version = "\(.*\)"$/\1/p' "$(dirname "$0")/../../Cargo.toml" | head -n1)"
 fi
 spec="fermut${VERSION:+==$VERSION}"
 echo "Installing $spec"

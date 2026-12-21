@@ -110,7 +110,7 @@
           "type": "string"
         },
         "key": {
-          "description": "`<file>::<def>@<offset in def>:<operator>:<original>-><replacement>`:\nthe id that survives edits elsewhere in the file. `<def>` is the\nenclosing top-level `def`/`class` (`name#2` for a second definition).\nEqual to `id` at module level. Absent in reports from fermut 0.9.3 and\nolder.",
+          "description": "`<file>::<def>@<offset in def>:<operator>:<original>-><replacement>`:\nthe id that survives edits elsewhere in the file. `<def>` is the\nenclosing top-level `def`/`class` (`name#2` for a second definition).\nEqual to `id` at module level. Absent in reports from fermut v0.9.3 and\nolder.",
           "type": "string"
         },
         "line": {

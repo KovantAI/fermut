@@ -126,7 +126,7 @@ Values of `filter` on a `skipped` outcome, in the order filters run:
 | Field | Meaning |
 |---|---|
 | `id` | `<file>@<byte offset>:<operator>:<original>-><replacement>`, with `exp:` before the operator for an experimental one and `parity:` for a parity one. Unique within a run. |
-| `key` | `<file>::<def>@<offset in def>:<operator>:<original>-><replacement>`: the id that survives edits elsewhere in the file. `<def>` is the enclosing top-level `def`/`class` (`name#2` for a second definition of that name), `<offset in def>` counts bytes from its start. At module level the key is the id. Use it to name a mutant across runs (`run --mutant`, `show`, `explain`). Absent in reports from fermut 0.9.3 and older. |
+| `key` | `<file>::<def>@<offset in def>:<operator>:<original>-><replacement>`: the id that survives edits elsewhere in the file. `<def>` is the enclosing top-level `def`/`class` (`name#2` for a second definition of that name), `<offset in def>` counts bytes from its start. At module level the key is the id. Use it to name a mutant across runs (`run --mutant`, `show`, `explain`). Absent in reports from fermut v0.9.3 and older. |
 | `file` | Absolute path of the source file. |
 | `operator` | Operator name in kebab case, without the `exp:` / `parity:` prefix the id carries (e.g. `numeric-type-swap`). See [Operators](operators/index.md). |
 | `range` | `[start, end]` byte offsets of the replaced text; `start` is the id's `@offset`. |

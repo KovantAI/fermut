@@ -116,8 +116,7 @@ fn runner_trait_defaults_are_inert() {
     let mut r = Bare;
     let m = std::sync::Arc::new(make_mutant("a.py".into(), 0, 1, "y"));
     r.prepare(std::slice::from_ref(&m)).unwrap();
-    r.set_timeout(std::time::Duration::from_secs(1));
-    r.set_memory_cap(1 << 20);
+    assert!(r.limits_mut().is_none());
     assert_eq!(r.baseline_deselection(), None);
     assert!(r.take_kill_records().is_empty());
     assert!(r.take_kill_sets().is_empty());

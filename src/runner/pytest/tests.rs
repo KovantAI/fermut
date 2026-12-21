@@ -73,10 +73,10 @@ fn import_probe_follows_interpreter_exit_status() {
 }
 
 #[test]
-fn set_timeout_replaces_the_per_mutant_timeout() {
+fn limits_timeout_replaces_the_per_mutant_timeout() {
     let mut r = runner(false, Arc::new(CoverageContexts::default()));
-    r.set_timeout(Duration::from_secs(7));
-    assert_eq!(r.timeout, Duration::from_secs(7));
+    r.limits.timeout = Duration::from_secs(7);
+    assert_eq!(r.limits.timeout, Duration::from_secs(7));
 }
 
 #[test]
@@ -538,11 +538,11 @@ fn run_tests_passes_only_the_given_ids() {
     );
 }
 
-/// `set_timeout` (the `--timeout-factor` budget) replaces the per-mutant
+/// `limits.timeout` (the `--timeout-factor` budget) replaces the per-mutant
 /// cap the runner was built with.
 #[cfg(unix)]
 #[test]
-fn set_timeout_shortens_the_per_mutant_cap() {
+fn limits_timeout_shortens_the_per_mutant_cap() {
     use std::os::unix::fs::PermissionsExt;
     let tmp = tempfile::tempdir().unwrap();
     let proj = tmp.path().join("proj");
@@ -555,7 +555,7 @@ fn set_timeout_shortens_the_per_mutant_cap() {
     let mut r = runner(false, breadth_ctx(&proj));
     r.tests = proj.join("tests");
     r.python = Some(py);
-    r.set_timeout(Duration::from_millis(300));
+    r.limits.timeout = Duration::from_millis(300);
     let m = Arc::new(mutant_in(&proj));
     let o = r.audit(&m, "tests/t.py::k").unwrap().unwrap();
     assert!(matches!(o, MutantOutcome::TimedOut { .. }), "{o:?}");
@@ -586,7 +586,7 @@ fn progress_runner(tmp: &Path, body: &str) -> (PytestRunner, Arc<Mutant>) {
     r.tests = proj.join("tests");
     r.python = Some(py);
     r.plugin = true;
-    r.set_timeout(Duration::from_secs(1));
+    r.limits.timeout = Duration::from_secs(1);
     r.timeout_ceiling = Duration::from_secs(10);
     (r, Arc::new(mutant_in(&proj)))
 }
@@ -653,7 +653,7 @@ fn still_slow_when_extended_is_an_error() {
     assert_eq!(std::fs::read_to_string(&runs).unwrap().lines().count(), 1);
 }
 
-/// A mutant that allocates past `set_memory_cap` fails with `MemoryError`
+/// A mutant that allocates past `limits.mem_cap` fails with `MemoryError`
 /// and is killed; uncapped, the same run survives.
 #[cfg(target_os = "linux")]
 #[test]
@@ -672,7 +672,7 @@ fn memory_cap_kills_a_runaway_allocation() {
     let m = Arc::new(mutant_in(&proj));
     let o = r.audit(&m, "tests/t.py::k").unwrap().unwrap();
     assert!(matches!(o, MutantOutcome::Survived { .. }), "{o:?}");
-    r.set_memory_cap(256 << 20);
+    r.limits.mem_cap = Some(256 << 20);
     let o = r.audit(&m, "tests/t.py::k").unwrap().unwrap();
     assert!(matches!(o, MutantOutcome::Killed { .. }), "{o:?}");
 }
@@ -733,7 +733,7 @@ fn baseline_passes_selected_ids_in_mirror_form() {
     r.tests = proj.join("tests");
     r.python = Some(py);
     let id = |root: &Path| format!("tests/t.py::k[{}/x]", root.display());
-    r.baseline_ids = Some(vec![id(&proj)]);
+    r.limits.baseline_ids = Some(vec![id(&proj)]);
     r.baseline().unwrap();
     let out = std::fs::read_to_string(&argv).unwrap();
     let mut lines = out.lines();
@@ -985,7 +985,7 @@ fn baseline_falls_back_to_the_suite_when_ids_overflow_argv() {
     r.python = Some(py);
     r.hypothesis_seed = Some(9);
     let id = "tests/test_x.py::test_case".to_string();
-    r.baseline_ids = Some(vec![id.clone(); ARGV_BUDGET]);
+    r.limits.baseline_ids = Some(vec![id.clone(); ARGV_BUDGET]);
     assert!(matches!(
         r.baseline().unwrap(),
         BaselineStatus::Passed { .. }

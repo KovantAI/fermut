@@ -34,7 +34,7 @@ use serde::Deserialize;
 use tracing::{info, warn};
 
 use super::pristine::Pristine;
-use super::{configure_mirror_cmd, precompile, BaselineStatus, Mirror, Runner};
+use super::{configure_mirror_cmd, precompile, BaselineStatus, Mirror, RunLimits, Runner};
 use crate::config::IsolationMode;
 use crate::mutator::Mutant;
 use crate::report::MutantOutcome;
@@ -991,22 +991,10 @@ impl<R: SchemaInner> Runner for SchemaRunner<R> {
         Ok(())
     }
 
-    fn set_timeout(&mut self, timeout: Duration) {
-        self.inner.set_timeout(timeout);
-    }
-
-    fn set_memory_cap(&mut self, bytes: u64) {
-        self.inner.set_memory_cap(bytes);
-    }
-
     // The inner runner's only: the schema's own baseline timeout also bounds
     // the template's ready time, which the probe must not shorten.
-    fn set_baseline_timeout(&mut self, timeout: Duration) {
-        self.inner.set_baseline_timeout(timeout);
-    }
-
-    fn set_baseline_ids(&mut self, ids: Vec<String>) {
-        self.inner.set_baseline_ids(ids);
+    fn limits_mut(&mut self) -> Option<&mut RunLimits> {
+        self.inner.limits_mut()
     }
 
     fn run(&self, mutant: &Arc<Mutant>) -> Result<MutantOutcome> {

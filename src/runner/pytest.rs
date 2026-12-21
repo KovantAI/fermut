@@ -30,7 +30,7 @@ use super::process_group::kill_group;
 use super::pytest_result::{RunResult, REPORTER_MODULE, RESULT_ENV};
 use super::{
     build_baseline_mirror, configure_mirror_cmd, mirror_pythonpath, run_baseline_with_timeout,
-    run_patched, BaselineStatus, Runner,
+    run_patched, BaselineStatus, RunLimits, Runner,
 };
 use crate::config::IsolationMode;
 use crate::filter::coverage::CoverageContexts;
@@ -41,10 +41,7 @@ use select::{fits_argv, select_args, Selection};
 
 pub struct PytestRunner {
     pub(super) tests: PathBuf,
-    pub(super) timeout: Duration,
-    /// Per-mutant memory cap in bytes, set after the baseline.
-    pub(super) mem_cap: Option<u64>,
-    pub(super) baseline_timeout: Duration,
+    pub(super) limits: RunLimits,
     /// The most a slow run may take in all, extension included (see
     /// [`super::stall`]).
     pub(super) timeout_ceiling: Duration,
@@ -84,9 +81,6 @@ pub struct PytestRunner {
     /// structured result (see [`super::pytest_result`]) instead of parsing
     /// stdout. Off → the exit-code + `-rfE` path only.
     plugin: bool,
-    /// `--select-tests`: the baseline runs only these node ids (the tests
-    /// mutants will be run against), not the whole suite. `None` → full suite.
-    baseline_ids: Option<Vec<String>>,
     /// What the last green baseline deselected (needs the plugin).
     deselection: Mutex<Option<super::Deselection>>,
     /// A private `HOME` per mirror (and per schemata fork).
@@ -165,9 +159,12 @@ impl PytestRunner {
         });
         Self {
             tests,
-            timeout,
-            mem_cap: None,
-            baseline_timeout,
+            limits: RunLimits {
+                timeout,
+                mem_cap: None,
+                baseline_timeout,
+                baseline_ids,
+            },
             timeout_ceiling,
             hypothesis_seed,
             extra_args,
@@ -184,7 +181,6 @@ impl PytestRunner {
             learn_killer,
             key_base,
             plugin,
-            baseline_ids,
             keep_output,
             deselection: Mutex::new(None),
             confirmed: Mutex::new(HashMap::new()),
@@ -368,7 +364,7 @@ impl PytestRunner {
             }
         };
         configure_mirror_cmd(&mut cmd, mirror, self.private_home)?;
-        if let Some(bytes) = self.mem_cap {
+        if let Some(bytes) = self.limits.mem_cap {
             super::memory::cap_memory(&mut cmd, bytes);
         }
         if let Some(path) = &result {
@@ -496,7 +492,7 @@ impl PytestRunner {
             cmd.stdout(log.as_file().try_clone()?)
                 .stderr(log.as_file().try_clone()?);
             let child = cmd.spawn().context("spawning collection probe")?;
-            let (status, _) = wait_draining_stdout(child, self.timeout, kill_group)?;
+            let (status, _) = wait_draining_stdout(child, self.limits.timeout, kill_group)?;
             if status.is_none() {
                 return Ok(false); // timed out — no evidence either way
             }
@@ -715,7 +711,7 @@ impl PytestRunner {
                 let started = Instant::now();
                 let spawned = std::time::SystemTime::now();
                 let child = cmd.spawn().context("spawning test runner")?;
-                let watch = super::memory::watch(child.id(), self.mem_cap);
+                let watch = super::memory::watch(child.id(), self.limits.mem_cap);
                 // The reporter writes line by line, so the result file says
                 // at the deadline whether the run is hung or only slow.
                 let stall_now = || {
@@ -729,7 +725,8 @@ impl PytestRunner {
                 };
                 let mut extended = None;
                 let extend = || {
-                    let total = stall_now()?.extended_budget(self.timeout, self.timeout_ceiling)?;
+                    let total =
+                        stall_now()?.extended_budget(self.limits.timeout, self.timeout_ceiling)?;
                     tracing::debug!(
                         mutant = %mutant.id,
                         budget_secs = total.as_secs(),
@@ -739,7 +736,7 @@ impl PytestRunner {
                     Some(total.saturating_sub(started.elapsed()))
                 };
                 let (status, output) =
-                    wait_draining_stdout_extending(child, self.timeout, extend, kill_group)?;
+                    wait_draining_stdout_extending(child, self.limits.timeout, extend, kill_group)?;
                 drop(watch);
                 let waited = (status, output.map(|o| mirror.text_from_mirror(&o)));
                 let wall = started.elapsed();
@@ -892,7 +889,7 @@ impl PytestRunner {
                 cmd.stdout(log.as_file().try_clone()?)
                     .stderr(log.as_file().try_clone()?);
                 let child = cmd.spawn().context("spawning kill confirmation")?;
-                let (status, _) = wait_draining_stdout(child, self.timeout, kill_group)?;
+                let (status, _) = wait_draining_stdout(child, self.limits.timeout, kill_group)?;
                 if !status.is_some_and(|s| s.code() == Some(1)) {
                     return Ok(None);
                 }
@@ -912,20 +909,8 @@ impl Runner for PytestRunner {
         lock_recover(&self.deselection).clone()
     }
 
-    fn set_timeout(&mut self, timeout: Duration) {
-        self.timeout = timeout;
-    }
-
-    fn set_memory_cap(&mut self, bytes: u64) {
-        self.mem_cap = Some(bytes);
-    }
-
-    fn set_baseline_timeout(&mut self, timeout: Duration) {
-        self.baseline_timeout = timeout;
-    }
-
-    fn set_baseline_ids(&mut self, ids: Vec<String>) {
-        self.baseline_ids = Some(ids);
+    fn limits_mut(&mut self) -> Option<&mut RunLimits> {
+        Some(&mut self.limits)
     }
 
     fn take_kill_records(&self) -> Vec<crate::kill_order::KillRecord> {
@@ -970,8 +955,9 @@ impl Runner for PytestRunner {
                 let result = result.map(ResultFile);
                 let started = Instant::now();
                 let child = cmd.spawn().context("spawning audit run")?;
-                let watch = super::memory::watch(child.id(), self.mem_cap);
-                let (status, output) = wait_draining_stdout(child, self.timeout, kill_group)?;
+                let watch = super::memory::watch(child.id(), self.limits.mem_cap);
+                let (status, output) =
+                    wait_draining_stdout(child, self.limits.timeout, kill_group)?;
                 drop(watch);
                 let waited = (status, output.map(|o| mirror.text_from_mirror(&o)));
                 let wall = started.elapsed();
@@ -1009,12 +995,17 @@ impl Runner for PytestRunner {
         for arg in &self.extra_args {
             cmd.arg(arg);
         }
-        match self.baseline_ids.as_deref().filter(|ids| fits_argv(ids)) {
+        match self
+            .limits
+            .baseline_ids
+            .as_deref()
+            .filter(|ids| fits_argv(ids))
+        {
             Some(ids) => {
                 cmd.args(ids.iter().map(|id| mirror.id_into_mirror(id)));
             }
             None => {
-                if self.baseline_ids.is_some() {
+                if self.limits.baseline_ids.is_some() {
                     tracing::warn!(
                         "too many selected tests to pass on the command line; the \
                          baseline runs the whole suite instead"
@@ -1038,7 +1029,7 @@ impl Runner for PytestRunner {
             cmd.env("PYTHONPATH", plugin_pythonpath(&mirror)?);
             cmd.env(RESULT_ENV, &file.0);
         }
-        let status = run_baseline_with_timeout(cmd, self.baseline_timeout)?;
+        let status = run_baseline_with_timeout(cmd, self.limits.baseline_timeout)?;
         if matches!(status, BaselineStatus::Passed { .. }) {
             record_clean_run(&mirror.project_root, &before);
             *lock_recover(&self.deselection) =
@@ -1122,14 +1113,14 @@ mod schemata {
                 isolation: self.isolation,
                 python: pytest_interpreter(self.python.as_deref()),
                 private_home: self.private_home,
-                mem_cap: self.mem_cap,
-                baseline_timeout: self.baseline_timeout,
+                mem_cap: self.limits.mem_cap,
+                baseline_timeout: self.limits.baseline_timeout,
                 rstest: self.exe == "rstest",
             }
         }
 
         fn timeout(&self) -> Duration {
-            self.timeout
+            self.limits.timeout
         }
 
         fn timeout_ceiling(&self) -> Duration {

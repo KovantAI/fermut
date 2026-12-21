@@ -84,9 +84,14 @@ pub(super) fn probe_baseline(cfg: &Config, runner: &mut dyn Runner) -> Result<Op
         cap_secs = format!("{:.1}", cap.as_secs_f64()),
         "sizing per-mutant timeouts: running the unmutated suite (capped, --no-verify-baseline)"
     );
-    runner.set_baseline_timeout(cap);
+    let set = |runner: &mut dyn Runner, t| {
+        if let Some(l) = runner.limits_mut() {
+            l.baseline_timeout = t;
+        }
+    };
+    set(runner, cap);
     let status = runner.baseline()?;
-    runner.set_baseline_timeout(Duration::from_secs(cfg.exec.baseline_timeout_secs));
+    set(runner, Duration::from_secs(cfg.exec.baseline_timeout_secs));
     Ok(match status {
         runner::BaselineStatus::Passed { wall } => Some(wall),
         runner::BaselineStatus::TimedOut { .. } => {
@@ -291,11 +296,11 @@ mod tests {
     }
 
     /// Runner that answers its baseline with `status` and records the
-    /// baseline timeouts it was given.
+    /// baseline timeout it ran under.
     struct ProbeRunner {
         status: fn() -> runner::BaselineStatus,
-        timeouts: Vec<Duration>,
-        ran: bool,
+        limits: runner::RunLimits,
+        ran_under: std::sync::Mutex<Option<Duration>>,
     }
 
     impl Runner for ProbeRunner {
@@ -303,11 +308,11 @@ mod tests {
             unreachable!()
         }
         fn baseline(&self) -> Result<runner::BaselineStatus> {
+            *self.ran_under.lock().unwrap() = Some(self.limits.baseline_timeout);
             Ok((self.status)())
         }
-        fn set_baseline_timeout(&mut self, t: Duration) {
-            self.timeouts.push(t);
-            self.ran = true;
+        fn limits_mut(&mut self) -> Option<&mut runner::RunLimits> {
+            Some(&mut self.limits)
         }
     }
 
@@ -322,8 +327,8 @@ mod tests {
         let probe = |cfg: &Config, status: fn() -> runner::BaselineStatus| {
             let mut r = ProbeRunner {
                 status,
-                timeouts: Vec::new(),
-                ran: false,
+                limits: runner::RunLimits::default(),
+                ran_under: std::sync::Mutex::new(None),
             };
             let got = preflight_baseline(cfg, &mut r, &ms).unwrap();
             (got, r)
@@ -338,13 +343,12 @@ mod tests {
             "green probe sizes the budget"
         );
         // (30 − 5) / 3 ≈ 8.3 s, then restored for anything after it.
-        assert_eq!(r.timeouts.len(), 2);
+        let capped = r.ran_under.lock().unwrap().expect("probe ran the baseline");
         assert!(
-            (r.timeouts[0].as_secs_f64() - 25.0 / 3.0).abs() < 1e-9,
-            "{:?}",
-            r.timeouts
+            (capped.as_secs_f64() - 25.0 / 3.0).abs() < 1e-9,
+            "{capped:?}"
         );
-        assert_eq!(r.timeouts[1], Duration::from_secs(300));
+        assert_eq!(r.limits.baseline_timeout, Duration::from_secs(300));
 
         let slow = || runner::BaselineStatus::TimedOut {
             output: "killed".into(),
@@ -368,7 +372,7 @@ mod tests {
             let mut c = cfg.clone();
             tweak(&mut c);
             let (got, r) = probe(&c, green);
-            assert_eq!((got, r.ran), (None, false));
+            assert_eq!((got, *r.ran_under.lock().unwrap()), (None, None));
         }
     }
 

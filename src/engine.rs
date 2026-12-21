@@ -443,7 +443,9 @@ fn prepare(cfg: &Config, mutants: &[Arc<Mutant>]) -> Result<RunState> {
                 tests = ids.len(),
                 "baseline runs only the tests covering the selected mutants"
             );
-            runner.set_baseline_ids(ids);
+            if let Some(l) = runner.limits_mut() {
+                l.baseline_ids = Some(ids);
+            }
         }
         preflight_baseline(cfg, runner.as_mut(), mutants)?
     };
@@ -478,7 +480,9 @@ fn prepare(cfg: &Config, mutants: &[Arc<Mutant>]) -> Result<RunState> {
             cap_mib = bytes >> 20,
             "per-mutant memory cap (--max-memory)"
         );
-        runner.set_memory_cap(bytes);
+        if let Some(l) = runner.limits_mut() {
+            l.mem_cap = Some(bytes);
+        }
     }
     let baseline_wall =
         own_baseline.or_else(|| cfg.exec.baseline_secs.map(Duration::from_secs_f64));
@@ -486,7 +490,9 @@ fn prepare(cfg: &Config, mutants: &[Arc<Mutant>]) -> Result<RunState> {
     // the configured `timeout_secs` + factor: the budget moves a little every
     // run and would otherwise miss the cache every time.
     if let Some(secs) = budgeted_timeout_secs(cfg, baseline_wall) {
-        runner.set_timeout(Duration::from_secs(secs));
+        if let Some(l) = runner.limits_mut() {
+            l.timeout = Duration::from_secs(secs);
+        }
     }
     runner.prepare(&to_run)?;
     let equiv = if cfg.equiv_detect {

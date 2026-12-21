@@ -71,22 +71,12 @@ pub trait Runner: Send + Sync {
         None
     }
 
-    /// Replace the per-mutant timeout, for the `--timeout-factor` budget sized
-    /// after the baseline. Default no-op, for test doubles that never time out.
-    fn set_timeout(&mut self, _timeout: Duration) {}
-
-    /// Cap each mutant's memory at `bytes` (see [`memory`]), sized after the
-    /// baseline so the baseline itself runs uncapped. Default no-op.
-    fn set_memory_cap(&mut self, _bytes: u64) {}
-
-    /// Replace the [`baseline`](Self::baseline) run's timeout, for the capped
-    /// sizing probe under `--no-verify-baseline`. Default no-op.
-    fn set_baseline_timeout(&mut self, _timeout: Duration) {}
-
-    /// Run the [`baseline`](Self::baseline) on only these coverage node ids:
-    /// the tests covering a `--mutant`/`--status` selection. Default no-op:
-    /// a runner that can't select tests keeps the whole-suite baseline.
-    fn set_baseline_ids(&mut self, _ids: Vec<String>) {}
+    /// The limits the engine sizes after [`build`] (see [`RunLimits`]).
+    /// Default `None`, for test doubles that never time out or select tests:
+    /// the engine's limits are then ignored.
+    fn limits_mut(&mut self) -> Option<&mut RunLimits> {
+        None
+    }
 
     /// Drain the kills learned this run (which test killed which
     /// `(file, operator)`), for the engine to fold into the smart-ordering
@@ -133,6 +123,25 @@ pub trait Runner: Send + Sync {
     ) -> Result<Option<MutantOutcome>> {
         Ok(None)
     }
+}
+
+/// Limits a runner applies, built from the config and resized by the engine
+/// between [`build`] and the run: the baseline's in two phases (before it
+/// runs), the mutants' after it (they derive from its wall time and RSS).
+#[derive(Clone, Debug, Default)]
+pub struct RunLimits {
+    /// Per-mutant timeout; the `--timeout-factor` budget replaces it.
+    pub timeout: Duration,
+    /// Per-mutant memory cap in bytes (see [`memory`]), sized after the
+    /// baseline so the baseline itself runs uncapped.
+    pub mem_cap: Option<u64>,
+    /// The [`Runner::baseline`] run's timeout; the capped sizing probe under
+    /// `--no-verify-baseline` lowers it for one run.
+    pub baseline_timeout: Duration,
+    /// Run the baseline on only these coverage node ids: the tests covering a
+    /// `--mutant`/`--status` selection. `None` → the whole suite. A runner
+    /// that can't select tests (unittest) ignores it.
+    pub baseline_ids: Option<Vec<String>>,
 }
 
 /// What a baseline run's pytest deselected, and the tests it ran, by

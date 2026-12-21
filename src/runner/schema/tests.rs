@@ -4,6 +4,7 @@ use super::*;
 use crate::runner::pytest::PytestRunner;
 use crate::runner::pytest_result::RunResult;
 use crate::runner::unittest::UnittestRunner;
+use std::os::unix::process::ExitStatusExt;
 
 fn served(code: Option<i32>, error: Option<&str>) -> Served {
     Served {

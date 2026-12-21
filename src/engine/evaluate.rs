@@ -143,7 +143,13 @@ pub(super) fn evaluate_admitted(ctx: &EvalCtx, mutant: &Arc<Mutant>) -> MutantOu
                     outcome.clone(),
                     new_checked,
                     None,
-                    survivor_basis(ctx.scope_prefix, ctx.cfg, ctx.test_tree, mutant),
+                    survivor_basis(
+                        ctx.scope_prefix,
+                        ctx.cfg,
+                        ctx.test_tree,
+                        ctx.cov_identity,
+                        mutant,
+                    ),
                 );
             }
             return outcome;
@@ -154,7 +160,14 @@ pub(super) fn evaluate_admitted(ctx: &EvalCtx, mutant: &Arc<Mutant>) -> MutantOu
         // entry keeps its old `scope`, so the next run takes this path again
         // until the mutant is re-run.
         let killer_hit = lock_recover(ctx.cache).lookup_killer(&key, hash, |t| {
-            compute_killer_scope(ctx.scope_prefix, ctx.cfg, ctx.test_tree, mutant, t)
+            compute_killer_scope(
+                ctx.scope_prefix,
+                ctx.cfg,
+                ctx.test_tree,
+                ctx.cov_identity,
+                mutant,
+                t,
+            )
         });
         if let Some((outcome, killer)) = killer_hit {
             ctx.stats.killer_hits.fetch_add(1, Ordering::Relaxed);
@@ -208,13 +221,28 @@ pub(super) fn record(
 
     if let Some(hash) = identity_hash {
         let killer_scope = outcome.killer().and_then(|t| {
-            compute_killer_scope(ctx.scope_prefix, ctx.cfg, ctx.test_tree, mutant, t)
+            compute_killer_scope(
+                ctx.scope_prefix,
+                ctx.cfg,
+                ctx.test_tree,
+                ctx.cov_identity,
+                mutant,
+                t,
+            )
         });
         let basis = matches!(
             outcome,
             MutantOutcome::Survived { .. } | MutantOutcome::Equivalent { .. }
         )
-        .then(|| survivor_basis(ctx.scope_prefix, ctx.cfg, ctx.test_tree, mutant))
+        .then(|| {
+            survivor_basis(
+                ctx.scope_prefix,
+                ctx.cfg,
+                ctx.test_tree,
+                ctx.cov_identity,
+                mutant,
+            )
+        })
         .flatten();
         // A detector-on run classified any surviving mutant just above, so
         // the stored outcome is already post-equiv — mark it checked so warm

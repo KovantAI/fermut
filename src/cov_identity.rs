@@ -2,9 +2,9 @@
 //!
 //! A cached verdict holds while the code its tests run is unchanged. Coverage
 //! says which code that is: each covering test executed some top-level
-//! defs/classes, in any source file. A mutant's identity hash is the global
+//! defs and methods, in any source file. A mutant's identity hash is the global
 //! layer (import-time code of every source file) plus, per covering test, a
-//! digest of the defs/classes that test executed. Editing `foo` re-runs only
+//! digest of the defs and methods that test executed. Editing `foo` re-runs only
 //! the mutants whose tests ran `foo`, and an edit in another file reaches the
 //! mutants whose tests call into it — which neither `file` nor `scope` mode
 //! sees.
@@ -63,7 +63,7 @@ impl CovIdentity {
         }
 
         let mut globals = Sha256::new();
-        globals.update(b"cov-globals:v2\n");
+        globals.update(b"cov-globals:v3\n");
         // Functions that ran at import (`app = create_app()`): credited to a
         // collect context, not to the tests that use what they built.
         let mut import_time: BTreeSet<(usize, usize)> = BTreeSet::new();
@@ -88,7 +88,7 @@ impl CovIdentity {
                 };
                 for id in ids {
                     ran.entry(id.as_str()).or_default().insert((i, s));
-                    if !id.contains("::") && !layout.scopes[s].class {
+                    if !id.contains("::") {
                         import_time.insert((i, s));
                     }
                 }
@@ -120,6 +120,19 @@ impl CovIdentity {
             globals: hex::encode(globals.finalize()),
             tests,
         }
+    }
+
+    /// Digest of what one test runs: the global layer plus the scopes it
+    /// executed. While this and the test's own source are unchanged, the test
+    /// passes or fails against a mutant as it did before, whatever else in the
+    /// source moved: a cached kill by it holds, and a survivor needn't re-run it.
+    pub fn test_digest(&self, test: &str) -> String {
+        let mut h = Sha256::new();
+        h.update(b"cov-killer:v1\n");
+        h.update(self.globals.as_bytes());
+        h.update(b"\n");
+        h.update(self.tests.get(test).map_or("", String::as_str).as_bytes());
+        hex::encode(h.finalize())
     }
 
     /// Identity hash for `mutant`, or `None` when coverage doesn't reach it
@@ -235,6 +248,72 @@ mod tests {
         assert_eq!(cov_hashes(&reformatted, UTIL), all);
         let helper = format!("{MOD}def unused():\n    return 0\n");
         assert_eq!(cov_hashes(&helper, UTIL), all);
+    }
+
+    /// `test_digest` of test_a (runs `bar` + `util.helper`) and test_b
+    /// (runs `foo`), with `cov_hashes`' coverage.
+    fn test_digests(module: &str, util: &str) -> [String; 2] {
+        let tmp = tempfile::tempdir().unwrap();
+        let py = tmp.path().join("mod.py");
+        std::fs::write(&py, module).unwrap();
+        std::fs::write(tmp.path().join("util.py"), util).unwrap();
+        let cov_path = tmp.path().join("coverage.json");
+        std::fs::write(
+            &cov_path,
+            r#"{"files": {
+            "mod.py": {"contexts": {
+                "1": ["tests/t.py|collect"], "4": ["tests/t.py|collect"],
+                "3": ["tests/t.py::test_a|run"], "5": ["tests/t.py::test_b|run"]}},
+            "util.py": {"contexts": {"2": ["tests/t.py::test_a|run"]}}}}"#,
+        )
+        .unwrap();
+        let cov = CoverageContexts::from_json(&cov_path, tmp.path(), tmp.path()).unwrap();
+        let id = CovIdentity::build(&cov, &tmp.path().join("tests"), [py.as_path()]);
+        ["tests/t.py::test_a", "tests/t.py::test_b"].map(|t| id.test_digest(t))
+    }
+
+    #[test]
+    fn test_digest_tracks_only_the_killers_own_code() {
+        let [a, b] = test_digests(MOD, UTIL);
+        assert_ne!(a, b);
+        // foo's body: only test_b ran it.
+        let [a2, b2] = test_digests(&MOD.replace("x * 2", "x * 3"), UTIL);
+        assert_eq!(a, a2);
+        assert_ne!(b, b2);
+        // util.helper: only test_a ran it.
+        let [a3, b3] = test_digests(MOD, &UTIL.replace('3', "4"));
+        assert_ne!(a, a3);
+        assert_eq!(b, b3);
+        // Import-time code reaches every killer.
+        let [a4, b4] = test_digests(MOD, &format!("LIMIT = 1\n{UTIL}"));
+        assert_ne!(a, a4);
+        assert_ne!(b, b4);
+    }
+
+    /// Mutants on line 4 (`Api.one`, run by test_a) and line 6 (`Api.two`,
+    /// run by test_b) of `module`.
+    fn method_hashes(module: &str) -> [String; 2] {
+        let files = r#""mod.py": {"contexts": {
+            "4": ["tests/t.py::test_a|run"], "6": ["tests/t.py::test_b|run"]}}"#;
+        hashes(module, "", files, [4, 6])
+    }
+
+    const METHODS: &str = "class Api:\n    LIMIT = 1\n    def one(self):\n        return 1\n    def two(self):\n        return 2\n";
+
+    #[test]
+    fn a_method_edit_reaches_only_that_methods_tests() {
+        let [one, two] = method_hashes(METHODS);
+        let [one2, two2] = method_hashes(&METHODS.replace("return 2", "return 3"));
+        assert_eq!(one, one2);
+        assert_ne!(two, two2);
+        // The class header (bases) reaches every method.
+        let [one3, two3] = method_hashes(&METHODS.replace("class Api:", "class Api(Base):"));
+        assert_ne!(one, one3);
+        assert_ne!(two, two3);
+        // A class field is import-time code: everything.
+        let [one4, two4] = method_hashes(&METHODS.replace("LIMIT = 1", "LIMIT = 2"));
+        assert_ne!(one, one4);
+        assert_ne!(two, two4);
     }
 
     /// Line 9 (`bar`, run by test_a) of `module`, where import ran lines 2 (a

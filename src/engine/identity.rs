@@ -11,7 +11,7 @@ use tracing::warn;
 
 use super::evaluate::{record, remap_cached_outcome, EvalCtx};
 use crate::ast_hash::ScopeMap;
-use crate::cache::SurvivorBasis;
+use crate::cache::{SurvivorBasis, COV_KILLER_TAG};
 use crate::config::{CacheScope, Config, MemoryCap, RunnerKind};
 use crate::cov_identity::CovIdentity;
 use crate::mutator::Mutant;
@@ -62,10 +62,15 @@ pub(super) fn deselection_key(cfg: &Config, scope_prefix: &str, test_tree: &Test
 /// [`SurvivorBasis`]), when they are known precisely: coverage contexts name
 /// them and every one's file can be fingerprinted (the same conditions as
 /// [`scoped_test_fingerprint`]). `None` otherwise — no delta then.
+///
+/// With a coverage identity (`cov`) it also records the source each test ran
+/// ([`SurvivorBasis::sources`]), so a later source edit re-runs only the tests
+/// that run the edited code.
 pub(super) fn survivor_basis(
     prefix: &str,
     cfg: &Config,
     tree: &TestTree,
+    cov_id: Option<&CovIdentity>,
     mutant: &Mutant,
 ) -> Option<SurvivorBasis> {
     let cov = cfg.coverage.contexts.as_ref()?;
@@ -84,10 +89,18 @@ pub(super) fn survivor_basis(
             files.insert(unit.to_string(), fp);
         }
     }
+    let sources = cov_id
+        .map(|c| {
+            ids.iter()
+                .map(|id| (id.clone(), c.test_digest(id)))
+                .collect()
+        })
+        .unwrap_or_default();
     Some(SurvivorBasis {
         prefix: prefix.to_string(),
         tests: ids.iter().cloned().collect(),
         files,
+        sources,
     })
 }
 
@@ -116,7 +129,13 @@ pub(super) fn survivor_delta(
         return None;
     }
     let (cached, checked, old) = lock_recover(ctx.cache).lookup_survivor(key, hash)?;
-    let current = survivor_basis(ctx.scope_prefix, ctx.cfg, ctx.test_tree, mutant)?;
+    let current = survivor_basis(
+        ctx.scope_prefix,
+        ctx.cfg,
+        ctx.test_tree,
+        ctx.cov_identity,
+        mutant,
+    )?;
     if current.prefix != old.prefix {
         return None;
     }
@@ -394,10 +413,17 @@ pub(super) fn compute_mutant_scope(
 /// `killer` no longer covers the mutant (deleted, renamed, or a refreshed
 /// coverage DB that doesn't reach the line) or its file can't be fingerprinted
 /// precisely (see [`scoped_test_fingerprint`]).
+///
+/// With a coverage identity (`cov`), the scope also folds in the killer's own
+/// source digest ([`CovIdentity::test_digest`]) and is tagged
+/// [`COV_KILLER_TAG`]: the kill then holds across source edits the killer
+/// never runs, so [`Cache::lookup_killer`](crate::cache::Cache::lookup_killer)
+/// skips the whole-identity hash check for it.
 pub(super) fn compute_killer_scope(
     prefix: &str,
     cfg: &Config,
     tree: &TestTree,
+    cov: Option<&CovIdentity>,
     mutant: &Mutant,
     killer: &str,
 ) -> Option<String> {
@@ -414,11 +440,19 @@ pub(super) fn compute_killer_scope(
     let mut h = Sha256::new();
     h.update(prefix.as_bytes());
     // v2: the fingerprint narrows the killer's file to the killer's test.
-    h.update(b"|killer:v2=");
+    // v3: a coverage identity adds the killer's own source digest.
+    h.update(b"|killer:v3=");
     h.update(killer.as_bytes());
     h.update(b"|tests:scoped=");
     h.update(fp.as_bytes());
-    Some(hex::encode(h.finalize()))
+    match cov {
+        Some(cov) => {
+            h.update(b"|cov=");
+            h.update(cov.test_digest(killer).as_bytes());
+            Some(format!("{COV_KILLER_TAG}{}", hex::encode(h.finalize())))
+        }
+        None => Some(hex::encode(h.finalize())),
+    }
 }
 
 /// Fingerprint of only the test files behind `ids`, or `None` when the set of

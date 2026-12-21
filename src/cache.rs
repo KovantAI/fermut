@@ -36,6 +36,8 @@
 //! misses — typically because some *other* covering test file was edited —
 //! the entry is still served if the source hash matches, `T` still covers the
 //! mutant, and `T`'s current killer scope is unchanged ([`Cache::lookup_killer`]).
+//! In `coverage` cache mode the killer scope also digests the source `T` runs,
+//! so the source-hash match is dropped: an edit `T` never runs can't un-kill.
 //! An edit to a test that didn't kill the mutant can't un-kill it. Survived,
 //! timed-out, and equivalent verdicts never take this path. The engine audits a
 //! sample of killer hits each run to catch flaky or order-dependent kills.
@@ -247,18 +249,27 @@ pub struct SurvivorBasis {
     /// chain and the shared support files. Older entries key whole files;
     /// those lookups miss, so every test counts as changed once.
     pub files: BTreeMap<String, String>,
+    /// Covering node id → digest of the source it ran
+    /// ([`CovIdentity::test_digest`](crate::cov_identity::CovIdentity::test_digest)),
+    /// in `coverage` cache mode. When present, a source edit re-runs only the
+    /// tests whose digest changed, instead of the whole mutant.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub sources: BTreeMap<String, String>,
 }
 
 impl SurvivorBasis {
     /// The tests in `self` (the current basis) that `old` didn't vouch for:
-    /// new to the covering set, or in a unit whose fingerprint changed.
+    /// new to the covering set, in a unit whose fingerprint changed, or
+    /// running source that changed.
     #[must_use]
     pub fn delta_from(&self, old: &SurvivorBasis) -> Vec<String> {
         self.tests
             .iter()
             .filter(|t| {
                 let unit = test_unit(t);
-                !old.tests.contains(*t) || old.files.get(unit) != self.files.get(unit)
+                !old.tests.contains(*t)
+                    || old.files.get(unit) != self.files.get(unit)
+                    || old.sources.get(*t) != self.sources.get(*t)
             })
             .cloned()
             .collect()
@@ -278,6 +289,10 @@ pub fn test_file(node_id: &str) -> &str {
 pub fn test_unit(node_id: &str) -> &str {
     node_id.find('[').map_or(node_id, |at| &node_id[..at])
 }
+
+/// Prefix of a killer scope built on a coverage identity: it fingerprints the
+/// source the killer runs, so [`Cache::lookup_killer`] needs no source-hash match.
+pub(crate) const COV_KILLER_TAG: &str = "cov:";
 
 #[derive(Debug, Serialize, Deserialize)]
 pub(crate) struct CacheEntry {
@@ -627,7 +642,8 @@ impl Cache {
 
     /// Killer-keyed fallback for a [`lookup_entry`](Self::lookup_entry) miss.
     /// Serves the cached outcome when it is `Killed` by a known test `T`, the
-    /// source hash still matches, and `current_killer_scope(T)` — which the
+    /// source hash still matches (not needed for a [`COV_KILLER_TAG`] scope,
+    /// which fingerprints the source `T` runs), and `current_killer_scope(T)` — which the
     /// caller returns as `None` when `T` no longer covers the mutant or its
     /// scope can't be computed — equals the stored killer scope. Returns the
     /// outcome and `T`.
@@ -638,10 +654,12 @@ impl Cache {
         current_killer_scope: impl FnOnce(&str) -> Option<String>,
     ) -> Option<(MutantOutcome, String)> {
         let entry = self.entries.get(mutant_id)?;
-        if entry.file_hash != file_hash {
+        let stored = entry.killer_scope.as_deref()?;
+        // A coverage-based killer scope already covers the source the killer
+        // runs (mutant's scope included), so an edit elsewhere can't un-kill it.
+        if entry.file_hash != file_hash && !stored.starts_with(COV_KILLER_TAG) {
             return None;
         }
-        let stored = entry.killer_scope.as_deref()?;
         let killer = entry.outcome.killer()?;
         let current = current_killer_scope(killer)?;
         (current == stored).then(|| (entry.outcome.clone(), killer.to_string()))
@@ -650,22 +668,25 @@ impl Cache {
     /// Survivor-delta fallback for a [`lookup_entry`](Self::lookup_entry) miss:
     /// the cached outcome, its `equiv_checked` flag and its basis, when the
     /// entry is a `Survived`/`Equivalent` verdict with a basis and the source
-    /// hash still matches. The caller compares bases and runs the delta.
+    /// hash still matches (not needed when the basis records each test's
+    /// `sources`: a source edit then shows up as changed tests). The caller
+    /// compares bases and runs the delta.
     pub fn lookup_survivor(
         &self,
         mutant_id: &str,
         file_hash: &str,
     ) -> Option<(MutantOutcome, bool, SurvivorBasis)> {
         let entry = self.entries.get(mutant_id)?;
-        if entry.file_hash != file_hash
-            || !matches!(
-                entry.outcome,
-                MutantOutcome::Survived { .. } | MutantOutcome::Equivalent { .. }
-            )
-        {
+        if !matches!(
+            entry.outcome,
+            MutantOutcome::Survived { .. } | MutantOutcome::Equivalent { .. }
+        ) {
             return None;
         }
         let basis = entry.basis.clone()?;
+        if entry.file_hash != file_hash && basis.sources.is_empty() {
+            return None;
+        }
         Some((entry.outcome.clone(), entry.equiv_checked, basis))
     }
 

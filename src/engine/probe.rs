@@ -210,7 +210,7 @@ fn classify(
         );
     }
     if let Some((_, killer)) = cache.lookup_killer(&key, &hash, |t| {
-        compute_killer_scope(prefix, cfg, tree, m, t)
+        compute_killer_scope(prefix, cfg, tree, files.cov.as_ref(), m, t)
     }) {
         return probe(
             Lookup::KillerHit,
@@ -218,7 +218,7 @@ fn classify(
             format!("other covering tests changed, but its killer {killer} didn't"),
         );
     }
-    let current = survivor_basis(prefix, cfg, tree, m);
+    let current = survivor_basis(prefix, cfg, tree, files.cov.as_ref(), m);
     if cfg.record_kill_sets.is_none() {
         if let (Some((_, _, old)), Some(cur)) = (cache.lookup_survivor(&key, &hash), &current) {
             if cur.prefix == old.prefix {
@@ -270,7 +270,7 @@ fn classify(
         return probe(Lookup::Miss, "tests_changed", detail);
     }
     if let (Some(_), Some(killer)) = (&e.killer_scope, e.outcome.killer()) {
-        let detail = match compute_killer_scope(prefix, cfg, tree, m, killer) {
+        let detail = match compute_killer_scope(prefix, cfg, tree, files.cov.as_ref(), m, killer) {
             None => format!("its killer {killer} no longer covers it"),
             Some(_) => format!("its killer {killer} changed, or the {shape}"),
         };
@@ -360,7 +360,7 @@ mod tests {
         let m = all.iter().find(|m| m.line == 1).unwrap();
         let key = m.relative_key(&files.root);
         let hash = mutant_identity_hash(&cfg, m, &files.hashes, &files.scope_maps, None).unwrap();
-        let basis = survivor_basis(&prefix, &cfg, &tree, m).unwrap();
+        let basis = survivor_basis(&prefix, &cfg, &tree, None, m).unwrap();
         let one = |hash: &str, outcome, killer_scope, basis| {
             let mut c = Cache::default();
             c.insert_checked(
@@ -484,7 +484,7 @@ mod tests {
         let mut put = |m: &Arc<Mutant>, h: String, scope: &str, outcome, killer_scope, basis| {
             cache.insert_checked(key(m), h, scope.into(), outcome, false, killer_scope, basis);
         };
-        let basis = survivor_basis(&prefix, &cfg, &tree, l1[2]).unwrap();
+        let basis = survivor_basis(&prefix, &cfg, &tree, None, l1[2]).unwrap();
         let mut edited = basis.clone();
         edited.files.values_mut().for_each(|fp| *fp = "old".into());
         let mut other_shape = basis.clone();
@@ -498,7 +498,7 @@ mod tests {
             None,
             None,
         );
-        let ks = compute_killer_scope(&prefix, &cfg, &tree, l1[1], test_a);
+        let ks = compute_killer_scope(&prefix, &cfg, &tree, None, l1[1], test_a);
         put(l1[1], hash(l1[1]), "stale", killed(l1[1], test_a), ks, None);
         put(
             l1[2],
@@ -541,7 +541,7 @@ mod tests {
             None,
         );
         // Same basis as now: only removals, nothing to re-run.
-        let same = survivor_basis(&prefix, &cfg, &tree, l1[6]);
+        let same = survivor_basis(&prefix, &cfg, &tree, None, l1[6]);
         put(
             l1[6],
             hash(l1[6]),

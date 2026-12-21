@@ -89,20 +89,37 @@ impl EmbeddedPool {
     /// hand it to `f`. Selects a slot by rayon worker index when
     /// called from inside a rayon pool; otherwise picks slot 0 (which
     /// just means non-rayon calls serialize through one checker).
-    fn with<R>(&self, f: impl FnOnce(&mut EmbeddedTyChecker) -> Result<R>) -> Result<R> {
+    ///
+    /// `f` runs on a plain scoped thread, not the calling worker. ty
+    /// parallelises internally with rayon; on a fermut worker that work would
+    /// land in fermut's pool, and while waiting for it the worker would steal
+    /// another mutant's precheck, re-enter this slot and deadlock on the lock
+    /// it already holds. Off-pool, ty's work goes to rayon's global pool and
+    /// the worker just blocks.
+    fn with<R: Send>(
+        &self,
+        f: impl FnOnce(&mut EmbeddedTyChecker) -> Result<R> + Send,
+    ) -> Result<R> {
         let idx = rayon::current_thread_index().unwrap_or(0) % self.slots.len();
-        let mut guard = self.slots[idx]
-            .lock()
-            .map_err(|_| anyhow!("embedded ty slot mutex poisoned"))?;
-        if guard.is_none() {
-            *guard = Some(EmbeddedTyChecker::new(&self.project_path).with_context(|| {
-                format!(
-                    "lazily building embedded ty checker for slot {idx} at {}",
-                    self.project_path.display()
-                )
-            })?);
-        }
-        f(guard.as_mut().expect("slot was just populated"))
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                let mut guard = self.slots[idx]
+                    .lock()
+                    .map_err(|_| anyhow!("embedded ty slot mutex poisoned"))?;
+                if guard.is_none() {
+                    *guard =
+                        Some(EmbeddedTyChecker::new(&self.project_path).with_context(|| {
+                            format!(
+                                "lazily building embedded ty checker for slot {idx} at {}",
+                                self.project_path.display()
+                            )
+                        })?);
+                }
+                f(guard.as_mut().expect("slot was just populated"))
+            })
+            .join()
+            .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+        })
     }
 }
 
@@ -886,5 +903,26 @@ mod tests {
         pool.slots[0] = Mutex::new(None);
         let err = pool.with(|_| Ok(())).unwrap_err().to_string();
         assert!(err.contains("lazily building"), "{err}");
+    }
+
+    /// ty parallelises with rayon. Run on a fermut worker, that work would land
+    /// in fermut's pool, whose waiting worker could steal another precheck and
+    /// deadlock on its own slot. The checker must run off-pool.
+    #[cfg(feature = "embedded-ty")]
+    #[test]
+    fn checker_runs_off_the_callers_rayon_pool() {
+        if env_disables_embedded() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("m.py"), "x = 1\n").unwrap();
+        let seed = EmbeddedTyChecker::new(dir.path()).unwrap();
+        let pool = EmbeddedPool::new(dir.path().to_path_buf(), 1, seed);
+        let workers = rayon::ThreadPoolBuilder::new()
+            .num_threads(1)
+            .build()
+            .unwrap();
+        let inside = workers.install(|| pool.with(|_| Ok(rayon::current_thread_index())));
+        assert_eq!(inside.unwrap(), None);
     }
 }

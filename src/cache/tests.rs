@@ -521,6 +521,7 @@ fn basis(tests: &[(&str, &str)]) -> SurvivorBasis {
             .iter()
             .map(|(t, fp)| (test_unit(t).to_string(), (*fp).to_string()))
             .collect(),
+        sources: BTreeMap::new(),
     }
 }
 
@@ -539,6 +540,45 @@ fn delta_is_new_tests_and_tests_in_changed_units() {
     // a.py::y was removed: not in the delta.
     assert_eq!(now.delta_from(&old), vec!["b.py::z", "c.py::w"]);
     assert!(old.delta_from(&old).is_empty());
+}
+
+#[test]
+fn delta_includes_tests_whose_source_changed() {
+    let with = |a: &str, b: &str| {
+        let mut x = basis(&[("a.py::x", "1"), ("a.py::y", "1")]);
+        x.sources = [("a.py::x".into(), a.into()), ("a.py::y".into(), b.into())].into();
+        x
+    };
+    assert_eq!(
+        with("s1", "s2").delta_from(&with("s1", "s1")),
+        vec!["a.py::y"]
+    );
+    assert!(with("s1", "s1").delta_from(&with("s1", "s1")).is_empty());
+    // No sources recorded before: every test counts as changed once.
+    let old = basis(&[("a.py::x", "1"), ("a.py::y", "1")]);
+    assert_eq!(with("s1", "s1").delta_from(&old).len(), 2);
+}
+
+#[test]
+fn survivor_with_sources_is_served_across_a_source_edit() {
+    let mut b = basis(&[("a.py::x", "1")]);
+    let mut c = Cache::default();
+    let put = |c: &mut Cache, b: &SurvivorBasis| {
+        c.insert_checked(
+            "s".into(),
+            "h".into(),
+            "sc".into(),
+            MutantOutcome::survived(make_mutant("s")),
+            false,
+            None,
+            Some(b.clone()),
+        );
+    };
+    put(&mut c, &b);
+    assert!(c.lookup_survivor("s", "other").is_none(), "no sources");
+    b.sources = [("a.py::x".into(), "s1".into())].into();
+    put(&mut c, &b);
+    assert_eq!(c.lookup_survivor("s", "other").map(|(_, _, b)| b), Some(b));
 }
 
 #[test]
@@ -887,6 +927,21 @@ fn lookup_killer_misses_on_changed_scope_hash_or_uncovered_killer() {
     assert!(c.lookup_killer("id-1", "hashA", |_| None).is_none());
     assert!(c
         .lookup_killer("nope", "hashA", |_| Some("ks-1".into()))
+        .is_none());
+}
+
+#[test]
+fn lookup_killer_with_coverage_scope_ignores_the_identity_hash() {
+    let mut c = Cache::default();
+    let ks = format!("{COV_KILLER_TAG}ks-1");
+    insert_killer(&mut c, &ks);
+    // Source edited elsewhere: the identity hash moved, the killer's didn't.
+    assert!(c
+        .lookup_killer("id-1", "hashB", |_| Some(ks.clone()))
+        .is_some());
+    let other = format!("{COV_KILLER_TAG}ks-2");
+    assert!(c
+        .lookup_killer("id-1", "hashB", |_| Some(other.clone()))
         .is_none());
 }
 

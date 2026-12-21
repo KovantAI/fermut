@@ -457,6 +457,68 @@ impl Report {
         });
         v
     }
+
+    /// Resolve a selector to exactly one outcome: a 1-based index, the full
+    /// `mutant.id` or key (absolute or relative, see [`crate::mutator::Mutant::relative_key`]), or
+    /// any substring of either key or id, or of the printed `describe()` row (so the
+    /// `file:line@offset …` form shown in `run`/`show` works). A partial selector
+    /// like `file:line@offset` can match several mutants when one offset hosts
+    /// multiple operators — return an error listing the candidates rather than
+    /// silently picking the first (which may be a *killed* mutant, poisoning an
+    /// agent loop). An exact `id` match always wins and is never ambiguous.
+    pub(crate) fn find(&self, target: &str) -> Result<&MutantOutcome> {
+        let outcomes = &self.outcomes;
+        anyhow::ensure!(!target.is_empty(), "missing mutant selector (index or id)");
+        if let Ok(idx) = target.parse::<usize>() {
+            if idx >= 1 {
+                return outcomes
+                    .get(idx - 1)
+                    .ok_or_else(|| anyhow::anyhow!("no outcome at index {idx}"));
+            }
+        }
+        // Exact id or key wins outright — unique by construction, never ambiguous.
+        if let Some(o) = outcomes
+            .iter()
+            .find(|o| o.mutant().id == target || o.mutant().key == target)
+        {
+            return Ok(o);
+        }
+        // A relative key or id: the absolute one ends with a separator + it.
+        let ends = |s: &str| {
+            s.strip_suffix(target)
+                .is_some_and(|head| head.ends_with(['/', '\\']))
+        };
+        let suffixed: Vec<&MutantOutcome> = outcomes
+            .iter()
+            .filter(|o| ends(&o.mutant().id) || ends(&o.mutant().key))
+            .collect();
+        if let [one] = suffixed.as_slice() {
+            return Ok(one);
+        }
+        let matches: Vec<&MutantOutcome> = outcomes
+            .iter()
+            .filter(|o| {
+                let m = o.mutant();
+                m.id.contains(target) || m.key.contains(target) || m.describe().contains(target)
+            })
+            .collect();
+        match matches.as_slice() {
+            [] => Err(anyhow::anyhow!("no mutant matches `{target}`")),
+            [one] => Ok(one),
+            many => {
+                let list = many
+                    .iter()
+                    .map(|o| format!("  {}  [{}]", o.mutant().id, o.status_label()))
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                Err(anyhow::anyhow!(
+                    "selector `{target}` is ambiguous — {} mutants match (e.g. multiple operators \
+                     at one offset):\n{list}\nPass the full mutant id or the outcome index.",
+                    many.len()
+                ))
+            }
+        }
+    }
 }
 
 #[cfg(test)]

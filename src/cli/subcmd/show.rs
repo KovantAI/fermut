@@ -101,7 +101,7 @@ pub(crate) fn show(report_path: &Path, target: Option<&str>, filter: &ListFilter
 // unnoticed; harmless, the splice only touches bytes the check just matched.
 pub(crate) fn apply(report_path: &Path, target: &str) -> Result<()> {
     let report = crate::report::load(report_path)?;
-    let m = locate_outcome(&report, target)?.mutant();
+    let m = report.find(target)?.mutant();
     let source = std::fs::read_to_string(&m.file)
         .with_context(|| format!("reading {}", m.file.display()))?;
     let (start, end) = (usize::from(m.range.start()), usize::from(m.range.end()));
@@ -221,7 +221,7 @@ fn print_list(report: &Report, filter: &ListFilter, out: &mut impl Write) -> Res
 }
 
 fn print_detail(report: &Report, target: &str) -> Result<()> {
-    let outcome = locate_outcome(report, target)?;
+    let outcome = report.find(target)?;
     let m = outcome.mutant();
     println!("{}:{}", m.file.display(), m.line);
     println!("operator : {}", m.operator.name());
@@ -246,13 +246,6 @@ fn print_detail(report: &Report, target: &str) -> Result<()> {
         Err(e) => eprintln!("(could not regenerate diff: {e})"),
     }
     Ok(())
-}
-
-fn locate_outcome<'a>(report: &'a Report, target: &str) -> Result<&'a MutantOutcome> {
-    // Shared with `explain` — resolves index / full id / printed
-    // `file:line@offset` form, and errors (rather than silently picking the
-    // first) when a partial selector is ambiguous.
-    crate::cli::subcmd::explain::locate_outcome_impl(&report.outcomes, target)
 }
 
 #[derive(clap::Args, Debug)]

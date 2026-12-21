@@ -103,7 +103,7 @@ fn run_in(args: LedgerArgs, cwd: &Path) -> Result<()> {
     let entries = selectors
         .iter()
         .map(|sel| {
-            let o = crate::cli::subcmd::explain::locate_outcome_impl(&report.outcomes, sel)?;
+            let o = report.find(sel)?;
             anyhow::ensure!(
                 crate::ledger::ledgerable(o),
                 "{} is {}: only survived or errored mutants can be added",

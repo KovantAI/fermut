@@ -55,12 +55,12 @@ Add it to `Operator::all()` too. `from_name` (and so `--ops`,
 there. Then bump the expected total in the `all_covers_every_variant`
 test (currently 46).
 
-Three more `match` statements outside the mutator have no `_` arm, so
-the crate won't compile until each gets an arm for the new variant:
+Three more `match` statements have no `_` arm, so the crate won't
+compile until each gets an arm for the new variant:
 
-- `operator_hint` in `src/cli/subcmd/explain.rs`: the one-line testing
-  hint `fermut explain` prints.
-- `operator_slug` in `src/cli/subcmd/explain.rs`: the short slug used in
+- `operator_hint` in `src/mutator/operators.rs`: the one-line testing
+  hint `fermut explain` and `fermut next` print.
+- `operator_slug` in `src/mutator/operators.rs`: the short slug used in
   generated test names.
 - `ease` in `src/cli/subcmd/next.rs`: the kill-ease bucket `fermut next`
   ranks by.
@@ -152,7 +152,7 @@ test in `src/mutator/operators.rs` fails if `stable.md`'s table or a
 is the contract; people will set `--ops` against your new name.
 
 That's the entire flow for a table-driven operator: `operators.rs`,
-`visitor.rs`, the three `match` arms in `explain.rs` / `next.rs`, and
+`visitor.rs`, the three `match` arms in `operators.rs` / `next.rs`, and
 the docs table.
 
 ## Flavor 2: a bespoke operator
@@ -183,7 +183,7 @@ impl Operator {
 ```
 
 Also add it to `Operator::all()`, bump `all_covers_every_variant`, and
-add arms to `operator_hint` / `operator_slug` (`src/cli/subcmd/explain.rs`)
+add arms to `operator_hint` / `operator_slug` (`src/mutator/operators.rs`)
 and `ease` (`src/cli/subcmd/next.rs`).
 
 ### Step 2 — Implement the visitor handler

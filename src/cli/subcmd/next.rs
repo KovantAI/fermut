@@ -51,8 +51,8 @@ use std::path::{Path, PathBuf};
 use anyhow::Result;
 use serde::Serialize;
 
-use crate::cli::subcmd::explain::operator_hint;
 use crate::cli::Format;
+use crate::mutator::operators::operator_hint;
 use crate::mutator::{Mutant, Operator};
 use crate::report::fold::fold;
 use crate::report::{MutantOutcome, Report};

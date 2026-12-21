@@ -27,23 +27,8 @@ fn explain_args_conversion_is_pure_and_threads_project_root() {
     assert_eq!(opts.context_lines, 7, "context maps to context_lines");
     assert_eq!(opts.report, PathBuf::from("r.json"));
 }
-
-#[test]
-fn omitted_tests_defaults_to_existing_tests_dir() {
-    let tmp = tempfile::tempdir().unwrap();
-    assert_eq!(tests_or_default(None, tmp.path()), None, "no tests/ → None");
-    std::fs::create_dir(tmp.path().join("tests")).unwrap();
-    assert_eq!(
-        tests_or_default(None, tmp.path()),
-        Some(tmp.path().join("tests"))
-    );
-    let explicit = PathBuf::from("spec");
-    assert_eq!(
-        tests_or_default(Some(explicit.clone()), tmp.path()),
-        Some(explicit)
-    );
-}
 use crate::mutator::Operator;
+use crate::report::Report;
 use ruff_text_size::TextRange;
 use std::path::PathBuf;
 
@@ -175,15 +160,15 @@ fn locate_accepts_printed_offset_form() {
     let m = make_mutant(PathBuf::from("calc.py"), 14);
     let report = Report::new(vec![MutantOutcome::survived(m)]);
     assert!(
-        locate_outcome(&report, "@0").is_ok(),
+        report.find("@0").is_ok(),
         "bare @offset selector should match"
     );
     assert!(
-        locate_outcome(&report, "calc.py:14@0").is_ok(),
+        report.find("calc.py:14@0").is_ok(),
         "printed `file:line@offset` row should be a valid selector"
     );
     assert!(
-        locate_outcome(&report, "nope:9@99").is_err(),
+        report.find("nope:9@99").is_err(),
         "non-matching selector must miss"
     );
 }
@@ -206,7 +191,7 @@ fn ambiguous_selector_errors_instead_of_picking_first() {
         MutantOutcome::survived(survived.clone()),
     ]);
 
-    let err = locate_outcome(&report, "calc.py:14@216").unwrap_err();
+    let err = report.find("calc.py:14@216").unwrap_err();
     let msg = format!("{err}");
     assert!(msg.contains("ambiguous"), "got: {msg}");
     assert!(
@@ -215,7 +200,7 @@ fn ambiguous_selector_errors_instead_of_picking_first() {
     );
 
     // The full id still resolves to exactly the survivor.
-    let hit = locate_outcome(&report, &survived.id).unwrap();
+    let hit = report.find(&survived.id).unwrap();
     assert_eq!(hit.mutant().id, survived.id);
 }
 
@@ -233,46 +218,8 @@ fn key_selects_absolute_or_relative_to_the_project() {
         MutantOutcome::survived(m.clone()),
     ]);
     for sel in [m.key.as_str(), "src/calc.py::f@12:boundary-shift:<=-><"] {
-        assert_eq!(locate_outcome(&report, sel).unwrap().mutant().id, m.id);
+        assert_eq!(report.find(sel).unwrap().mutant().id, m.id);
     }
-}
-
-#[test]
-fn enclosing_symbol_finds_def() {
-    let src = "def outer():\n    pass\n\ndef target(x):\n    if x >= 0:\n        return x\n";
-    let path = write_tmp("encl_def.py", src);
-    let m = make_mutant(path, 5);
-    let sym = enclosing_symbol(&m).expect("found");
-    assert_eq!(sym.kind, "def");
-    assert_eq!(sym.name, "target");
-}
-
-#[test]
-fn enclosing_symbol_finds_class_when_no_def() {
-    let src = "class C:\n    x = 1\n    y = 2\n";
-    let path = write_tmp("encl_class.py", src);
-    let m = make_mutant(path, 3);
-    let sym = enclosing_symbol(&m).expect("found");
-    assert_eq!(sym.kind, "class");
-    assert_eq!(sym.name, "C");
-}
-
-#[test]
-fn enclosing_symbol_handles_async_def() {
-    let src = "async def fetch(u):\n    return await go(u)\n";
-    let path = write_tmp("encl_async.py", src);
-    let m = make_mutant(path, 2);
-    let sym = enclosing_symbol(&m).expect("found");
-    assert_eq!(sym.kind, "def");
-    assert_eq!(sym.name, "fetch");
-}
-
-#[test]
-fn enclosing_symbol_none_at_module_scope() {
-    let src = "x = 1\ny = 2\n";
-    let path = write_tmp("encl_module.py", src);
-    let m = make_mutant(path, 1);
-    assert!(enclosing_symbol(&m).is_none());
 }
 
 #[test]
@@ -323,26 +270,6 @@ fn grep_symbol_limit_zero_returns_empty_without_walking() {
     let hits = grep_symbol(&dir, "target", 0).unwrap();
     assert!(hits.is_empty());
     let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn operator_hint_covers_every_variant() {
-    for &op in Operator::all() {
-        assert!(!operator_hint(op).is_empty(), "missing hint for {op:?}");
-        assert!(!operator_slug(op).is_empty(), "missing slug for {op:?}");
-    }
-}
-
-#[test]
-fn source_snippet_marks_the_line_and_tolerates_bad_input() {
-    let path = write_tmp("snippet.py", "a\nb\nc\n");
-    let snip = render_source_snippet(&make_mutant(path.clone(), 2), 0);
-    assert_eq!(snip, "► b\n");
-    let snip = render_source_snippet(&make_mutant(path.clone(), 1), 5);
-    assert_eq!(snip, "► a\n  b\n  c\n");
-    assert_eq!(render_source_snippet(&make_mutant(path, 4), 1), "");
-    let missing = PathBuf::from("/nonexistent/snippet.py");
-    assert_eq!(render_source_snippet(&make_mutant(missing, 1), 1), "");
 }
 
 #[test]
@@ -548,7 +475,7 @@ fn explain_reports_skipped_filter_error_message_and_uncovered_line() {
     explain(explain_opts(report.clone(), "1", None, Format::Human)).unwrap();
     explain(explain_opts(report.clone(), "2", None, Format::Json)).unwrap();
     // Index past the end is a clear error, not a panic.
-    let err = locate_outcome(&crate::report::load(&report).unwrap(), "9").unwrap_err();
+    let err = crate::report::load(&report).unwrap().find("9").unwrap_err();
     assert!(err.to_string().contains("no outcome at index 9"), "{err}");
 }
 
@@ -559,16 +486,6 @@ fn line_past_eof_yields_empty_context_and_no_enclosing() {
     let ctx = build_source_context(&m, 2);
     assert!(ctx.lines.is_empty());
     assert!(enclosing_symbol(&m).is_none());
-}
-
-#[test]
-fn enclosing_symbol_skips_headers_without_an_identifier() {
-    // `def (`, `async def (`, `class :` have no name to extract; the scan
-    // walks past them to the real enclosing def.
-    let src = "def outer():\n  def (:\n   async def (:\n    class :\n     x = 1\n";
-    let path = write_tmp("encl_noident.py", src);
-    let sym = enclosing_symbol(&make_mutant(path, 5)).expect("found outer");
-    assert_eq!(sym.name, "outer");
 }
 
 #[test]

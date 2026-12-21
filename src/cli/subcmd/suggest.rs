@@ -33,7 +33,7 @@ use anyhow::{anyhow, Context, Result};
 use rayon::iter::{IndexedParallelIterator, IntoParallelIterator, ParallelIterator};
 use serde::Serialize;
 
-use super::explain::{enclosing_symbol, render_source_snippet, EnclosingSymbol, MutantSummary};
+use super::explain::MutantSummary;
 use crate::cli::Format;
 use crate::equiv::llm::{before_generation, ignore_marker, TriageSummary};
 use crate::llm::cache::{default_cache_path, LlmCache};
@@ -42,6 +42,7 @@ use crate::llm::prompt::{
     SampleTest,
 };
 use crate::llm::{complete_cached, ClientCell, LlmCallOpts, TriageMode, DEFAULT_MODEL};
+use crate::mutator::source::{enclosing_symbol, render_source_snippet, EnclosingSymbol};
 use crate::mutator::Mutant;
 use crate::report::{MutantOutcome, Report};
 use crate::util::search::{grep_symbol, DEFAULT_GREP_MATCH_LIMIT};
@@ -93,7 +94,7 @@ impl From<(SuggestArgs, PathBuf)> for SuggestOpts {
             apply,
             out,
             model,
-            tests: super::explain::tests_or_default(tests, &project_root),
+            tests: crate::cli::tests_or_default(tests, &project_root),
             context_lines: context,
             sample_count,
             no_cache,

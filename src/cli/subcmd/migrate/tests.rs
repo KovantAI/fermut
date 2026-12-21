@@ -1,3 +1,5 @@
+use super::cosmic_ray::translate_cosmic_ray_key;
+use super::mutmut::{find_mutmut_table, load_table_at, scan_mutmut_ci, translate_mutmut_key};
 use super::*;
 use tempfile::tempdir;
 
@@ -255,7 +257,7 @@ fn mutmut_mixed_1x_and_3x_block_merges_additively() {
     // same fermut output, and `runner` + `pytest_add_cli_args` must
     // compose into a single `pytest_args` list rather than clobber.
     let mut tx = Translation::default();
-    // Sorted iteration order matches what migrate.rs feeds in via
+    // Sorted iteration order matches what mutmut.rs feeds in via
     // BTreeMap. `pytest_add_cli_args` < `runner` alphabetically.
     translate_mutmut_key("paths_to_mutate", "\"src/\"", &mut tx);
     translate_mutmut_key("pytest_add_cli_args", "[\"-q\"]", &mut tx);
@@ -1090,4 +1092,54 @@ fn ini_continuation_lines_fold_into_value() {
         tbl.get("paths_to_mutate").map(String::as_str),
         Some(" src/, lib/")
     );
+}
+
+/// Bytes `read_to_string` rejects (not UTF-8) — a file that exists but
+/// can't be read as text.
+const NOT_UTF8: &[u8] = &[0xff, 0xfe, 0xfd];
+
+#[test]
+fn find_mutmut_table_surfaces_read_and_parse_errors() {
+    let tmp = tempdir().unwrap();
+    let pyproject = tmp.path().join("pyproject.toml");
+    fs::write(&pyproject, NOT_UTF8).unwrap();
+    let err = format!("{:#}", find_mutmut_table(tmp.path()).unwrap_err());
+    assert!(
+        err.contains("reading") && err.contains("pyproject.toml"),
+        "{err}"
+    );
+
+    fs::write(&pyproject, "[[[ not toml\n").unwrap();
+    let err = format!("{:#}", find_mutmut_table(tmp.path()).unwrap_err());
+    assert!(
+        err.contains("parsing") && err.contains("pyproject.toml"),
+        "{err}"
+    );
+
+    fs::remove_file(&pyproject).unwrap();
+    fs::write(tmp.path().join("setup.cfg"), NOT_UTF8).unwrap();
+    let err = format!("{:#}", find_mutmut_table(tmp.path()).unwrap_err());
+    assert!(
+        err.contains("reading") && err.contains("setup.cfg"),
+        "{err}"
+    );
+}
+
+#[test]
+fn translate_cosmic_ray_surfaces_read_and_parse_errors() {
+    let tmp = tempdir().unwrap();
+    let cfg = tmp.path().join("cr.toml");
+    fs::write(&cfg, NOT_UTF8).unwrap();
+    let err = format!(
+        "{:#}",
+        translate_cosmic_ray(tmp.path(), Some(&cfg)).unwrap_err()
+    );
+    assert!(err.contains("reading") && err.contains("cr.toml"), "{err}");
+
+    fs::write(&cfg, "[[[ not toml\n").unwrap();
+    let err = format!(
+        "{:#}",
+        translate_cosmic_ray(tmp.path(), Some(&cfg)).unwrap_err()
+    );
+    assert!(err.contains("parsing") && err.contains("cr.toml"), "{err}");
 }

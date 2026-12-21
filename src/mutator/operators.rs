@@ -308,10 +308,225 @@ pub const CONTAINER_TYPE_SWAPS: &[(&str, &str)] = &[
     ("frozenset", "set"),
 ];
 
+pub(crate) fn operator_hint(op: Operator) -> &'static str {
+    match op {
+        Operator::BoundaryShift => {
+            "boundary shift (`>=`↔`>`, `<=`↔`<`). Tests likely cover non-equal cases \
+             but miss the exact boundary value. Add a test where the input equals the bound."
+        }
+        Operator::CompareOpSwap => {
+            "comparison flipped. Tests likely assert truthiness, not the specific \
+             ordering. Add a case where the swapped comparator would yield a different result."
+        }
+        Operator::ArithOpSwap => {
+            "arithmetic op swapped. Tests likely assert a property (positive, non-empty) \
+             rather than the exact numeric result. Pin an exact value."
+        }
+        Operator::BoolOpSwap => {
+            "`and`↔`or` swap. Tests likely cover both-true and both-false; add a case \
+             where exactly one operand is true."
+        }
+        Operator::RelationalToEquality => {
+            "ordering compare replaced with `!=`/`==`. The tests never take the side of \
+             the bound the original rejects (or never hit the bound). Add a case on the \
+             other side of the comparison and assert the result."
+        }
+        Operator::CompareToConst | Operator::RegionRest => {
+            "comparison replaced with a constant. The tests only exercise one outcome \
+             of it. Add a case where the comparison goes the other way."
+        }
+        Operator::BoolOperandDrop => {
+            "`and`/`or` replaced with one operand. The dropped operand never decides \
+             the outcome in the tests. Add a case where only that operand changes the \
+             result."
+        }
+        Operator::BoolOpToConst => {
+            "`and`/`or` replaced with a constant. The tests never take the branch where \
+             the condition goes the other way. Add a case for it."
+        }
+        Operator::NotInsertion => {
+            "extra `not` survived. Tests likely don't check the negative path. Add a \
+             test that exercises the false branch."
+        }
+        Operator::ReturnValueToNone => {
+            "return value replaced with `None`. Tests likely call the function for \
+             side effects without asserting the return value."
+        }
+        Operator::AssignValueToNone => {
+            "assignment replaced with `None`. Tests likely never read this attribute/\
+             local in a way that would distinguish `None` from the real value."
+        }
+        Operator::ConstantReplace => {
+            "constant tweaked. Tests likely don't assert the exact constant; add an \
+             equality assertion against a known expected value."
+        }
+        Operator::NumberShift | Operator::NumberToZero | Operator::NumberToNeg => {
+            "numeric value mutated. Tests likely tolerate a range; assert on the exact \
+             expected value."
+        }
+        Operator::StringToEmpty | Operator::StringSentinel => {
+            "string replaced. Tests likely check truthiness only; assert the exact string."
+        }
+        Operator::BytesSentinel => {
+            "bytes replaced. Tests likely check length/truthiness; assert the exact bytes."
+        }
+        Operator::AugAssignSwap => {
+            "augmented assignment swapped (`+=`↔`-=`, ...). Tests likely don't observe \
+             the accumulator value over multiple iterations."
+        }
+        Operator::UnaryOpSwap => {
+            "unary op flipped (`-`↔`+`, `not`↔identity). Add a test with a non-zero \
+             input that distinguishes sign."
+        }
+        Operator::BreakContinueSwap => {
+            "`break`↔`continue` swap. Tests likely don't observe which iteration the \
+             loop exited on. Assert on the loop's side effects, not just the final state."
+        }
+        Operator::RemoveDecorator => {
+            "decorator removed (e.g. `@cache`, `@property`). Tests likely don't exercise \
+             the decorator's effect; add one that does."
+        }
+        Operator::DefaultArgToNone => {
+            "default arg replaced with `None`. Tests likely always pass the argument \
+             explicitly. Add a test that calls without it."
+        }
+        Operator::LambdaBodyToNone => {
+            "lambda body replaced with `None`. Tests likely don't invoke the lambda \
+             or don't assert its return value."
+        }
+        Operator::SliceBoundDrop | Operator::SliceStepMutate => {
+            "slice bounds/step mutated. Tests likely don't assert on slice contents at \
+             the boundary; add a case sensitive to off-by-one."
+        }
+        Operator::KeywordArgDrop => {
+            "keyword arg dropped. Tests likely pass this kwarg but don't assert on the \
+             behavior it controls."
+        }
+        Operator::DictItemDrop => {
+            "dict item dropped. Tests likely don't read this key; assert it is present \
+             with the expected value."
+        }
+        Operator::ArgToNone => {
+            "call argument replaced with `None`. Tests likely don't assert on behavior \
+             that depends on this argument's value. Add a case where the argument matters."
+        }
+        Operator::NoneToValue => {
+            "`None` replaced with a value. Tests likely never exercise the `is None` / \
+             optional-default branch. Add a case that distinguishes `None` from a value."
+        }
+        Operator::ExprToNone => {
+            "expression replaced with `None` (call result / attribute / subscript). \
+             Tests likely don't assert on the value this expression produces."
+        }
+        Operator::PositionalDrop => {
+            "positional argument or container element dropped. Tests likely don't \
+             observe the missing item; assert on behavior that depends on it."
+        }
+        Operator::StringCaseSwap => {
+            "string literal case-swapped. Tests likely compare case-insensitively or \
+             don't assert the exact string; assert the exact value."
+        }
+        Operator::ExceptionClassSwap | Operator::BareExcept => {
+            "exception handling mutated. Tests likely assert on a value but don't assert \
+             the exception type. Add a `pytest.raises(SpecificError)` test."
+        }
+        Operator::ZeroIterationForLoop | Operator::OneIterationForLoop => {
+            "loop iteration count mutated. Tests likely don't assert on the number of \
+             iterations or their cumulative effect."
+        }
+        Operator::AwaitDrop => {
+            "`await` dropped — the expression now yields the coroutine/awaitable \
+             instead of its result. Tests likely don't assert on the awaited value. \
+             Add an assertion on what the awaited call returns."
+        }
+        Operator::AsyncForToSync | Operator::AsyncWithToSync => {
+            "`async` dropped from an `async for` / `async with`. Tests likely never \
+             drive this async path under a running loop. Add a test that awaits the \
+             coroutine so the async iteration / context manager actually executes."
+        }
+        Operator::MatchGuardNegate => {
+            "`match`/`case` guard negated (`if g` → `if not (g)`). Tests likely don't \
+             cover both sides of the guard. Add a case where the guard's truth value \
+             decides which arm handles the subject."
+        }
+        Operator::RaiseFromDrop => {
+            "explicit exception chaining dropped (`raise X from e` → `raise X`). Tests \
+             likely assert the exception type but not `__cause__`. Assert on \
+             `exc.__cause__` (or use `pytest.raises(...)` and inspect `.value.__cause__`)."
+        }
+        Operator::NumericTypeSwap => {
+            "numeric type annotation swapped (`int` ↔ `float`). Only observable when \
+             the type is enforced at runtime (pydantic / dataclass validation, \
+             `beartype`). Add a test that feeds a value the swapped type would coerce \
+             or reject differently."
+        }
+        Operator::OptionalTypeDrop => {
+            "optionality dropped from an annotation (`Optional[T]` / `T | None` → `T`). \
+             If the type is runtime-validated, passing `None` should now be rejected. \
+             Add a test that passes `None` and asserts it is accepted (or rejected)."
+        }
+        Operator::ContainerTypeSwap => {
+            "container type annotation swapped (`list` → `tuple`, `set` → `frozenset`). \
+             Observable under runtime validation/coercion. Add a test that depends on \
+             the concrete container type the annotation declares."
+        }
+    }
+}
+
+pub(crate) fn operator_slug(op: Operator) -> &'static str {
+    match op {
+        Operator::BoundaryShift => "boundary",
+        Operator::CompareOpSwap => "compare",
+        Operator::ArithOpSwap => "arith",
+        Operator::BoolOpSwap | Operator::BoolOperandDrop | Operator::BoolOpToConst => "bool_logic",
+        Operator::RelationalToEquality | Operator::CompareToConst | Operator::RegionRest => {
+            "compare"
+        }
+        Operator::NotInsertion => "negation",
+        Operator::ReturnValueToNone | Operator::AssignValueToNone => "return_value",
+        Operator::ConstantReplace
+        | Operator::NumberShift
+        | Operator::NumberToZero
+        | Operator::NumberToNeg => "constant",
+        Operator::StringToEmpty | Operator::StringSentinel | Operator::BytesSentinel => "literal",
+        Operator::AugAssignSwap => "aug_assign",
+        Operator::UnaryOpSwap => "unary",
+        Operator::BreakContinueSwap => "loop_exit",
+        Operator::RemoveDecorator => "decorator",
+        Operator::DefaultArgToNone => "default_arg",
+        Operator::LambdaBodyToNone => "lambda_body",
+        Operator::SliceBoundDrop | Operator::SliceStepMutate => "slice",
+        Operator::KeywordArgDrop => "kwarg",
+        Operator::DictItemDrop => "dict_item",
+        Operator::ArgToNone => "arg_value",
+        Operator::NoneToValue => "none_value",
+        Operator::ExceptionClassSwap | Operator::BareExcept | Operator::RaiseFromDrop => {
+            "exception"
+        }
+        Operator::ZeroIterationForLoop | Operator::OneIterationForLoop => "loop_count",
+        Operator::AwaitDrop | Operator::AsyncForToSync | Operator::AsyncWithToSync => "async",
+        Operator::MatchGuardNegate => "match",
+        Operator::NumericTypeSwap | Operator::OptionalTypeDrop | Operator::ContainerTypeSwap => {
+            "type_annotation"
+        }
+        Operator::ExprToNone => "return_value",
+        Operator::PositionalDrop => "arg_value",
+        Operator::StringCaseSwap => "literal",
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::collections::HashSet;
+
+    #[test]
+    fn operator_hint_covers_every_variant() {
+        for &op in Operator::all() {
+            assert!(!operator_hint(op).is_empty(), "missing hint for {op:?}");
+            assert!(!operator_slug(op).is_empty(), "missing slug for {op:?}");
+        }
+    }
 
     #[test]
     fn name_is_unique_per_variant() {

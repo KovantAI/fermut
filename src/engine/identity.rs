@@ -9,7 +9,7 @@ use std::sync::Arc;
 use sha2::{Digest, Sha256};
 use tracing::warn;
 
-use super::{record, remap_cached_outcome, EvalCtx};
+use super::evaluate::{record, remap_cached_outcome, EvalCtx};
 use crate::ast_hash::ScopeMap;
 use crate::cache::SurvivorBasis;
 use crate::config::{CacheScope, Config, MemoryCap, RunnerKind};

@@ -46,6 +46,8 @@ use std::process::{Command, Output};
 use std::sync::Once;
 use std::time::Duration;
 
+use crate::util::retry_etxtbsy;
+
 use anyhow::{Context, Result};
 use tempfile::NamedTempFile;
 use tracing::warn;
@@ -184,24 +186,6 @@ pub(crate) fn run_filter_with_timeout(mut cmd: Command) -> Result<Option<Output>
             kill_group(&mut child);
             let _ = child.wait();
             Ok(None)
-        }
-    }
-}
-
-/// Retry `spawn` on ETXTBSY: a freshly written tool script can still be held
-/// open for write by a sibling thread's fork-before-exec child; it clears in
-/// milliseconds. Gives up after 10 retries.
-pub(crate) fn retry_etxtbsy<T>(
-    mut spawn: impl FnMut() -> std::io::Result<T>,
-) -> std::io::Result<T> {
-    let mut tries = 0u32;
-    loop {
-        match spawn() {
-            Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy && tries < 10 => {
-                tries += 1;
-                std::thread::sleep(Duration::from_millis(10));
-            }
-            r => return r,
         }
     }
 }
@@ -776,49 +760,6 @@ mod filter_timeout_tests {
             "non-timeout exit must yield Some, not a bypass"
         );
         assert!(!out.unwrap().status.success());
-    }
-
-    fn busy() -> std::io::Error {
-        std::io::ErrorKind::ExecutableFileBusy.into()
-    }
-
-    #[test]
-    fn etxtbsy_retries_until_success() {
-        let mut calls = 0;
-        let r = retry_etxtbsy(|| {
-            calls += 1;
-            if calls < 4 {
-                Err(busy())
-            } else {
-                Ok(calls)
-            }
-        });
-        assert_eq!(r.unwrap(), 4);
-    }
-
-    #[test]
-    fn etxtbsy_gives_up_after_ten_retries() {
-        let mut calls = 0;
-        let r: std::io::Result<()> = retry_etxtbsy(|| {
-            calls += 1;
-            Err(busy())
-        });
-        assert_eq!(
-            r.unwrap_err().kind(),
-            std::io::ErrorKind::ExecutableFileBusy
-        );
-        assert_eq!(calls, 11, "one attempt plus ten retries");
-    }
-
-    #[test]
-    fn other_spawn_errors_are_not_retried() {
-        let mut calls = 0;
-        let r: std::io::Result<()> = retry_etxtbsy(|| {
-            calls += 1;
-            Err(std::io::ErrorKind::NotFound.into())
-        });
-        assert_eq!(r.unwrap_err().kind(), std::io::ErrorKind::NotFound);
-        assert_eq!(calls, 1);
     }
 }
 

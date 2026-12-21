@@ -4,14 +4,16 @@
 //!
 //! | Module | Responsibility |
 //! |--------|----------------|
-//! | `cli` | clap parser + subcommand dispatch (`run`, `list`, `show`, `clean`, `completions`, `migrate`, `explain`, `init`, `coverage`, `suggest`, `dashboard`, `trend`, `doctor`, `mcp`, `autofix`, `score`, `next`, `baseline`, `pr_comment`, …) |
+//! | `cli` | clap parser, config building, `--watch` loop, subcommand dispatch (`run`, `list`, `show`, `clean`, `completions`, `migrate`, `explain`, `init`, `coverage`, `suggest`, `dashboard`, `trend`, `doctor`, `mcp`, `autofix`, `score`, `next`, `baseline`, `pr_comment`, …) |
 //! | `config` | Runtime `Config`, TOML schema, walk-up loader |
 //! | `mutator` | Python AST visitor + operator catalog → `Mutant` candidates |
 //! | `emit` | Splice a `Mutant`'s replacement into the source byte range |
 //! | `equiv` | Equivalent-mutant detector: AST patterns + CPython bytecode identity |
-//! | `filter` | `Filter` trait + 8-stage composable filter chain |
+//! | `filter` | `Filter` trait + composable filter chain (ty, coverage, operators, diff, shard, …) |
 //! | `runner` | `Runner` trait + pytest / unittest implementations |
 //! | `engine` | Top-level orchestration: parse → filter → run → report (parallel) |
+//! | `cov_identity` | Source identity for the `coverage` cache mode: global layer + per-test def digests |
+//! | `test_tree` | Content fingerprints of the test-suite tree, folded into cache keys |
 //! | `cache` | Per-mutant result cache keyed on `(mutant.id, ast_hash(file), scope)` |
 //! | `ast_hash` | Structural AST hash of a Python source file (whitespace/comment-insensitive) |
 //! | `report` | Outcome types + writers (json/junit/html/markdown) + GHA annotations |
@@ -22,7 +24,7 @@
 //! | `subsume` | Dominator mutants from recorded kill-sets (`fermut subsume`) + dominator score |
 //! | `llm` | LLM integration: Anthropic Messages API client + prompt builders + cache |
 //! | `sync` | Internal sync helpers (e.g. `lock_recover` for poisoned `Mutex`es) |
-//! | `watch` | File-system watch loop for `--watch` mode |
+//! | `util` | Small shared helpers (path display/relativizing, ETXTBSY spawn retry, search) |
 
 pub(crate) mod ast_hash;
 pub(crate) mod cache;
@@ -45,7 +47,6 @@ pub(crate) mod subsume;
 pub(crate) mod sync;
 pub(crate) mod test_tree;
 pub(crate) mod util;
-pub(crate) mod watch;
 
 /// Where to report a broken internal assumption. Error messages that mean
 /// "fermut guessed wrong about this project" end with it, and so does the

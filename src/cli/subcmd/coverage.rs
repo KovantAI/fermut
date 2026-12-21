@@ -822,7 +822,7 @@ fn run_pytest(
     // server's JSON-RPC stream, both of which run this in-process.
     cmd.stdout(std::process::Stdio::from(std::io::stderr()));
     let fragments_before = fragments(db_path);
-    let status = crate::filter::retry_etxtbsy(|| cmd.status())
+    let status = crate::util::retry_etxtbsy(|| cmd.status())
         .with_context(|| format!("spawning {exe} (is {exe} + pytest-cov installed?)"))?;
     // pytest exits non-zero when tests fail. Coverage data is still written for
     // the tests that ran, so warn rather than abort — the user wants the

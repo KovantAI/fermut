@@ -82,9 +82,27 @@ pub(crate) fn logged(f: impl FnOnce()) -> String {
     String::from_utf8(bytes).unwrap()
 }
 
+/// Retry `spawn` on ETXTBSY: a freshly written tool script can still be held
+/// open for write by a sibling thread's fork-before-exec child; it clears in
+/// milliseconds. Gives up after 10 retries.
+pub(crate) fn retry_etxtbsy<T>(
+    mut spawn: impl FnMut() -> std::io::Result<T>,
+) -> std::io::Result<T> {
+    let mut tries = 0u32;
+    loop {
+        match spawn() {
+            Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy && tries < 10 => {
+                tries += 1;
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            r => return r,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::relative_under;
+    use super::{relative_under, retry_etxtbsy};
     use std::path::Path;
 
     #[test]
@@ -112,5 +130,48 @@ mod tests {
             relative_under(Path::new("/repo/a.py"), Some(Path::new("/"))),
             Path::new("/repo/a.py")
         );
+    }
+
+    fn busy() -> std::io::Error {
+        std::io::ErrorKind::ExecutableFileBusy.into()
+    }
+
+    #[test]
+    fn etxtbsy_retries_until_success() {
+        let mut calls = 0;
+        let r = retry_etxtbsy(|| {
+            calls += 1;
+            if calls < 4 {
+                Err(busy())
+            } else {
+                Ok(calls)
+            }
+        });
+        assert_eq!(r.unwrap(), 4);
+    }
+
+    #[test]
+    fn etxtbsy_gives_up_after_ten_retries() {
+        let mut calls = 0;
+        let r: std::io::Result<()> = retry_etxtbsy(|| {
+            calls += 1;
+            Err(busy())
+        });
+        assert_eq!(
+            r.unwrap_err().kind(),
+            std::io::ErrorKind::ExecutableFileBusy
+        );
+        assert_eq!(calls, 11, "one attempt plus ten retries");
+    }
+
+    #[test]
+    fn other_spawn_errors_are_not_retried() {
+        let mut calls = 0;
+        let r: std::io::Result<()> = retry_etxtbsy(|| {
+            calls += 1;
+            Err(std::io::ErrorKind::NotFound.into())
+        });
+        assert_eq!(r.unwrap_err().kind(), std::io::ErrorKind::NotFound);
+        assert_eq!(calls, 1);
     }
 }

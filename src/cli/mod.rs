@@ -14,6 +14,7 @@ mod merge;
 #[cfg(test)]
 mod schema;
 mod subcmd;
+pub(crate) mod watch;
 
 use std::path::{Path, PathBuf};
 

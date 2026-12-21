@@ -290,7 +290,7 @@ pub fn run(opts: RunOpts) -> Result<()> {
         Ok(())
     };
     if watch {
-        crate::watch::watch_loop(&cfg, on_report)
+        crate::cli::watch::watch_loop(&cfg, on_report)
     } else {
         let prior_snapshot = if cfg.sidecars.history {
             crate::history::load(&cfg.sidecars.history_path).unwrap_or_default()

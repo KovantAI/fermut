@@ -72,7 +72,7 @@ impl EquivDetector for BytecodeIdentity {
 }
 
 fn run_check(python: &str, orig: &str, mutated: &str) -> std::io::Result<bool> {
-    let mut child = crate::filter::retry_etxtbsy(|| {
+    let mut child = crate::util::retry_etxtbsy(|| {
         Command::new(python)
             .arg("-c")
             .arg(SCRIPT)

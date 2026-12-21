@@ -341,7 +341,7 @@ print(c, t, p)";
 
 fn check_bytecode(python: &Path) -> Check {
     let probed =
-        crate::filter::retry_etxtbsy(|| Command::new(python).args(["-c", BYTECODE_PROBE]).output())
+        crate::util::retry_etxtbsy(|| Command::new(python).args(["-c", BYTECODE_PROBE]).output())
             .ok()
             .filter(|o| o.status.success())
             .and_then(|o| {
@@ -644,7 +644,7 @@ fn tool_version(cmd: &[&str], venv_bin: Option<&Path>) -> Option<String> {
             command.env("PATH", joined);
         }
     }
-    let out = crate::filter::retry_etxtbsy(|| command.output()).ok()?;
+    let out = crate::util::retry_etxtbsy(|| command.output()).ok()?;
     if !out.status.success() {
         return None;
     }

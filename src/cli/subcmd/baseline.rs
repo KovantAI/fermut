@@ -273,7 +273,7 @@ pub(crate) fn compute_baseline(args: BaselineArgs) -> Result<BaselineReport> {
 /// any failure degrades to `None` and the mutation half of the report still
 /// stands.
 fn read_line_coverage(interp: &std::path::Path, path: &std::path::Path) -> Option<f64> {
-    let out = crate::filter::retry_etxtbsy(|| {
+    let out = crate::util::retry_etxtbsy(|| {
         Command::new(interp)
             .args(["-m", "coverage", "report", "--format=total"])
             .current_dir(path)

@@ -23,7 +23,7 @@ exclude_globs = [
     # the compiler and by e2e, not by assertions.
     "src/cli/mod.rs",
     # Filesystem-watch event loop. Untested by design.
-    "src/watch.rs",
+    "src/cli/watch.rs",
     # Outbound HTTP to the LLM provider. Not exercised offline.
     "src/llm/client.rs",
 ]

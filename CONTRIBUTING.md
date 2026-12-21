@@ -44,7 +44,7 @@ cargo run -- list examples/sample/src
 src/
 ├── main.rs            crate entry
 ├── lib.rs             module map (see `//!` docs)
-├── cli/               clap parser + dispatch + subcommand handlers
+├── cli/               clap parser + dispatch + subcommand handlers + --watch mode
 ├── config/            runtime Config + TOML schema + walk-up loader
 ├── mutator/           AST visitor + operator catalog
 ├── emit.rs            byte-range source splice
@@ -53,7 +53,7 @@ src/
 ├── engine.rs          parallel orchestration
 ├── cache.rs           per-mutant result cache
 ├── report/            outcome types + writers + GHA annotations
-└── watch.rs           --watch mode
+└── util/              small shared helpers
 ```
 
 Every `mod.rs` opens with `//!` documenting what lives where. Start there
@@ -183,7 +183,7 @@ Results land in `mutants.out/`: `caught.txt`, `missed.txt`, `timeout.txt`,
    `.cargo/mutants.toml` with a comment saying why, rather than letting it drown
    the signal for everyone else.
 
-`src/main.rs`, `src/cli/mod.rs`, `src/watch.rs`, and `src/llm/client.rs` are
+`src/main.rs`, `src/cli/mod.rs`, `src/cli/watch.rs`, and `src/llm/client.rs` are
 already excluded on those grounds.
 
 ### The score and the floor

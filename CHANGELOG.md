@@ -8,6 +8,8 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-21
+
 ### Added
 - The GitHub actions' `fermut-version` input accepts `latest`, which always
   installs the latest fermut release.
@@ -951,7 +953,8 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
 
 Baseline release. Earlier history is recorded in the git log and release notes.
 
-[Unreleased]: https://github.com/KovantAI/fermut/compare/v0.9.3...HEAD
+[Unreleased]: https://github.com/KovantAI/fermut/compare/v0.10.0...HEAD
+[0.10.0]: https://github.com/KovantAI/fermut/compare/v0.9.3...v0.10.0
 [0.9.3]: https://github.com/KovantAI/fermut/compare/v0.9.2...v0.9.3
 [0.9.2]: https://github.com/KovantAI/fermut/compare/v0.9.1...v0.9.2
 [0.9.1]: https://github.com/KovantAI/fermut/compare/v0.9.0...v0.9.1

@@ -1,3 +1,5 @@
+use super::cosmic_ray::translate_cosmic_ray_key;
+use super::mutmut::{find_mutmut_table, load_table_at, scan_mutmut_ci, translate_mutmut_key};
 use super::*;
 use tempfile::tempdir;
 
@@ -255,7 +257,7 @@ fn mutmut_mixed_1x_and_3x_block_merges_additively() {
     // same fermut output, and `runner` + `pytest_add_cli_args` must
     // compose into a single `pytest_args` list rather than clobber.
     let mut tx = Translation::default();
-    // Sorted iteration order matches what migrate.rs feeds in via
+    // Sorted iteration order matches what mutmut.rs feeds in via
     // BTreeMap. `pytest_add_cli_args` < `runner` alphabetically.
     translate_mutmut_key("paths_to_mutate", "\"src/\"", &mut tx);
     translate_mutmut_key("pytest_add_cli_args", "[\"-q\"]", &mut tx);

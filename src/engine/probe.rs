@@ -80,7 +80,7 @@ pub struct CacheProbe {
     pub orphans: Vec<String>,
 }
 
-/// Probe the cache at `cfg.cache_path` against the mutants `cfg` generates.
+/// Probe the cache at `cfg.sidecars.cache_path` against the mutants `cfg` generates.
 /// With `select`, only those mutants are probed (each selector must match).
 pub fn probe(cfg: &Config, select: Option<&Selection>) -> Result<CacheProbe> {
     let all: Vec<Arc<Mutant>> =
@@ -90,7 +90,7 @@ pub fn probe(cfg: &Config, select: Option<&Selection>) -> Result<CacheProbe> {
             .map(Arc::new)
             .collect();
     let root = crate::history::resolve_root(&cfg.source_root);
-    let cache = Cache::load_inspect(&cfg.cache_path);
+    let cache = Cache::load_inspect(&cfg.sidecars.cache_path);
     let orphans = orphans(&cache, &all, &root);
 
     let mut mutants = all;
@@ -98,11 +98,11 @@ pub fn probe(cfg: &Config, select: Option<&Selection>) -> Result<CacheProbe> {
     // As `prepare` builds them, so hashes and scopes match a real run's.
     let mut files = analyze_unique_files(
         &mutants,
-        matches!(cfg.cache_scope, CacheScope::Scope),
+        matches!(cfg.sidecars.cache_scope, CacheScope::Scope),
         false,
     );
     files.root = root;
-    if let (CacheScope::Coverage, Some(ctx)) = (cfg.cache_scope, &cfg.coverage) {
+    if let (CacheScope::Coverage, Some(ctx)) = (cfg.sidecars.cache_scope, &cfg.coverage.contexts) {
         files.cov = Some(CovIdentity::build(
             ctx,
             &cfg.tests_path(),
@@ -246,7 +246,7 @@ fn classify(
         );
     };
     if e.file_hash != hash {
-        let what = match cfg.cache_scope {
+        let what = match cfg.sidecars.cache_scope {
             CacheScope::File => "its file",
             CacheScope::Scope => "its enclosing scope",
             CacheScope::Coverage => "the code its covering tests run",
@@ -301,6 +301,7 @@ fn list(tests: &[String]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::SidecarConfig;
     use crate::report::MutantOutcome;
 
     #[test]
@@ -388,7 +389,10 @@ mod tests {
             (CacheScope::Coverage, "the code its covering tests run"),
         ] {
             let c = Config {
-                cache_scope: scope,
+                sidecars: SidecarConfig {
+                    cache_scope: scope,
+                    ..cfg.clone().sidecars
+                },
                 ..cfg.clone()
             };
             let detail = format!("source changed: {what} was edited");
@@ -421,8 +425,8 @@ mod tests {
         );
 
         // Coverage scope builds the coverage identity before probing.
-        cfg.cache_path = fx.root().join(".fermut/cache.json");
-        cfg.cache_scope = CacheScope::Coverage;
+        cfg.sidecars.cache_path = fx.root().join(".fermut/cache.json");
+        cfg.sidecars.cache_scope = CacheScope::Coverage;
         assert_eq!(probe(&cfg, None).unwrap().probes.len(), all.len());
     }
 
@@ -457,7 +461,7 @@ mod tests {
 
         let fx = ScopeFixture::new();
         let mut cfg = fx.config(RunnerKind::Pytest, true);
-        cfg.cache_path = fx.root().join(".fermut/cache.json");
+        cfg.sidecars.cache_path = fx.root().join(".fermut/cache.json");
         let all: Vec<Arc<Mutant>> = mutator::collect_from_tree(&cfg.source_root, &[], &[])
             .unwrap()
             .into_iter()
@@ -562,7 +566,7 @@ mod tests {
             "s".into(),
             MutantOutcome::killed(l1[0].clone()),
         );
-        cache.save(&cfg.cache_path).unwrap();
+        cache.save(&cfg.sidecars.cache_path).unwrap();
 
         let p = probe(&cfg, None).unwrap();
         assert_eq!(p.cache.len(), 10);
@@ -652,7 +656,10 @@ mod tests {
             (CacheScope::Coverage, "the code its covering tests run"),
         ] {
             let cfg = Config {
-                cache_scope: scope,
+                sidecars: SidecarConfig {
+                    cache_scope: scope,
+                    ..cfg.clone().sidecars
+                },
                 ..cfg.clone()
             };
             let one = probe(&cfg, Some(&sel(l1[4]))).unwrap();

@@ -141,7 +141,7 @@ both built from the same crate root. The module structure:
   `-t <unittest_top_level>` and from `unittest_cwd` when set (both mapped
   into the mirror).
 
-`build(cfg)` returns a `Box<dyn Runner>` based on `cfg.runner`. To add
+`build(cfg)` returns a `Box<dyn Runner>` based on `cfg.exec.runner`. To add
 a new runner, implement the trait and add a `RunnerKind` variant — the
 engine dispatches through the trait object, so swapping is a contained
 change.

@@ -17,7 +17,7 @@ pub fn default_history_path(project_root: &Path) -> PathBuf {
 /// `./.fermut/history.jsonl` and saw an empty history. Both now walk up to a
 /// shared anchor:
 ///   1. the nearest ancestor (including the target) that is a project root
-///      ([`crate::runner::is_project_root`]: `pyproject.toml`, `setup.cfg`,
+///      ([`crate::util::project_root`]: `pyproject.toml`, `setup.cfg`,
 ///      a pytest/tox config, `setup.py`, or `.git`);
 ///   2. failing that, the nearest ancestor that already has a `.fermut/`
 ///      directory — so `trend` finds wherever a prior `run` wrote;
@@ -26,15 +26,15 @@ pub fn default_history_path(project_root: &Path) -> PathBuf {
 /// A file target resolves against its parent directory (you can't put a
 /// `.fermut/` under a `.py` file).
 pub fn resolve_root(path: &Path) -> PathBuf {
-    let abs = absolutize(path);
+    if let Some(root) = crate::util::project_root(path) {
+        return root;
+    }
+    let abs = crate::util::absolutize(path);
     let base = if abs.is_file() {
         abs.parent().map(Path::to_path_buf).unwrap_or(abs)
     } else {
         abs
     };
-    if let Some(root) = find_ancestor(&base, crate::runner::is_project_root) {
-        return root;
-    }
     if let Some(root) = find_ancestor(&base, |p| p.join(".fermut").is_dir()) {
         return root;
     }
@@ -52,32 +52,10 @@ fn find_ancestor(start: &Path, pred: impl Fn(&Path) -> bool) -> Option<PathBuf> 
     }
 }
 
-/// Best-effort absolute path: canonicalize when it exists, else join cwd.
-fn absolutize(p: &Path) -> PathBuf {
-    if p.is_absolute() {
-        return p.to_path_buf();
-    }
-    if let Ok(c) = std::fs::canonicalize(p) {
-        return c;
-    }
-    std::env::current_dir()
-        .map(|d| d.join(p))
-        .unwrap_or_else(|_| p.to_path_buf())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use tempfile::tempdir;
-
-    #[test]
-    fn absolutize_joins_cwd_for_missing_relative_path() {
-        let p = Path::new("no-such-dir-fermut/x");
-        assert_eq!(absolutize(p), std::env::current_dir().unwrap().join(p));
-        // `/abs/x` is drive-relative on Windows, not absolute.
-        let abs = std::env::current_dir().unwrap().join("abs").join("x");
-        assert_eq!(absolutize(&abs), abs);
-    }
 
     #[test]
     fn default_history_path_uses_dot_fermut() {

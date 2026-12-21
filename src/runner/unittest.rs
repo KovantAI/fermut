@@ -44,7 +44,7 @@ use super::pristine::{record_clean_run, Pristine};
 use super::process_group::kill_group;
 use super::{
     build_baseline_mirror, configure_mirror_cmd, mirror_pythonpath, run_baseline_with_timeout,
-    run_patched, sanitize_python_env, BaselineStatus, Mirror, Runner,
+    run_patched, sanitize_python_env, BaselineStatus, Mirror, RunLimits, Runner,
 };
 use crate::config::IsolationMode;
 use crate::mutator::Mutant;
@@ -70,10 +70,7 @@ pub struct Discovery {
 
 pub struct UnittestRunner {
     pub(super) tests: PathBuf,
-    pub(super) timeout: Duration,
-    /// Per-mutant memory cap in bytes, set after the baseline.
-    pub(super) mem_cap: Option<u64>,
-    pub(super) baseline_timeout: Duration,
+    pub(super) limits: RunLimits,
     pub(super) isolation: IsolationMode,
     /// A private `HOME` per mirror (see [`super::configure_mirror_cmd`]).
     pub(super) private_home: bool,
@@ -100,9 +97,12 @@ impl UnittestRunner {
     ) -> Self {
         Self {
             tests,
-            timeout,
-            mem_cap: None,
-            baseline_timeout,
+            limits: RunLimits {
+                timeout,
+                mem_cap: None,
+                baseline_timeout,
+                baseline_ids: None,
+            },
             isolation,
             private_home,
             python,
@@ -167,7 +167,7 @@ impl UnittestRunner {
         configure_mirror_cmd(&mut cmd, mirror, self.private_home)?;
         cmd.current_dir(cwd);
         // `None` until the baseline (which shares this command) has run.
-        if let Some(bytes) = self.mem_cap {
+        if let Some(bytes) = self.limits.mem_cap {
             super::memory::cap_memory(&mut cmd, bytes);
         }
         Ok(cmd)
@@ -203,16 +203,8 @@ impl UnittestRunner {
 }
 
 impl Runner for UnittestRunner {
-    fn set_timeout(&mut self, timeout: Duration) {
-        self.timeout = timeout;
-    }
-
-    fn set_memory_cap(&mut self, bytes: u64) {
-        self.mem_cap = Some(bytes);
-    }
-
-    fn set_baseline_timeout(&mut self, timeout: Duration) {
-        self.baseline_timeout = timeout;
+    fn limits_mut(&mut self) -> Option<&mut RunLimits> {
+        Some(&mut self.limits)
     }
 
     fn run(&self, mutant: &Arc<Mutant>) -> Result<MutantOutcome> {
@@ -236,10 +228,10 @@ impl Runner for UnittestRunner {
                 super::log_command(&mutant.id, &cmd);
                 let started = std::time::Instant::now();
                 let mut child = cmd.spawn().context("spawning python -m unittest")?;
-                let _watch = super::memory::watch(child.id(), self.mem_cap);
+                let _watch = super::memory::watch(child.id(), self.limits.mem_cap);
 
                 let outcome = match child
-                    .wait_timeout(self.timeout)
+                    .wait_timeout(self.limits.timeout)
                     .context("waiting on unittest")?
                 {
                     // Share the pytest runner's exit→verdict logic: a usage error
@@ -289,7 +281,7 @@ impl Runner for UnittestRunner {
 
         let before = Pristine::take(&mirror.root, &mirror.project_root);
         let cmd = self.discover_command(&mirror)?;
-        let status = run_baseline_with_timeout(cmd, self.baseline_timeout)?;
+        let status = run_baseline_with_timeout(cmd, self.limits.baseline_timeout)?;
         if matches!(status, BaselineStatus::Passed { .. }) {
             record_clean_run(&mirror.project_root, &before);
         }
@@ -449,14 +441,14 @@ mod schemata {
                 isolation: self.isolation,
                 python: self.python.clone(),
                 private_home: self.private_home,
-                mem_cap: self.mem_cap,
-                baseline_timeout: self.baseline_timeout,
+                mem_cap: self.limits.mem_cap,
+                baseline_timeout: self.limits.baseline_timeout,
                 rstest: false,
             }
         }
 
         fn timeout(&self) -> Duration {
-            self.timeout
+            self.limits.timeout
         }
 
         fn serve_args(&self, mirror: &Mirror, schema_json: &Path) -> Vec<OsString> {
@@ -611,10 +603,10 @@ mod tests {
     }
 
     #[test]
-    fn set_timeout_replaces_the_per_mutant_timeout() {
+    fn limits_timeout_replaces_the_per_mutant_timeout() {
         let mut r = runner(PathBuf::from("tests"), PathBuf::from("python"), None);
-        r.set_timeout(Duration::from_secs(7));
-        assert_eq!(r.timeout, Duration::from_secs(7));
+        r.limits.timeout = Duration::from_secs(7);
+        assert_eq!(r.limits.timeout, Duration::from_secs(7));
     }
 
     #[test]
@@ -891,7 +883,7 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn set_timeout_shortens_the_per_mutant_cap() {
+    fn limits_timeout_shortens_the_per_mutant_cap() {
         use std::os::unix::fs::PermissionsExt;
         let (dir, calc) = project();
         // Stands in for `python -m unittest`: outlives the new cap only.
@@ -899,7 +891,7 @@ mod tests {
         fs::write(&py, "#!/bin/sh\nsleep 3\nexit 1\n").unwrap();
         fs::set_permissions(&py, fs::Permissions::from_mode(0o755)).unwrap();
         let mut r = runner_timeout(dir.path().join("tests"), py, Duration::from_secs(30));
-        r.set_timeout(Duration::from_millis(300));
+        r.limits.timeout = Duration::from_millis(300);
         let m = mutant(calc, "return 1", "return 2");
         let o = r.run(&Arc::new(m)).unwrap();
         assert!(matches!(o, MutantOutcome::TimedOut { .. }), "{o:?}");
@@ -914,7 +906,7 @@ mod tests {
         let Some(py) = python_or_skip() else { return };
         let (dir, calc) = project();
         let mut r = runner_timeout(dir.path().join("tests"), py, Duration::from_secs(30));
-        r.set_memory_cap(256 << 20);
+        r.limits.mem_cap = Some(256 << 20);
         // Still returns 1, so only the cap can fail `test_f`.
         let hog = mutant(
             calc.clone(),

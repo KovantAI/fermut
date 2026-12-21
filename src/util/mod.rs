@@ -76,15 +76,88 @@ pub(crate) fn logged(f: impl FnOnce()) -> String {
     let sub = tracing_subscriber::fmt()
         .with_writer(move || w.clone())
         .with_ansi(false)
+        .with_max_level(tracing::Level::TRACE)
         .finish();
     tracing::subscriber::with_default(sub, f);
     let bytes = buf.0.lock().unwrap().clone();
     String::from_utf8(bytes).unwrap()
 }
 
+/// Retry `spawn` on ETXTBSY: a freshly written tool script can still be held
+/// open for write by a sibling thread's fork-before-exec child; it clears in
+/// milliseconds. Gives up after 10 retries.
+pub(crate) fn retry_etxtbsy<T>(
+    mut spawn: impl FnMut() -> std::io::Result<T>,
+) -> std::io::Result<T> {
+    let mut tries = 0u32;
+    loop {
+        match spawn() {
+            Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy && tries < 10 => {
+                tries += 1;
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            r => return r,
+        }
+    }
+}
+
+/// `p` as an absolute path: canonical when it exists, else joined onto the
+/// cwd. Absolute input is returned as is (not canonicalized).
+pub(crate) fn absolutize(p: &std::path::Path) -> std::path::PathBuf {
+    if p.is_absolute() {
+        return p.to_path_buf();
+    }
+    if let Ok(c) = std::fs::canonicalize(p) {
+        return c;
+    }
+    std::env::current_dir()
+        .map(|d| d.join(p))
+        .unwrap_or_else(|_| p.to_path_buf())
+}
+
+/// Files that mark a Python project root: pytest's own rootdir set plus
+/// `setup.py`. Apps without a `pyproject.toml` (Django, older packages) still
+/// carry one of these, so the walk doesn't climb into an unrelated ancestor.
+const ROOT_MARKERS: &[&str] = &[
+    "pyproject.toml",
+    "setup.cfg",
+    "pytest.ini",
+    ".pytest.ini",
+    "tox.ini",
+    "setup.py",
+];
+
+/// Whether `p` is a project root: it holds a [`ROOT_MARKERS`] file or `.git`
+/// (a file in worktrees/submodules, hence `exists`). `.git` caps the walk at
+/// the repo boundary when no marker sits inside it.
+pub(crate) fn is_project_root(p: &std::path::Path) -> bool {
+    ROOT_MARKERS.iter().any(|m| p.join(m).exists()) || p.join(".git").exists()
+}
+
+/// The project root above `start`: the nearest ancestor (inclusive) that
+/// [`is_project_root`]. `start` is made absolute first, and a file resolves
+/// against its directory. `None` when no ancestor carries a marker.
+///
+/// The one root resolver. Where tests run, the mirror, coverage, `init`,
+/// `explain` and `doctor` use it as is (no marker → their own fallback).
+/// The `.fermut/` sidecars add one more step, an ancestor that already has a
+/// `.fermut/` (see `history::resolve_root`), so `trend` finds a prior run's
+/// history in a project without markers.
+pub(crate) fn project_root(start: &std::path::Path) -> Option<std::path::PathBuf> {
+    let abs = absolutize(start);
+    let base = if abs.is_file() {
+        abs.parent().map(std::path::Path::to_path_buf)?
+    } else {
+        abs
+    };
+    base.ancestors()
+        .find(|p| is_project_root(p))
+        .map(std::path::Path::to_path_buf)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::relative_under;
+    use super::{absolutize, relative_under, retry_etxtbsy};
     use std::path::Path;
 
     #[test]
@@ -112,5 +185,71 @@ mod tests {
             relative_under(Path::new("/repo/a.py"), Some(Path::new("/"))),
             Path::new("/repo/a.py")
         );
+    }
+
+    fn busy() -> std::io::Error {
+        std::io::ErrorKind::ExecutableFileBusy.into()
+    }
+
+    #[test]
+    fn etxtbsy_retries_until_success() {
+        let mut calls = 0;
+        let r = retry_etxtbsy(|| {
+            calls += 1;
+            if calls < 4 {
+                Err(busy())
+            } else {
+                Ok(calls)
+            }
+        });
+        assert_eq!(r.unwrap(), 4);
+    }
+
+    #[test]
+    fn etxtbsy_gives_up_after_ten_retries() {
+        let mut calls = 0;
+        let r: std::io::Result<()> = retry_etxtbsy(|| {
+            calls += 1;
+            Err(busy())
+        });
+        assert_eq!(
+            r.unwrap_err().kind(),
+            std::io::ErrorKind::ExecutableFileBusy
+        );
+        assert_eq!(calls, 11, "one attempt plus ten retries");
+    }
+
+    #[test]
+    fn other_spawn_errors_are_not_retried() {
+        let mut calls = 0;
+        let r: std::io::Result<()> = retry_etxtbsy(|| {
+            calls += 1;
+            Err(std::io::ErrorKind::NotFound.into())
+        });
+        assert_eq!(r.unwrap_err().kind(), std::io::ErrorKind::NotFound);
+        assert_eq!(calls, 1);
+    }
+
+    #[test]
+    fn absolutize_joins_cwd_for_missing_relative_path() {
+        let p = Path::new("no-such-dir-fermut/x");
+        assert_eq!(absolutize(p), std::env::current_dir().unwrap().join(p));
+        // `/abs/x` is drive-relative on Windows, not absolute.
+        let abs = std::env::current_dir().unwrap().join("abs").join("x");
+        assert_eq!(absolutize(&abs), abs);
+    }
+
+    #[test]
+    fn project_root_resolves_a_file_against_its_directory() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        std::fs::write(root.join("pyproject.toml"), "").unwrap();
+        std::fs::create_dir_all(root.join("pkg")).unwrap();
+        std::fs::write(root.join("pkg/m.py"), "x = 1\n").unwrap();
+        assert_eq!(
+            super::project_root(&root.join("pkg/m.py")),
+            Some(root.clone())
+        );
+        assert_eq!(super::project_root(&root.join("pkg")), Some(root));
     }
 }

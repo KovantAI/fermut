@@ -68,7 +68,7 @@ pub(super) fn survivor_basis(
     tree: &TestTree,
     mutant: &Mutant,
 ) -> Option<SurvivorBasis> {
-    let cov = cfg.coverage.as_ref()?;
+    let cov = cfg.coverage.contexts.as_ref()?;
     let ids = cov.tests_for_mutant(mutant)?;
     let mut files = std::collections::BTreeMap::new();
     for id in ids {
@@ -155,7 +155,7 @@ pub(super) fn survivor_delta(
         .delta_full_tests
         .fetch_add(full, Ordering::Relaxed);
 
-    let rate = ctx.cfg.cache_audit_rate;
+    let rate = ctx.cfg.sidecars.cache_audit_rate;
     let audit = matches!(ran, MutantOutcome::Survived { .. })
         && rate > 0.0
         && (!ctx
@@ -209,12 +209,12 @@ pub(super) fn mutant_identity_hash(
     scope_maps: &HashMap<PathBuf, ScopeMap>,
     cov: Option<&CovIdentity>,
 ) -> Option<String> {
-    if let (Some(cov), Some(ctx)) = (cov, &cfg.coverage) {
+    if let (Some(cov), Some(ctx)) = (cov, &cfg.coverage.contexts) {
         if let Some(h) = cov.hash_for(ctx, mutant) {
             return Some(h);
         }
     }
-    if matches!(cfg.cache_scope, CacheScope::Scope) {
+    if matches!(cfg.sidecars.cache_scope, CacheScope::Scope) {
         if let Some(map) = scope_maps.get(&mutant.file) {
             return Some(map.scope_hash_for(mutant.range));
         }
@@ -254,11 +254,11 @@ pub(super) fn compute_scope_prefix(cfg: &Config) -> String {
     // produce different identity hashes for the same source.
     h.update(b"v8");
     h.update(b"|cache_scope=");
-    h.update(format!("{:?}", cfg.cache_scope).as_bytes());
+    h.update(format!("{:?}", cfg.sidecars.cache_scope).as_bytes());
     h.update(b"|runner=");
     // Schemata shares the pytest tag: its verdicts match a normal run's, and
     // a cache built either way serves the other.
-    h.update(runner_cache_tag(cfg.runner).as_bytes());
+    h.update(runner_cache_tag(cfg.exec.runner).as_bytes());
     h.update(b"|python=");
     let used = crate::runner::python::run_interpreter(cfg);
     h.update(
@@ -269,17 +269,17 @@ pub(super) fn compute_scope_prefix(cfg: &Config) -> String {
         .as_bytes(),
     );
     h.update(b"|timeout=");
-    h.update(cfg.timeout_secs.to_le_bytes());
+    h.update(cfg.exec.timeout_secs.to_le_bytes());
     // A budgeted timeout can turn a slow survivor into a timeout, so the
     // factor (not the per-run budget, which moves with the baseline) scopes
     // the verdicts. Fed only when set: existing entries keep their scope.
-    if let Some(f) = cfg.timeout_factor {
+    if let Some(f) = cfg.exec.timeout_factor {
         h.update(b"|timeout_factor=");
         h.update(f.to_le_bytes());
     }
     // An explicit cap can turn a survivor into a kill; the auto cap is sized
     // so it only turns a timeout into one (both detected), so it isn't fed.
-    if let MemoryCap::Bytes(b) = cfg.max_memory {
+    if let MemoryCap::Bytes(b) = cfg.exec.max_memory {
         h.update(b"|max_memory=");
         h.update(b.to_le_bytes());
     }
@@ -292,7 +292,7 @@ pub(super) fn compute_scope_prefix(cfg: &Config) -> String {
     h.update(b"|pyhashseed=");
     h.update(crate::runner::hash_seed().as_bytes());
     // A shared real home let tests race across workers (false kills).
-    h.update(if cfg.private_home {
+    h.update(if cfg.exec.private_home {
         &b"|home=private"[..]
     } else {
         &b"|home=real"[..]
@@ -318,7 +318,7 @@ pub(super) fn compute_scope_prefix(cfg: &Config) -> String {
         }
     }
     h.update(b"|cov=");
-    h.update(if cfg.coverage.is_some() {
+    h.update(if cfg.coverage.contexts.is_some() {
         &b"on"[..]
     } else {
         &b"off"[..]
@@ -359,6 +359,7 @@ pub(super) fn compute_mutant_scope(
     h.update(prefix.as_bytes());
     let covering = cfg
         .coverage
+        .contexts
         .as_ref()
         .and_then(|ctx| ctx.tests_for_mutant(mutant).map(|ids| (ctx, ids)));
     if let Some((_, tests)) = covering {
@@ -400,7 +401,7 @@ pub(super) fn compute_killer_scope(
     mutant: &Mutant,
     killer: &str,
 ) -> Option<String> {
-    let ctx = cfg.coverage.as_ref()?;
+    let ctx = cfg.coverage.contexts.as_ref()?;
     let ids = ctx.tests_for_mutant(mutant)?;
     let killer_id = ids.iter().find(|t| *t == killer)?;
     let fp = scoped_test_fingerprint(
@@ -436,7 +437,7 @@ pub(super) fn scoped_test_fingerprint(
     ids: &[String],
     by_test: bool,
 ) -> Option<String> {
-    if matches!(cfg.runner, RunnerKind::Unittest) || ids.is_empty() {
+    if matches!(cfg.exec.runner, RunnerKind::Unittest) || ids.is_empty() {
         return None;
     }
     let abs: Vec<PathBuf> = ids
@@ -460,6 +461,7 @@ pub(super) fn scoped_test_fingerprint(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::{ExecConfig, SidecarConfig};
     use crate::config::{MemoryCap, RunnerKind};
     use crate::engine::tests::{arith_mutant, base_test_config, ScopeFixture};
     use crate::engine::*;
@@ -470,11 +472,17 @@ mod tests {
         // Same verdicts by design, so turning schemata on or off keeps the
         // cache warm instead of re-running everything.
         let on = Config {
-            schemata: true,
+            exec: ExecConfig {
+                schemata: true,
+                ..base_test_config().exec
+            },
             ..base_test_config()
         };
         let off = Config {
-            schemata: false,
+            exec: ExecConfig {
+                schemata: false,
+                ..base_test_config().exec
+            },
             ..base_test_config()
         };
         assert_eq!(compute_scope_prefix(&on), compute_scope_prefix(&off));
@@ -512,11 +520,17 @@ mod tests {
         );
 
         let scope_cfg = Config {
-            cache_scope: CacheScope::Scope,
+            sidecars: SidecarConfig {
+                cache_scope: CacheScope::Scope,
+                ..base_test_config().sidecars
+            },
             ..base_test_config()
         };
         let file_cfg = Config {
-            cache_scope: CacheScope::File,
+            sidecars: SidecarConfig {
+                cache_scope: CacheScope::File,
+                ..base_test_config().sidecars
+            },
             ..base_test_config()
         };
 
@@ -549,7 +563,10 @@ mod tests {
     fn scope_prefix_tracks_the_private_home() {
         let on = base_test_config();
         let off = Config {
-            private_home: false,
+            exec: ExecConfig {
+                private_home: false,
+                ..base_test_config().exec
+            },
             ..base_test_config()
         };
         assert_ne!(compute_scope_prefix(&on), compute_scope_prefix(&off));
@@ -567,7 +584,10 @@ mod tests {
         }
         let with = |p: &str| {
             compute_scope_prefix(&Config {
-                python: Some(d.path().join(p)),
+                exec: ExecConfig {
+                    python: Some(d.path().join(p)),
+                    ..base_test_config().exec
+                },
                 ..base_test_config()
             })
         };
@@ -579,9 +599,9 @@ mod tests {
     fn scope_prefix_tracks_the_timeout_factor() {
         let mut cfg = base_test_config();
         let unset = compute_scope_prefix(&cfg);
-        cfg.timeout_factor = Some(3.0);
+        cfg.exec.timeout_factor = Some(3.0);
         let three = compute_scope_prefix(&cfg);
-        cfg.timeout_factor = Some(4.0);
+        cfg.exec.timeout_factor = Some(4.0);
         assert_ne!(unset, three);
         assert_ne!(three, compute_scope_prefix(&cfg));
     }
@@ -590,13 +610,13 @@ mod tests {
     fn scope_prefix_tracks_only_an_explicit_memory_cap() {
         let mut cfg = base_test_config();
         let auto = compute_scope_prefix(&cfg);
-        cfg.max_memory = MemoryCap::Off;
+        cfg.exec.max_memory = MemoryCap::Off;
         assert_eq!(
             auto,
             compute_scope_prefix(&cfg),
             "old caches keep their scope"
         );
-        cfg.max_memory = MemoryCap::Bytes(1 << 30);
+        cfg.exec.max_memory = MemoryCap::Bytes(1 << 30);
         assert_ne!(auto, compute_scope_prefix(&cfg));
     }
 

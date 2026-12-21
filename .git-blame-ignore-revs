@@ -1,2 +1,23 @@
-# Move inline test modules to sibling tests.rs
-# <SHA of the move commit>
+# Pure code moves: `git blame` skips these and follows lines to where they
+# were written. Enable locally with:
+#   git config blame.ignoreRevsFile .git-blame-ignore-revs
+# This only follows lines that stayed in their file. For a file split out of
+# another (mirror.rs, outcome.rs, diagnose.rs, ...) add copy detection:
+#   git blame -C -C <file>
+# A squash-merged branch gets new SHAs: list the squashed commit after the
+# merge, not the branch's own.
+
+# Split big files into directories; inline test modules to sibling tests.rs (#396)
+f1f3cde18f553823642c2cad7fe67a95f7798891
+
+# Move visitor.rs tests to visitor/tests.rs
+137b66b930e6ad24812fe9926b2246590538d1f0
+
+# Split report/outcome.rs and writers/human.rs out of report/mod.rs
+6c52c690d270b4f4c683c48fe7f2726967c7575b
+
+# Split runner/mirror.rs, runner/env.rs, runner/process.rs, runner/pytest/select.rs
+8190f72a9eeeef750367861dc479944fccbfd8fc
+
+# Move schemata diagnostics to runner/schema/diagnose.rs
+84d79fb461a7563d7727c0cc6527c69be9f89865

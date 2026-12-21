@@ -271,7 +271,7 @@ fn collect_checks(start: &Path) -> Vec<Check> {
         // Mirror `run`'s auto-discovery, which only picks up a real SQLite DB.
         // A stray non-SQLite `.coverage` that run would ignore shouldn't make
         // doctor cry wolf, so gate on the same sniff.
-        let root = crate::runner::find_project_root(&scope).unwrap_or_else(|| scope.clone());
+        let root = crate::util::project_root(&scope).unwrap_or_else(|| scope.clone());
         let candidate = root.join(".coverage");
         if candidate.is_file()
             && matches!(crate::filter::coverage::db::is_sqlite(&candidate), Ok(true))
@@ -341,7 +341,7 @@ print(c, t, p)";
 
 fn check_bytecode(python: &Path) -> Check {
     let probed =
-        crate::filter::retry_etxtbsy(|| Command::new(python).args(["-c", BYTECODE_PROBE]).output())
+        crate::util::retry_etxtbsy(|| Command::new(python).args(["-c", BYTECODE_PROBE]).output())
             .ok()
             .filter(|o| o.status.success())
             .and_then(|o| {
@@ -644,7 +644,7 @@ fn tool_version(cmd: &[&str], venv_bin: Option<&Path>) -> Option<String> {
             command.env("PATH", joined);
         }
     }
-    let out = crate::filter::retry_etxtbsy(|| command.output()).ok()?;
+    let out = crate::util::retry_etxtbsy(|| command.output()).ok()?;
     if !out.status.success() {
         return None;
     }

@@ -25,7 +25,7 @@ pub(super) fn preflight_baseline(
     if mutants.is_empty() {
         return Ok(None);
     }
-    if !cfg.verify_baseline {
+    if !cfg.exec.verify_baseline {
         return probe_baseline(cfg, runner);
     }
     info!("verifying baseline: running the unmutated test suite");
@@ -50,7 +50,7 @@ pub(super) fn preflight_baseline(
              Common causes: {}\n\n\
              --- test output (tail) ---\n{output}",
                 crate::ISSUES_URL,
-                if cfg.private_home {
+                if cfg.exec.private_home {
                     "\n\nfermut runs tests with a private, empty HOME, so a suite \
                  that reads ~/.gitconfig, credentials or caches under your \
                  home fails here; --no-private-home (private_home = false) \
@@ -73,9 +73,10 @@ pub(super) fn preflight_baseline(
 /// the time or no factor is set.
 pub(super) fn probe_baseline(cfg: &Config, runner: &mut dyn Runner) -> Result<Option<Duration>> {
     let Some(cap) = cfg
+        .exec
         .timeout_factor
-        .filter(|_| cfg.baseline_secs.is_none())
-        .and_then(|f| probe_cap(cfg.timeout_secs, f))
+        .filter(|_| cfg.exec.baseline_secs.is_none())
+        .and_then(|f| probe_cap(cfg.exec.timeout_secs, f))
     else {
         return Ok(None);
     };
@@ -83,14 +84,19 @@ pub(super) fn probe_baseline(cfg: &Config, runner: &mut dyn Runner) -> Result<Op
         cap_secs = format!("{:.1}", cap.as_secs_f64()),
         "sizing per-mutant timeouts: running the unmutated suite (capped, --no-verify-baseline)"
     );
-    runner.set_baseline_timeout(cap);
+    let set = |runner: &mut dyn Runner, t| {
+        if let Some(l) = runner.limits_mut() {
+            l.baseline_timeout = t;
+        }
+    };
+    set(runner, cap);
     let status = runner.baseline()?;
-    runner.set_baseline_timeout(Duration::from_secs(cfg.baseline_timeout_secs));
+    set(runner, Duration::from_secs(cfg.exec.baseline_timeout_secs));
     Ok(match status {
         runner::BaselineStatus::Passed { wall } => Some(wall),
         runner::BaselineStatus::TimedOut { .. } => {
             info!(
-                timeout_secs = cfg.timeout_secs,
+                timeout_secs = cfg.exec.timeout_secs,
                 "the suite runs longer than {:.1}s, so --timeout-factor can't tighten \
                  the per-mutant timeout: keeping --timeout",
                 cap.as_secs_f64()
@@ -137,7 +143,7 @@ pub(super) fn budget_timeout_secs(ceiling: u64, factor: f64, baseline: Duration)
 /// The `--timeout-factor` budget for the runner. `None` without a factor or a
 /// baseline wall time to scale.
 pub(super) fn budgeted_timeout_secs(cfg: &Config, baseline_wall: Option<Duration>) -> Option<u64> {
-    let (Some(factor), Some(wall)) = (cfg.timeout_factor, baseline_wall) else {
+    let (Some(factor), Some(wall)) = (cfg.exec.timeout_factor, baseline_wall) else {
         return None;
     };
     let secs = budget_timeout_secs(cfg.timeout_ceiling_secs(), factor, wall);
@@ -163,13 +169,15 @@ pub(super) fn memory_cap_bytes(cap: MemoryCap, peak: Option<u64>) -> Option<u64>
 /// Called after baseline verification and the source-hash pass so the budget
 /// covers the per-mutant testing phase only, matching the flag's scope.
 pub(super) fn compute_test_deadline(cfg: &Config) -> Option<Instant> {
-    cfg.max_time_secs
+    cfg.exec
+        .max_time_secs
         .map(|secs| Instant::now() + Duration::from_secs(secs))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::ExecConfig;
     use crate::config::MemoryCap;
     use crate::engine::tests::{arith_mutant, base_test_config};
     use crate::engine::*;
@@ -209,10 +217,10 @@ mod tests {
     #[test]
     fn budgeted_timeout_needs_a_factor_and_a_baseline() {
         let mut cfg = base_test_config();
-        cfg.timeout_secs = 60;
+        cfg.exec.timeout_secs = 60;
         let wall = Some(Duration::from_secs(9));
         assert_eq!(budgeted_timeout_secs(&cfg, wall), None, "no factor");
-        cfg.timeout_factor = Some(3.0);
+        cfg.exec.timeout_factor = Some(3.0);
         assert_eq!(budgeted_timeout_secs(&cfg, None), None, "no baseline");
         assert_eq!(budgeted_timeout_secs(&cfg, wall), Some(32));
     }
@@ -220,8 +228,8 @@ mod tests {
     #[test]
     fn only_an_explicit_timeout_caps_the_budget() {
         let mut cfg = base_test_config();
-        cfg.timeout_factor = Some(3.0);
-        cfg.baseline_timeout_secs = 100;
+        cfg.exec.timeout_factor = Some(3.0);
+        cfg.exec.baseline_timeout_secs = 100;
         let wall = Some(Duration::from_secs(20));
         // Default `--timeout 30`: 3 × 20 + 5 = 65 s stands, under the
         // baseline timeout.
@@ -230,7 +238,7 @@ mod tests {
             budgeted_timeout_secs(&cfg, Some(Duration::from_secs(60))),
             Some(100)
         );
-        cfg.timeout_explicit = true;
+        cfg.exec.timeout_explicit = true;
         assert_eq!(budgeted_timeout_secs(&cfg, wall), Some(30));
         assert_eq!(cfg.timeout_ceiling_secs(), 30);
     }
@@ -267,7 +275,7 @@ mod tests {
     fn preflight_baseline_times_a_green_suite_and_refuses_a_red_one() {
         let mut cfg = base_test_config();
         let ms = vec![Arc::new(arith_mutant("return x + 0", "+", "-"))];
-        cfg.verify_baseline = true;
+        cfg.exec.verify_baseline = true;
         let took = preflight_baseline(&cfg, &mut SlowGreenRunner, &ms).unwrap();
         assert_eq!(
             took,
@@ -280,7 +288,7 @@ mod tests {
             preflight_baseline(&cfg, &mut RedBaselineRunner, &[]).unwrap(),
             None
         );
-        cfg.verify_baseline = false;
+        cfg.exec.verify_baseline = false;
         assert_eq!(
             preflight_baseline(&cfg, &mut RedBaselineRunner, &ms).unwrap(),
             None
@@ -288,11 +296,11 @@ mod tests {
     }
 
     /// Runner that answers its baseline with `status` and records the
-    /// baseline timeouts it was given.
+    /// baseline timeout it ran under.
     struct ProbeRunner {
         status: fn() -> runner::BaselineStatus,
-        timeouts: Vec<Duration>,
-        ran: bool,
+        limits: runner::RunLimits,
+        ran_under: std::sync::Mutex<Option<Duration>>,
     }
 
     impl Runner for ProbeRunner {
@@ -300,11 +308,11 @@ mod tests {
             unreachable!()
         }
         fn baseline(&self) -> Result<runner::BaselineStatus> {
+            *self.ran_under.lock().unwrap() = Some(self.limits.baseline_timeout);
             Ok((self.status)())
         }
-        fn set_baseline_timeout(&mut self, t: Duration) {
-            self.timeouts.push(t);
-            self.ran = true;
+        fn limits_mut(&mut self) -> Option<&mut runner::RunLimits> {
+            Some(&mut self.limits)
         }
     }
 
@@ -312,15 +320,15 @@ mod tests {
     fn no_verify_baseline_probes_capped_and_never_fails() {
         let ms = vec![Arc::new(arith_mutant("return x + 0", "+", "-"))];
         let mut cfg = base_test_config();
-        cfg.verify_baseline = false;
-        cfg.timeout_secs = 30;
-        cfg.timeout_factor = Some(3.0);
-        cfg.baseline_timeout_secs = 300;
+        cfg.exec.verify_baseline = false;
+        cfg.exec.timeout_secs = 30;
+        cfg.exec.timeout_factor = Some(3.0);
+        cfg.exec.baseline_timeout_secs = 300;
         let probe = |cfg: &Config, status: fn() -> runner::BaselineStatus| {
             let mut r = ProbeRunner {
                 status,
-                timeouts: Vec::new(),
-                ran: false,
+                limits: runner::RunLimits::default(),
+                ran_under: std::sync::Mutex::new(None),
             };
             let got = preflight_baseline(cfg, &mut r, &ms).unwrap();
             (got, r)
@@ -335,13 +343,12 @@ mod tests {
             "green probe sizes the budget"
         );
         // (30 − 5) / 3 ≈ 8.3 s, then restored for anything after it.
-        assert_eq!(r.timeouts.len(), 2);
+        let capped = r.ran_under.lock().unwrap().expect("probe ran the baseline");
         assert!(
-            (r.timeouts[0].as_secs_f64() - 25.0 / 3.0).abs() < 1e-9,
-            "{:?}",
-            r.timeouts
+            (capped.as_secs_f64() - 25.0 / 3.0).abs() < 1e-9,
+            "{capped:?}"
         );
-        assert_eq!(r.timeouts[1], Duration::from_secs(300));
+        assert_eq!(r.limits.baseline_timeout, Duration::from_secs(300));
 
         let slow = || runner::BaselineStatus::TimedOut {
             output: "killed".into(),
@@ -358,14 +365,14 @@ mod tests {
 
         // Nothing to size, or already sized: no probe.
         for tweak in [
-            (|c: &mut Config| c.timeout_factor = None) as fn(&mut Config),
-            |c| c.baseline_secs = Some(4.0),
-            |c| c.timeout_secs = 7, // (7 − 5) / 3 < 1 s
+            (|c: &mut Config| c.exec.timeout_factor = None) as fn(&mut Config),
+            |c| c.exec.baseline_secs = Some(4.0),
+            |c| c.exec.timeout_secs = 7, // (7 − 5) / 3 < 1 s
         ] {
             let mut c = cfg.clone();
             tweak(&mut c);
             let (got, r) = probe(&c, green);
-            assert_eq!((got, r.ran), (None, false));
+            assert_eq!((got, *r.ran_under.lock().unwrap()), (None, None));
         }
     }
 
@@ -374,8 +381,11 @@ mod tests {
         let ms = vec![Arc::new(arith_mutant("return x + 0", "+", "-"))];
         let msg = |private_home| {
             let cfg = Config {
-                verify_baseline: true,
-                private_home,
+                exec: ExecConfig {
+                    verify_baseline: true,
+                    private_home,
+                    ..base_test_config().exec
+                },
                 ..base_test_config()
             };
             preflight_baseline(&cfg, &mut RedBaselineRunner, &ms)
@@ -390,7 +400,10 @@ mod tests {
     fn red_baseline_message_mentions_private_home_only_when_on() {
         let ms = vec![Arc::new(arith_mutant("return x + 0", "+", "-"))];
         let mut cfg = Config {
-            verify_baseline: true,
+            exec: ExecConfig {
+                verify_baseline: true,
+                ..base_test_config().exec
+            },
             ..base_test_config()
         };
         let msg = |cfg: &Config| {
@@ -399,7 +412,7 @@ mod tests {
                 .to_string()
         };
         assert!(msg(&cfg).contains("--no-private-home"));
-        cfg.private_home = false;
+        cfg.exec.private_home = false;
         assert!(!msg(&cfg).contains("--no-private-home"));
     }
 }

@@ -4,6 +4,7 @@ use super::*;
 use crate::runner::pytest::PytestRunner;
 use crate::runner::pytest_result::RunResult;
 use crate::runner::unittest::UnittestRunner;
+use std::os::unix::process::ExitStatusExt;
 
 fn served(code: Option<i32>, error: Option<&str>) -> Served {
     Served {
@@ -842,7 +843,7 @@ done"#
     let mutant = some_mutant();
     schema.index.insert(mutant.id.clone(), 5);
     let mut runner = fake_runner(&dir.canonicalize().unwrap());
-    runner.set_timeout(Duration::from_millis(200));
+    runner.limits_mut().unwrap().timeout = Duration::from_millis(200);
     assert!(runner.schema.set(Some(schema)).is_ok());
     // Not the always-audited first one; this id is outside the 5% sample.
     runner.first_audited.store(true, Ordering::Relaxed);
@@ -871,7 +872,7 @@ done"#,
     let mutant = some_mutant();
     schema.index.insert(mutant.id.clone(), 5);
     let mut runner = fake_runner(&dir.canonicalize().unwrap());
-    runner.set_timeout(Duration::from_secs(1));
+    runner.limits_mut().unwrap().timeout = Duration::from_secs(1);
     assert!(runner.schema.set(Some(schema)).is_ok());
     runner.first_audited.store(true, Ordering::Relaxed);
     (runner, mutant)

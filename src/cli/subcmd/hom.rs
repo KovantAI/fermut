@@ -44,8 +44,8 @@ use crate::mutator::{self, Mutant};
 use crate::runner::exit::{
     classify_exit, is_collection_failure, is_project_config_error, ExitVerdict, TestTool,
 };
+use crate::runner::process::wait_draining_stdout;
 use crate::runner::process_group::kill_group;
-use crate::runner::pytest::wait_draining_stdout;
 use crate::runner::{apply_patch, configure_mirror_cmd, Mirror};
 
 /// `fermut hom` arguments.
@@ -126,13 +126,13 @@ pub(crate) fn run(args: HomArgs) -> Result<()> {
     tracing::warn!("`fermut hom` is experimental: its flags and output format may change");
     let cfg = build_config(path, cfg_args)?;
 
-    let coverage = cfg.coverage.clone().ok_or_else(|| {
+    let coverage = cfg.coverage.contexts.clone().ok_or_else(|| {
         anyhow::anyhow!(
             "`fermut hom` needs per-test coverage to bound each candidate's test set. \
              Generate it (`COVERAGE_CORE=ctrace pytest --cov=src --cov-context=test`) and pass `--coverage`."
         )
     })?;
-    let exe = match cfg.runner {
+    let exe = match cfg.exec.runner {
         RunnerKind::Pytest => "pytest",
         RunnerKind::Rstest => "rstest",
         RunnerKind::Unittest => {
@@ -247,8 +247,8 @@ pub(crate) fn run(args: HomArgs) -> Result<()> {
     //    long run is watchable and survives an interrupt with partial data; a
     //    progress counter logs every 1000 pairs.
     let tests = cfg.tests_path();
-    let timeout = Duration::from_secs(cfg.timeout_secs);
-    let python = cfg.python.as_deref();
+    let timeout = Duration::from_secs(cfg.exec.timeout_secs);
+    let python = cfg.exec.python.as_deref();
     let source_root = &cfg.source_root;
 
     // Schemata: each pair is one more case in its function's switch (in each
@@ -299,9 +299,9 @@ pub(crate) fn run(args: HomArgs) -> Result<()> {
                     return Ok(false);
                 }
                 let spawn = || {
-                    crate::runner::with_worker_mirror(&tests, cfg.isolation, python, |mirror| {
+                    crate::runner::with_worker_mirror(&tests, cfg.exec.isolation, python, |mirror| {
                         let _patched = apply_both(mirror, &a.mutant, &b.mutant)?;
-                        any_test_fails(mirror, cfg.private_home, python, exe, timeout, stage_tests)
+                        any_test_fails(mirror, cfg.exec.private_home, python, exe, timeout, stage_tests)
                     })
                 };
                 #[cfg(unix)]
@@ -465,7 +465,7 @@ fn any_test_fails(
         let mut cmd = crate::runner::pytest::framework_command(python, exe);
         cmd.arg("-x").arg("--tb=no").arg("-q");
         cmd.args(extra);
-        crate::runner::pytest::single_worker(&mut cmd, exe, &[]);
+        crate::runner::process::single_worker(&mut cmd, exe, &[]);
         cmd.args(tests);
         configure_mirror_cmd(&mut cmd, mirror, private_home)?;
         Ok(cmd)
@@ -473,7 +473,7 @@ fn any_test_fails(
     let mut cmd = command(None)?;
     cmd.stdout(Stdio::null()).stderr(Stdio::null());
 
-    let child = crate::filter::retry_etxtbsy(|| cmd.spawn()).context("spawning HOM test run")?;
+    let child = crate::util::retry_etxtbsy(|| cmd.spawn()).context("spawning HOM test run")?;
     let (status, _output) = wait_draining_stdout(child, timeout, kill_group)?;
     // A timeout (`None`) counts as not-killed for this stage — conservative:
     // it can only understate a kill, never fabricate one.
@@ -501,8 +501,8 @@ fn import_broke(mut cmd: std::process::Command, mirror: &Mirror, timeout: Durati
         let log = tempfile::NamedTempFile::new().context("creating collection probe log")?;
         cmd.stdout(log.as_file().try_clone()?)
             .stderr(log.as_file().try_clone()?);
-        let child = crate::filter::retry_etxtbsy(|| cmd.spawn())
-            .context("spawning HOM collection probe")?;
+        let child =
+            crate::util::retry_etxtbsy(|| cmd.spawn()).context("spawning HOM collection probe")?;
         if wait_draining_stdout(child, timeout, kill_group)?
             .0
             .is_none()

@@ -597,7 +597,7 @@ fn find_project_root_without_markers_returns_start() {
     let tmp = tempdir().unwrap();
     let canon = tmp.path().canonicalize().unwrap();
     // No project marker up to /tmp normally; only assert when true.
-    if !canon.ancestors().any(crate::runner::is_project_root) {
+    if !canon.ancestors().any(crate::util::is_project_root) {
         assert_eq!(find_project_root(tmp.path()), canon);
         // Uncanonicalizable (missing) start is returned as-is.
         let missing = tmp.path().join("nope");

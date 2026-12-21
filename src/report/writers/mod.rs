@@ -6,6 +6,7 @@
 //! changes to `report::mod` or the engine.
 
 pub mod html;
+mod human;
 pub mod json;
 pub mod junit;
 pub mod markdown;

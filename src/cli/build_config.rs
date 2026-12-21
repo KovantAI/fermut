@@ -20,6 +20,7 @@ use crate::config::{
 use crate::filter;
 use crate::filter::coverage::CoverageContexts;
 use crate::mutator::Operator;
+use crate::util::absolutize;
 
 use super::merge::parse_shard_spec;
 
@@ -132,11 +133,11 @@ pub(crate) fn build_config(
             .unwrap_or_else(|| PathBuf::from("."))
     });
     // Mirror::build → find_project_root walks parents looking for a
-    // project marker (`runner::is_project_root`). With a relative `source_root` or `tests`
+    // project marker (`util::is_project_root`). With a relative `source_root` or `tests`
     // the walk's empty PathBuf can match a sibling marker in cwd and yield
     // an empty project_root, breaking the mirror copy. Absolutize both so
     // the walk always anchors on a real directory.
-    let source_root = absolutize(source_root);
+    let source_root = absolutize(&source_root);
     // `.fermut/` sidecars (cache + history) share one anchor — the project
     // root (`history::resolve_root`: nearest project marker, else an
     // existing `.fermut/`, else the target dir; a file target resolves to its
@@ -147,7 +148,7 @@ pub(crate) fn build_config(
     let artifact_root = crate::history::resolve_root(&source_root);
     let tests = cli_tests
         .or_else(|| file.tests.clone().map(|p| loaded.resolve_path(p)))
-        .map(absolutize);
+        .map(|p| absolutize(&p));
 
     let jobs = cli_jobs.or(file.jobs);
 
@@ -366,7 +367,7 @@ pub(crate) fn build_config(
         fail_under,
         exclude,
         ignore_patterns,
-        record_kill_sets: cli_record_kill_sets.map(absolutize),
+        record_kill_sets: cli_record_kill_sets.map(|p| absolutize(&p)),
         only_dominators,
         inferred_audit_rate: audit_inferred.unwrap_or(crate::config::DEFAULT_CACHE_AUDIT_RATE),
     })
@@ -395,7 +396,7 @@ fn resolve_coverage(
 ) -> Result<(CoverageConfig, bool)> {
     let file = &loaded.file;
     let project_root =
-        crate::runner::find_project_root(source_root).unwrap_or_else(|| source_root.to_path_buf());
+        crate::util::project_root(source_root).unwrap_or_else(|| source_root.to_path_buf());
     // Resolve the coverage file and remember whether it was *explicitly* wired
     // (CLI/config) or *auto-discovered*. The provenance decides how we react to
     // a stale file below: an explicit path is the user's choice (warn, obey),
@@ -912,16 +913,6 @@ fn rebase_excludes(globs: Vec<String>, root: &Path, anchors: &[&Path]) -> Vec<St
     out.sort();
     out.dedup();
     out
-}
-
-fn absolutize(p: PathBuf) -> PathBuf {
-    if p.is_absolute() {
-        return p;
-    }
-    if let Ok(c) = std::fs::canonicalize(&p) {
-        return c;
-    }
-    std::env::current_dir().map(|d| d.join(&p)).unwrap_or(p)
 }
 
 /// Auto-discover coverage.py's canonical `.coverage` SQLite DB at the project

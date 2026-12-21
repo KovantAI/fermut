@@ -389,7 +389,7 @@ fn lockfile_mentions(root: &Path, needles: &[&str]) -> bool {
 
 pub(super) fn find_project_root(start: &Path) -> PathBuf {
     let start = start.canonicalize().unwrap_or_else(|_| start.to_path_buf());
-    crate::runner::find_project_root(&start).unwrap_or(start)
+    crate::util::project_root(&start).unwrap_or(start)
 }
 
 fn detect_source_root(root: &Path) -> PathBuf {

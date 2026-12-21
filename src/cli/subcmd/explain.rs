@@ -311,7 +311,7 @@ fn resolve_coverage(
         return build_coverage_signal(p, m).map(Some);
     }
     let start = m.file.parent().map(Path::to_path_buf);
-    let root = match start.as_deref().and_then(crate::runner::find_project_root) {
+    let root = match start.as_deref().and_then(crate::util::project_root) {
         Some(r) => r,
         None => std::env::current_dir()?,
     };
@@ -327,7 +327,7 @@ fn resolve_coverage(
 
 fn build_coverage_signal(coverage_path: &Path, m: &Mutant) -> Result<CoverageSignal> {
     let cwd = std::env::current_dir()?;
-    let project_root = crate::runner::find_project_root(&cwd).unwrap_or_else(|| cwd.clone());
+    let project_root = crate::util::project_root(&cwd).unwrap_or_else(|| cwd.clone());
     let ctx = match CoverageContexts::from_path(coverage_path, &cwd, &project_root) {
         Ok(c) => c,
         Err(e) => {

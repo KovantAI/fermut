@@ -466,7 +466,7 @@ fn mirror_without_project_marker_roots_at_the_tests_parent() {
     let root = tmp.path().join("proj");
     fs::create_dir_all(root.join("tests")).unwrap();
     fs::write(root.join("app.py"), "x = 1\n").unwrap();
-    if super::find_project_root(&root).is_some() {
+    if crate::util::project_root(&root).is_some() {
         return; // a marker above the temp dir; nothing to test here
     }
     let mirror = Mirror::build(&root.join("tests"), IsolationMode::Copy).unwrap();
@@ -524,7 +524,7 @@ fn mirror_without_project_root_uses_the_tests_parent() {
     let tests = tmp.path().join("tests");
     fs::create_dir_all(&tests).unwrap();
     fs::write(tmp.path().join("app.py"), "x = 1\n").unwrap();
-    if super::find_project_root(&tests).is_some() {
+    if crate::util::project_root(&tests).is_some() {
         return; // a project marker above the temp dir; can't test here
     }
     let mirror = Mirror::build(&tests, IsolationMode::Copy).unwrap();

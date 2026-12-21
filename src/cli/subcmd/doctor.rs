@@ -271,7 +271,7 @@ fn collect_checks(start: &Path) -> Vec<Check> {
         // Mirror `run`'s auto-discovery, which only picks up a real SQLite DB.
         // A stray non-SQLite `.coverage` that run would ignore shouldn't make
         // doctor cry wolf, so gate on the same sniff.
-        let root = crate::runner::find_project_root(&scope).unwrap_or_else(|| scope.clone());
+        let root = crate::util::project_root(&scope).unwrap_or_else(|| scope.clone());
         let candidate = root.join(".coverage");
         if candidate.is_file()
             && matches!(crate::filter::coverage::db::is_sqlite(&candidate), Ok(true))

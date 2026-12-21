@@ -33,7 +33,7 @@ pub(crate) use env::*;
 pub(crate) use mirror::*;
 pub use mirror::{kept_mirrors, time_mirror_build};
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
@@ -443,32 +443,6 @@ pub fn build(cfg: &Config) -> Box<dyn Runner> {
             Box::new(inner)
         }
     }
-}
-
-/// Files that mark a Python project root: pytest's own rootdir set plus
-/// `setup.py`. Apps without a `pyproject.toml` (Django, older packages) still
-/// carry one of these, so the walk doesn't climb into an unrelated ancestor.
-const ROOT_MARKERS: &[&str] = &[
-    "pyproject.toml",
-    "setup.cfg",
-    "pytest.ini",
-    ".pytest.ini",
-    "tox.ini",
-    "setup.py",
-];
-
-/// Whether `p` is a project root: it holds a [`ROOT_MARKERS`] file or `.git`
-/// (a file in worktrees/submodules, hence `exists`). `.git` caps the walk at
-/// the repo boundary when no marker sits inside it.
-pub(crate) fn is_project_root(p: &Path) -> bool {
-    ROOT_MARKERS.iter().any(|m| p.join(m).exists()) || p.join(".git").exists()
-}
-
-pub(crate) fn find_project_root(start: &Path) -> Option<PathBuf> {
-    start
-        .ancestors()
-        .find(|p| is_project_root(p))
-        .map(Path::to_path_buf)
 }
 
 #[cfg(test)]

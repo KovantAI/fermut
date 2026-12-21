@@ -104,7 +104,7 @@ pub(crate) fn coverage(opts: CoverageArgs) -> Result<Refreshed> {
     // so recorded node ids, the default DB location and the sidecar keys are
     // the ones `run` looks for. The config's directory can be an ancestor (a
     // monorepo root config) or, with no config, the PATH argument itself.
-    let base_dir = crate::runner::find_project_root(&source).unwrap_or(base_dir);
+    let base_dir = crate::util::project_root(&source).unwrap_or(base_dir);
 
     let tests = opts
         .tests

@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result};
 
-use super::{find_project_root, pristine, pytest_result, python, tail_lines};
+use super::{pristine, pytest_result, python, tail_lines};
 use crate::config::IsolationMode;
 use crate::emit::patch_source;
 use crate::mutator::Mutant;
@@ -158,7 +158,7 @@ impl Mirror {
             workdir.disable_cleanup(true);
             kept.push(workdir.path().to_path_buf());
         }
-        let project_root = find_project_root(tests).unwrap_or_else(|| {
+        let project_root = crate::util::project_root(tests).unwrap_or_else(|| {
             tests
                 .parent()
                 .map(|p| p.to_path_buf())

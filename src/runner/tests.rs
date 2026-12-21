@@ -135,7 +135,7 @@ fn project_root_stops_at_any_marker_before_an_outer_pyproject() {
         fs::create_dir_all(app.join("tests")).unwrap();
         fs::write(app.join(marker), "").unwrap();
         assert_eq!(
-            super::find_project_root(&app.join("tests")),
+            crate::util::project_root(&app.join("tests")),
             Some(app),
             "{marker}"
         );

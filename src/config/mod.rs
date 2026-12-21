@@ -428,7 +428,7 @@ pub fn default_tests_dir(source_root: &Path) -> PathBuf {
     if near.is_dir() {
         return near;
     }
-    crate::runner::find_project_root(base)
+    crate::util::project_root(base)
         .map(|root| root.join("tests"))
         .filter(|t| t.is_dir())
         .unwrap_or(near)

@@ -1056,18 +1056,6 @@ fn excludes_match_from_project_root_and_source_root_alike() {
 }
 
 #[test]
-fn absolutize_anchors_missing_relative_paths_at_cwd() {
-    let rel = PathBuf::from("fermut-no-such-dir/x");
-    assert_eq!(
-        absolutize(rel.clone()),
-        std::env::current_dir().unwrap().join(rel)
-    );
-    // `/abs/p` is drive-relative on Windows, so anchor on a real absolute path.
-    let abs = std::env::temp_dir().join("abs/p");
-    assert_eq!(absolutize(abs.clone()), abs);
-}
-
-#[test]
 fn isolation_env_parses_case_insensitively() {
     let p = |s: &str| parse_isolation_env(s.to_string());
     assert_eq!(p(" Auto "), Some(IsolationMode::Auto));

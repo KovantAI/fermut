@@ -122,6 +122,18 @@ impl CovIdentity {
         }
     }
 
+    /// Digest of what one test `killer` runs: the global layer plus the scopes
+    /// it executed. A cached kill holds while this (and the killer's test
+    /// source) is unchanged, whatever else in the source moved.
+    pub fn killer_digest(&self, killer: &str) -> String {
+        let mut h = Sha256::new();
+        h.update(b"cov-killer:v1\n");
+        h.update(self.globals.as_bytes());
+        h.update(b"\n");
+        h.update(self.tests.get(killer).map_or("", String::as_str).as_bytes());
+        hex::encode(h.finalize())
+    }
+
     /// Identity hash for `mutant`, or `None` when coverage doesn't reach it
     /// (the caller falls back to the file hash).
     pub fn hash_for(&self, ctx: &CoverageContexts, mutant: &Mutant) -> Option<String> {
@@ -235,6 +247,46 @@ mod tests {
         assert_eq!(cov_hashes(&reformatted, UTIL), all);
         let helper = format!("{MOD}def unused():\n    return 0\n");
         assert_eq!(cov_hashes(&helper, UTIL), all);
+    }
+
+    /// `killer_digest` of test_a (runs `bar` + `util.helper`) and test_b
+    /// (runs `foo`), with `cov_hashes`' coverage.
+    fn killer_digests(module: &str, util: &str) -> [String; 2] {
+        let tmp = tempfile::tempdir().unwrap();
+        let py = tmp.path().join("mod.py");
+        std::fs::write(&py, module).unwrap();
+        std::fs::write(tmp.path().join("util.py"), util).unwrap();
+        let cov_path = tmp.path().join("coverage.json");
+        std::fs::write(
+            &cov_path,
+            r#"{"files": {
+            "mod.py": {"contexts": {
+                "1": ["tests/t.py|collect"], "4": ["tests/t.py|collect"],
+                "3": ["tests/t.py::test_a|run"], "5": ["tests/t.py::test_b|run"]}},
+            "util.py": {"contexts": {"2": ["tests/t.py::test_a|run"]}}}}"#,
+        )
+        .unwrap();
+        let cov = CoverageContexts::from_json(&cov_path, tmp.path(), tmp.path()).unwrap();
+        let id = CovIdentity::build(&cov, &tmp.path().join("tests"), [py.as_path()]);
+        ["tests/t.py::test_a", "tests/t.py::test_b"].map(|t| id.killer_digest(t))
+    }
+
+    #[test]
+    fn killer_digest_tracks_only_the_killers_own_code() {
+        let [a, b] = killer_digests(MOD, UTIL);
+        assert_ne!(a, b);
+        // foo's body: only test_b ran it.
+        let [a2, b2] = killer_digests(&MOD.replace("x * 2", "x * 3"), UTIL);
+        assert_eq!(a, a2);
+        assert_ne!(b, b2);
+        // util.helper: only test_a ran it.
+        let [a3, b3] = killer_digests(MOD, &UTIL.replace('3', "4"));
+        assert_ne!(a, a3);
+        assert_eq!(b, b3);
+        // Import-time code reaches every killer.
+        let [a4, b4] = killer_digests(MOD, &format!("LIMIT = 1\n{UTIL}"));
+        assert_ne!(a, a4);
+        assert_ne!(b, b4);
     }
 
     /// Line 9 (`bar`, run by test_a) of `module`, where import ran lines 2 (a

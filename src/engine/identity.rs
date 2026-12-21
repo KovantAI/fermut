@@ -11,7 +11,7 @@ use tracing::warn;
 
 use super::evaluate::{record, remap_cached_outcome, EvalCtx};
 use crate::ast_hash::ScopeMap;
-use crate::cache::SurvivorBasis;
+use crate::cache::{SurvivorBasis, COV_KILLER_TAG};
 use crate::config::{CacheScope, Config, MemoryCap, RunnerKind};
 use crate::cov_identity::CovIdentity;
 use crate::mutator::Mutant;
@@ -394,10 +394,17 @@ pub(super) fn compute_mutant_scope(
 /// `killer` no longer covers the mutant (deleted, renamed, or a refreshed
 /// coverage DB that doesn't reach the line) or its file can't be fingerprinted
 /// precisely (see [`scoped_test_fingerprint`]).
+///
+/// With a coverage identity (`cov`), the scope also folds in the killer's own
+/// source digest ([`CovIdentity::killer_digest`]) and is tagged
+/// [`COV_KILLER_TAG`]: the kill then holds across source edits the killer
+/// never runs, so [`Cache::lookup_killer`](crate::cache::Cache::lookup_killer)
+/// skips the whole-identity hash check for it.
 pub(super) fn compute_killer_scope(
     prefix: &str,
     cfg: &Config,
     tree: &TestTree,
+    cov: Option<&CovIdentity>,
     mutant: &Mutant,
     killer: &str,
 ) -> Option<String> {
@@ -414,11 +421,19 @@ pub(super) fn compute_killer_scope(
     let mut h = Sha256::new();
     h.update(prefix.as_bytes());
     // v2: the fingerprint narrows the killer's file to the killer's test.
-    h.update(b"|killer:v2=");
+    // v3: a coverage identity adds the killer's own source digest.
+    h.update(b"|killer:v3=");
     h.update(killer.as_bytes());
     h.update(b"|tests:scoped=");
     h.update(fp.as_bytes());
-    Some(hex::encode(h.finalize()))
+    match cov {
+        Some(cov) => {
+            h.update(b"|cov=");
+            h.update(cov.killer_digest(killer).as_bytes());
+            Some(format!("{COV_KILLER_TAG}{}", hex::encode(h.finalize())))
+        }
+        None => Some(hex::encode(h.finalize())),
+    }
 }
 
 /// Fingerprint of only the test files behind `ids`, or `None` when the set of

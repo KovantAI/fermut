@@ -891,6 +891,21 @@ fn lookup_killer_misses_on_changed_scope_hash_or_uncovered_killer() {
 }
 
 #[test]
+fn lookup_killer_with_coverage_scope_ignores_the_identity_hash() {
+    let mut c = Cache::default();
+    let ks = format!("{COV_KILLER_TAG}ks-1");
+    insert_killer(&mut c, &ks);
+    // Source edited elsewhere: the identity hash moved, the killer's didn't.
+    assert!(c
+        .lookup_killer("id-1", "hashB", |_| Some(ks.clone()))
+        .is_some());
+    let other = format!("{COV_KILLER_TAG}ks-2");
+    assert!(c
+        .lookup_killer("id-1", "hashB", |_| Some(other.clone()))
+        .is_none());
+}
+
+#[test]
 fn killer_scope_dropped_for_outcomes_without_a_killer() {
     let mut c = Cache::default();
     for (id, outcome) in [

@@ -210,7 +210,7 @@ fn classify(
         );
     }
     if let Some((_, killer)) = cache.lookup_killer(&key, &hash, |t| {
-        compute_killer_scope(prefix, cfg, tree, m, t)
+        compute_killer_scope(prefix, cfg, tree, files.cov.as_ref(), m, t)
     }) {
         return probe(
             Lookup::KillerHit,
@@ -270,7 +270,7 @@ fn classify(
         return probe(Lookup::Miss, "tests_changed", detail);
     }
     if let (Some(_), Some(killer)) = (&e.killer_scope, e.outcome.killer()) {
-        let detail = match compute_killer_scope(prefix, cfg, tree, m, killer) {
+        let detail = match compute_killer_scope(prefix, cfg, tree, files.cov.as_ref(), m, killer) {
             None => format!("its killer {killer} no longer covers it"),
             Some(_) => format!("its killer {killer} changed, or the {shape}"),
         };
@@ -498,7 +498,7 @@ mod tests {
             None,
             None,
         );
-        let ks = compute_killer_scope(&prefix, &cfg, &tree, l1[1], test_a);
+        let ks = compute_killer_scope(&prefix, &cfg, &tree, None, l1[1], test_a);
         put(l1[1], hash(l1[1]), "stale", killed(l1[1], test_a), ks, None);
         put(
             l1[2],

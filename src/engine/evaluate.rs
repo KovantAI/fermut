@@ -154,7 +154,14 @@ pub(super) fn evaluate_admitted(ctx: &EvalCtx, mutant: &Arc<Mutant>) -> MutantOu
         // entry keeps its old `scope`, so the next run takes this path again
         // until the mutant is re-run.
         let killer_hit = lock_recover(ctx.cache).lookup_killer(&key, hash, |t| {
-            compute_killer_scope(ctx.scope_prefix, ctx.cfg, ctx.test_tree, mutant, t)
+            compute_killer_scope(
+                ctx.scope_prefix,
+                ctx.cfg,
+                ctx.test_tree,
+                ctx.cov_identity,
+                mutant,
+                t,
+            )
         });
         if let Some((outcome, killer)) = killer_hit {
             ctx.stats.killer_hits.fetch_add(1, Ordering::Relaxed);
@@ -208,7 +215,14 @@ pub(super) fn record(
 
     if let Some(hash) = identity_hash {
         let killer_scope = outcome.killer().and_then(|t| {
-            compute_killer_scope(ctx.scope_prefix, ctx.cfg, ctx.test_tree, mutant, t)
+            compute_killer_scope(
+                ctx.scope_prefix,
+                ctx.cfg,
+                ctx.test_tree,
+                ctx.cov_identity,
+                mutant,
+                t,
+            )
         });
         let basis = matches!(
             outcome,

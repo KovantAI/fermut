@@ -148,6 +148,12 @@ file that also covers the mutant — the kill is still reused as long as:
 - the killing test still covers the mutant's line;
 - the killer scope is unchanged.
 
+In `coverage` cache mode (the default) the killer scope also holds a
+digest of the source *the killer itself* ran: every top-level def/class
+it executed, plus the import-time layer. The first condition is then
+dropped: a kill survives source edits the killer never runs, even when
+other covering tests run them.
+
 Editing the killing test, a non-test statement in its file (or its
 conftest chain, or a support file) re-runs the mutant. `survived` and `timed_out` verdicts never take
 this path: a survivor depends on *every* covering test (see the next
@@ -185,6 +191,7 @@ hits.
 | Edit an import/fixture/helper in its file      | invalidated           | see below            |
 | `conftest.py` above the killing test           | invalidated           | see below            |
 | Coverage no longer lists the killing test      | invalidated           | see below            |
+| Edit source only other covering tests run (`coverage` mode) | **kept** | re-run |
 
 ### Survived verdicts: only new or changed tests run
 

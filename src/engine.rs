@@ -636,7 +636,7 @@ fn is_cached(
     cache.lookup_entry(&key, &hash, &scope).is_some()
         || cache
             .lookup_killer(&key, &hash, |t| {
-                compute_killer_scope(scope_prefix, cfg, test_tree, mutant, t)
+                compute_killer_scope(scope_prefix, cfg, test_tree, files.cov.as_ref(), mutant, t)
             })
             .is_some()
 }

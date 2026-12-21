@@ -8,6 +8,12 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
 
 ## [Unreleased]
 
+### Changed
+- In `coverage` cache mode a cached kill is reused across source edits its
+  killing test never runs, not only across test edits. A one-line edit in a
+  helper used by 225 of pyjwt's tests now serves 369 kills from the cache
+  instead of re-running them, with the same verdicts as a cold run.
+
 ## [0.10.0] - 2026-12-21
 
 ### Added

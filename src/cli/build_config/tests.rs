@@ -254,10 +254,10 @@ fn cache_and_history_co_locate_at_project_root() {
 
     let cfg = call(src.clone(), None).unwrap();
     let dot = root.join(".fermut");
-    assert_eq!(cfg.cache_path, dot.join("cache.json"));
-    assert_eq!(cfg.history_path, dot.join("history.jsonl"));
+    assert_eq!(cfg.sidecars.cache_path, dot.join("cache.json"));
+    assert_eq!(cfg.sidecars.history_path, dot.join("history.jsonl"));
     assert!(
-        !cfg.cache_path.starts_with(&src),
+        !cfg.sidecars.cache_path.starts_with(&src),
         "cache must anchor at the project root, not under src/"
     );
 }
@@ -272,10 +272,10 @@ fn file_target_anchors_cache_and_history_in_parent_dir() {
     std::fs::write(&file, "x = 1\n").unwrap();
     let cfg = call(file.clone(), None).unwrap();
     let parent_dot = tmp.path().join(".fermut");
-    assert_eq!(cfg.cache_path, parent_dot.join("cache.json"));
-    assert_eq!(cfg.history_path, parent_dot.join("history.jsonl"));
+    assert_eq!(cfg.sidecars.cache_path, parent_dot.join("cache.json"));
+    assert_eq!(cfg.sidecars.history_path, parent_dot.join("history.jsonl"));
     // Sanity: the bogus file-as-dir path is not used.
-    assert!(!cfg.cache_path.starts_with(&file));
+    assert!(!cfg.sidecars.cache_path.starts_with(&file));
 }
 
 #[test]
@@ -283,7 +283,7 @@ fn dir_target_anchors_cache_under_the_dir() {
     let tmp = tempfile::tempdir().unwrap();
     let cfg = call(tmp.path().to_path_buf(), None).unwrap();
     assert_eq!(
-        cfg.cache_path,
+        cfg.sidecars.cache_path,
         tmp.path().join(".fermut").join("cache.json")
     );
 }
@@ -412,12 +412,16 @@ fn select_tests_narrows_coverage_and_disables_history() {
     f.coverage = Some(cov);
     f.select_tests = Some(sel);
     let cfg = call_with_filter(root.clone(), None, f).unwrap();
-    assert!(!cfg.history, "a narrowed run must not record history");
+    assert!(
+        !cfg.sidecars.history,
+        "a narrowed run must not record history"
+    );
     let full = cfg
-        .coverage_unselected
+        .coverage
+        .unselected
         .as_ref()
         .expect("full contexts kept");
-    let narrowed = cfg.coverage.as_ref().unwrap();
+    let narrowed = cfg.coverage.contexts.as_ref().unwrap();
     assert!(full.tests_for(&src, 2).is_some());
     assert!(narrowed.tests_for(&src, 2).is_none());
     assert!(narrowed.tests_for(&src, 1).is_some());
@@ -478,8 +482,8 @@ fn no_coverage_clears_config_coverage() {
     let mut f = empty_filter();
     f.no_coverage = true;
     let cfg = call_with_filter(tmp.path().to_path_buf(), None, f).unwrap();
-    assert!(cfg.coverage_path.is_none());
-    assert!(cfg.coverage.is_none());
+    assert!(cfg.coverage.path.is_none());
+    assert!(cfg.coverage.contexts.is_none());
 }
 
 #[test]
@@ -628,7 +632,10 @@ fn smart_order_defaults_on() {
     let tmp = tempfile::tempdir().unwrap();
     let cfg = call_with_filter(tmp.path().to_path_buf(), None, empty_filter()).unwrap();
     assert!(cfg.smart_order, "smart ordering is on by default");
-    assert!(cfg.kill_order_path.ends_with(".fermut/kill-order.json"));
+    assert!(cfg
+        .sidecars
+        .kill_order_path
+        .ends_with(".fermut/kill-order.json"));
 }
 
 #[test]
@@ -645,11 +652,11 @@ fn kill_order_path_from_config_resolves_against_config_dir() {
     let cfg = call_with_filter(tmp.path().to_path_buf(), None, empty_filter()).unwrap();
     // `resolve_path` canonicalizes (on macOS `/var` → `/private/var`), so
     // compare the tail + absoluteness rather than the exact temp prefix.
-    assert!(cfg.kill_order_path.is_absolute());
+    assert!(cfg.sidecars.kill_order_path.is_absolute());
     assert!(
-        cfg.kill_order_path.ends_with("artifacts/ko.json"),
+        cfg.sidecars.kill_order_path.ends_with("artifacts/ko.json"),
         "kill_order_path {:?} should resolve under the config dir",
-        cfg.kill_order_path
+        cfg.sidecars.kill_order_path
     );
 }
 
@@ -718,7 +725,7 @@ fn timeout_factor_from_config_and_rejects_below_two() {
     let tmp = tempfile::tempdir().unwrap();
     std::fs::write(tmp.path().join("fermut.toml"), "timeout_factor = 3.0\n").unwrap();
     let cfg = call_with_filter(tmp.path().to_path_buf(), None, empty_filter()).unwrap();
-    assert_eq!(cfg.timeout_factor, Some(3.0));
+    assert_eq!(cfg.exec.timeout_factor, Some(3.0));
     let mut args = run_args(empty_filter());
     args.timeout_factor = Some(1.5);
     let err = build_config(tmp.path().to_path_buf(), args)
@@ -730,21 +737,21 @@ fn timeout_factor_from_config_and_rejects_below_two() {
     let none = tempfile::tempdir().unwrap();
     let cfg = call_with_filter(none.path().to_path_buf(), None, empty_filter()).unwrap();
     assert_eq!(
-        cfg.timeout_factor,
+        cfg.exec.timeout_factor,
         Some(crate::config::DEFAULT_TIMEOUT_FACTOR)
     );
     let mut args = run_args(empty_filter());
     args.timeout_factor = Some(0.0);
     let cfg = build_config(tmp.path().to_path_buf(), args).unwrap();
-    assert_eq!(cfg.timeout_factor, None);
+    assert_eq!(cfg.exec.timeout_factor, None);
     std::fs::write(none.path().join("fermut.toml"), "timeout_factor = 0\n").unwrap();
     let cfg = call_with_filter(none.path().to_path_buf(), None, empty_filter()).unwrap();
-    assert_eq!(cfg.timeout_factor, None);
+    assert_eq!(cfg.exec.timeout_factor, None);
 
     let mut args = run_args(empty_filter());
     args.baseline_secs = Some(1.5);
     let cfg = build_config(tmp.path().to_path_buf(), args).unwrap();
-    assert_eq!(cfg.baseline_secs, Some(1.5));
+    assert_eq!(cfg.exec.baseline_secs, Some(1.5));
     let mut args = run_args(empty_filter());
     args.baseline_secs = Some(-1.0);
     assert!(build_config(tmp.path().to_path_buf(), args).is_err());
@@ -784,7 +791,7 @@ fn max_memory_reads_the_config_file_and_rejects_a_bad_size() {
     let toml = tmp.path().join("fermut.toml");
     std::fs::write(&toml, "max_memory = \"1G\"\n").unwrap();
     let cfg = call(tmp.path().to_path_buf(), None).unwrap();
-    assert_eq!(cfg.max_memory, MemoryCap::Bytes(1 << 30));
+    assert_eq!(cfg.exec.max_memory, MemoryCap::Bytes(1 << 30));
 
     std::fs::write(&toml, "max_memory = \"big\"\n").unwrap();
     let err = call(tmp.path().to_path_buf(), None).unwrap_err();
@@ -803,6 +810,7 @@ fn the_timeout_factor_defaults_on_unless_turned_off() {
         tweak(&mut args);
         build_config(tmp.path().to_path_buf(), args)
             .unwrap()
+            .exec
             .timeout_factor
     };
     assert_eq!(factor("", &|_| ()), Some(3.0));
@@ -991,8 +999,8 @@ fn stale_auto_discovered_coverage_is_ignored_with_a_warning() {
     let log = logged(|| cfg = Some(call(root.clone(), None).unwrap()));
     assert!(log.contains("ignoring auto-discovered coverage"), "{log}");
     let cfg = cfg.unwrap();
-    assert!(cfg.coverage_path.is_none());
-    assert!(cfg.coverage.is_none());
+    assert!(cfg.coverage.path.is_none());
+    assert!(cfg.coverage.contexts.is_none());
 }
 
 #[test]
@@ -1006,7 +1014,7 @@ fn select_tests_without_coverage_warns_and_runs_full_suite() {
     let log = logged(|| cfg = Some(call_with_filter(tmp.path().to_path_buf(), None, f).unwrap()));
     assert!(log.contains("--select-tests needs coverage data"), "{log}");
     let cfg = cfg.unwrap();
-    assert!(cfg.coverage.is_none() && cfg.coverage_unselected.is_none());
+    assert!(cfg.coverage.contexts.is_none() && cfg.coverage.unselected.is_none());
 }
 
 #[test]
@@ -1018,7 +1026,7 @@ fn no_cache_audit_and_cli_shard_are_taken_verbatim() {
     args.cache_audit_rate = Some(0.5);
     args.shard = Some((1, 4));
     let cfg = build_config(tmp.path().to_path_buf(), args).unwrap();
-    assert_eq!(cfg.cache_audit_rate, 0.0);
+    assert_eq!(cfg.sidecars.cache_audit_rate, 0.0);
     assert_eq!(cfg.shard, Some((1, 4)), "CLI shard beats config");
 }
 
@@ -1115,10 +1123,10 @@ fn stale_auto_discovered_coverage_is_declined() {
     let mut out = None;
     let log = logged(|| out = Some(call(root.clone(), None).unwrap()));
     let cfg = out.unwrap();
-    assert!(cfg.coverage_path.is_none());
-    assert!(cfg.coverage.is_none());
+    assert!(cfg.coverage.path.is_none());
+    assert!(cfg.coverage.contexts.is_none());
     assert!(log.contains("ignoring auto-discovered coverage"), "{log}");
-    let note = cfg.coverage_note.expect("dropped coverage leaves a note");
+    let note = cfg.coverage.note.expect("dropped coverage leaves a note");
     assert!(
         note.contains("a.py") && note.contains("fermut coverage"),
         "{note}"
@@ -1165,8 +1173,8 @@ fn content_stale_auto_coverage_is_refreshed_and_kept() {
     assert!(log.contains("refreshing it incrementally"), "{log}");
     assert!(!log.contains("ignoring auto-discovered coverage"), "{log}");
     let cfg = out.unwrap();
-    assert_eq!(cfg.coverage_path, Some(root.join(".coverage")));
-    assert!(cfg.coverage_note.is_none());
+    assert_eq!(cfg.coverage.path, Some(root.join(".coverage")));
+    assert!(cfg.coverage.note.is_none());
 }
 
 #[test]
@@ -1188,10 +1196,10 @@ fn stale_explicit_coverage_is_kept_but_cache_keys_on_files() {
     let log = logged(|| out = Some(call_with_filter(root.clone(), None, filter).unwrap()));
     assert!(log.contains("looks stale"), "{log}");
     let cfg = out.unwrap();
-    assert_eq!(cfg.coverage_path, Some(root.join(".coverage")));
-    assert_eq!(cfg.cache_scope, CacheScope::File);
+    assert_eq!(cfg.coverage.path, Some(root.join(".coverage")));
+    assert_eq!(cfg.sidecars.cache_scope, CacheScope::File);
     // Shown after the summary too, where `-q` doesn't hide it.
-    assert!(cfg.coverage_note.unwrap().contains("fermut coverage"));
+    assert!(cfg.coverage.note.unwrap().contains("fermut coverage"));
 }
 
 #[test]
@@ -1211,8 +1219,8 @@ fn config_default_coverage_db_is_refreshed_like_auto() {
     let log = logged(|| out = Some(call(root.clone(), None).unwrap()));
     assert!(log.contains("refreshing it incrementally"), "{log}");
     let cfg = out.unwrap();
-    assert_eq!(cfg.coverage_path, Some(root.join(".coverage")));
-    assert!(cfg.coverage_note.is_none());
+    assert_eq!(cfg.coverage.path, Some(root.join(".coverage")));
+    assert!(cfg.coverage.note.is_none());
 }
 
 #[test]
@@ -1234,7 +1242,7 @@ fn coverage_stale_only_by_a_test_edit_keeps_the_coverage_cache_scope() {
     let mut out = None;
     let log = logged(|| out = Some(call(root.clone(), None).unwrap()));
     assert!(log.contains("test_m.py"), "{log}");
-    assert_eq!(out.unwrap().cache_scope, CacheScope::Coverage);
+    assert_eq!(out.unwrap().sidecars.cache_scope, CacheScope::Coverage);
 }
 
 #[test]
@@ -1247,8 +1255,8 @@ fn failed_refresh_of_stale_auto_coverage_drops_it_with_a_note() {
     assert!(log.contains("failed"), "{log}");
     assert!(log.contains("ignoring auto-discovered coverage"), "{log}");
     let cfg = out.unwrap();
-    assert!(cfg.coverage_path.is_none());
-    let note = cfg.coverage_note.expect("dropped coverage leaves a note");
+    assert!(cfg.coverage.path.is_none());
+    let note = cfg.coverage.note.expect("dropped coverage leaves a note");
     assert!(note.contains("m.py"), "{note}");
 }
 
@@ -1294,7 +1302,7 @@ fn no_cache_audit_zeroes_the_rate() {
     args.no_cache_audit = true;
     args.cache_audit_rate = Some(0.5);
     let cfg = build_config(tmp.path().to_path_buf(), args).unwrap();
-    assert_eq!(cfg.cache_audit_rate, 0.0);
+    assert_eq!(cfg.sidecars.cache_audit_rate, 0.0);
 }
 
 #[test]

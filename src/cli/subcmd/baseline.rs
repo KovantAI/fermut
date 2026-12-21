@@ -232,8 +232,8 @@ pub(crate) fn compute_baseline(args: BaselineArgs) -> Result<BaselineReport> {
             None,
         );
         entry.baseline = true;
-        if let Err(e) = crate::history::append(&cfg.history_path, &entry) {
-            tracing::warn!(error = %e, path = %cfg.history_path.display(), "baseline: could not write history anchor");
+        if let Err(e) = crate::history::append(&cfg.sidecars.history_path, &entry) {
+            tracing::warn!(error = %e, path = %cfg.sidecars.history_path.display(), "baseline: could not write history anchor");
         }
     }
 

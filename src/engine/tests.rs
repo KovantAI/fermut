@@ -1,4 +1,5 @@
 use super::*;
+use crate::config::{ExecConfig, SidecarConfig};
 use crate::config::{MemoryCap, RunnerKind};
 use crate::mutator::Operator;
 use ruff_text_size::{TextRange, TextSize};
@@ -274,8 +275,14 @@ impl ScopeFixture {
         Config {
             source_root: self.root().join("src"),
             tests: Some(self.root().join("tests")),
-            coverage,
-            runner,
+            coverage: CoverageConfig {
+                contexts: coverage,
+                ..base_test_config().coverage
+            },
+            exec: ExecConfig {
+                runner,
+                ..base_test_config().exec
+            },
             ..base_test_config()
         }
     }
@@ -350,8 +357,22 @@ pub(super) fn base_test_config() -> Config {
         source_root: PathBuf::from("."),
         tests: None,
         jobs: None,
-        timeout_secs: 30,
-        timeout_explicit: false,
+        exec: ExecConfig {
+            timeout_secs: 30,
+            timeout_explicit: false,
+            schemata: false,
+            runner: RunnerKind::Pytest,
+            python: None,
+            isolation: IsolationMode::Auto,
+            verify_baseline: false,
+            private_home: true,
+            keep_output: false,
+            baseline_timeout_secs: 300,
+            max_time_secs: None,
+            timeout_factor: None,
+            baseline_secs: None,
+            max_memory: MemoryCap::Auto,
+        },
         ty_filter: false,
         ruff_filter: false,
         tce: false,
@@ -363,50 +384,42 @@ pub(super) fn base_test_config() -> Config {
         overrides: Default::default(),
         diff_base: None,
         since: None,
-        coverage_path: None,
-        coverage: None,
-        coverage_unselected: None,
-        coverage_note: None,
+        coverage: CoverageConfig {
+            path: None,
+            contexts: None,
+            unselected: None,
+            note: None,
+        },
         hypothesis_seed: None,
         pytest_args: Vec::new(),
-        cache: false,
-        cache_audit_rate: 0.0,
-        cache_path: PathBuf::from(".fermut/cache.json"),
+        sidecars: SidecarConfig {
+            cache: false,
+            cache_audit_rate: 0.0,
+            cache_path: PathBuf::from(".fermut/cache.json"),
+            kill_order_path: PathBuf::from(".fermut/kill-order.json"),
+            dominators_path: PathBuf::from(".fermut/dominators.json"),
+            ledger_path: PathBuf::from(".fermut/ledger.toml"),
+            history: false,
+            history_path: PathBuf::from(".fermut/history.jsonl"),
+            cache_scope: CacheScope::File,
+        },
         smart_order: false,
         pytest_plugin: false,
-        schemata: false,
-        kill_order_path: PathBuf::from(".fermut/kill-order.json"),
-        dominators_path: PathBuf::from(".fermut/dominators.json"),
-        ledger_path: PathBuf::from(".fermut/ledger.toml"),
         operator_profile: crate::config::OperatorProfile::Classic,
         only_dominators: false,
         inferred_audit_rate: 0.0,
-        history: false,
-        history_path: PathBuf::from(".fermut/history.jsonl"),
         sample_ratio: None,
         sample_seed: None,
         shard: None,
         mutants_from: None,
         select: None,
-        runner: RunnerKind::Pytest,
-        python: None,
         unittest_pattern: None,
         unittest_top_level: None,
         unittest_cwd: None,
-        isolation: IsolationMode::Auto,
         equiv_detect: false,
-        cache_scope: CacheScope::File,
         fail_under: None,
         exclude: Vec::new(),
         ignore_patterns: Vec::new(),
-        verify_baseline: false,
-        private_home: true,
-        keep_output: false,
-        baseline_timeout_secs: 300,
-        max_time_secs: None,
-        timeout_factor: None,
-        baseline_secs: None,
-        max_memory: MemoryCap::Auto,
         record_kill_sets: None,
     }
 }
@@ -568,7 +581,7 @@ fn eval_in_file(
 ) -> MutantOutcome {
     let a = analyze_unique_files(
         std::slice::from_ref(m),
-        matches!(cfg.cache_scope, CacheScope::Scope),
+        matches!(cfg.sidecars.cache_scope, CacheScope::Scope),
         false,
     );
     let ctx = EvalCtx {
@@ -627,7 +640,10 @@ fn scope_mode_verdict_survives_a_line_added_to_a_sibling() {
     let tmp = tempfile::tempdir().unwrap();
     let path = tmp.path().join("m.py");
     let cfg = Config {
-        cache_scope: CacheScope::Scope,
+        sidecars: SidecarConfig {
+            cache_scope: CacheScope::Scope,
+            ..base_test_config().sidecars
+        },
         ..base_test_config()
     };
     let cache = Mutex::new(Cache::default());
@@ -710,7 +726,10 @@ fn identity_hash_uses_the_coverage_identity() {
     std::fs::write(&cov_path, doc).unwrap();
     let cov = CoverageContexts::from_json(&cov_path, tmp.path(), tmp.path()).unwrap();
     let cfg = Config {
-        coverage: Some(cov.clone()),
+        coverage: CoverageConfig {
+            contexts: Some(cov.clone()),
+            ..base_test_config().coverage
+        },
         ..base_test_config()
     };
     let id = CovIdentity::build(&cov, &tmp.path().join("tests"), [py.as_path()]);
@@ -755,7 +774,10 @@ fn order_by_value_puts_covered_mutants_first() {
     // Input order is uncovered-first; ordering must swap it.
     let mut mutants = vec![Arc::new(uncovered.clone()), Arc::new(covered.clone())];
     let cfg = Config {
-        coverage: Some(cov),
+        coverage: CoverageConfig {
+            contexts: Some(cov),
+            ..base_test_config().coverage
+        },
         ..base_test_config()
     };
     order_by_value(&mut mutants, &cfg);
@@ -889,7 +911,10 @@ fn eval_cached(
     audit_rate: Option<f64>,
 ) -> (MutantOutcome, CacheStats) {
     let cfg = Config {
-        cache_audit_rate: audit_rate.unwrap_or(0.0),
+        sidecars: SidecarConfig {
+            cache_audit_rate: audit_rate.unwrap_or(0.0),
+            ..fx.config(RunnerKind::Pytest, true).sidecars
+        },
         ..fx.config(RunnerKind::Pytest, true)
     };
     eval_with(fx, &cfg, runner, cache, src_hash, audit_rate.is_some())
@@ -1201,7 +1226,10 @@ fn source_edit_or_run_shape_change_takes_no_delta() {
     );
     add_test_c(&fx);
     let cfg = Config {
-        timeout_secs: 99,
+        exec: ExecConfig {
+            timeout_secs: 99,
+            ..fx.config(RunnerKind::Pytest, true).exec
+        },
         ..fx.config(RunnerKind::Pytest, true)
     };
     let reshaped = DeltaRunner::new(Verdict::Survive, Some(Verdict::Survive));
@@ -1225,7 +1253,10 @@ fn audited_delta_survivor_uses_the_full_run() {
     add_test_c(&fx);
     let second = DeltaRunner::new(Verdict::KillBy(TEST_A), Some(Verdict::Survive));
     let cfg = Config {
-        cache_audit_rate: 0.05,
+        sidecars: SidecarConfig {
+            cache_audit_rate: 0.05,
+            ..fx.config(RunnerKind::Pytest, true).sidecars
+        },
         ..fx.config(RunnerKind::Pytest, true)
     };
     // The first delta of a run is always audited.
@@ -1353,6 +1384,7 @@ fn narrow_to_baseline_needs_a_deselection_and_no_select_tests() {
     let n = narrow_to_baseline(&cfg, &d).expect("narrowed");
     let line1 = |c: &Config| {
         c.coverage
+            .contexts
             .as_ref()
             .unwrap()
             .tests_for_mutant(&fx.mutant(1))
@@ -1360,7 +1392,7 @@ fn narrow_to_baseline_needs_a_deselection_and_no_select_tests() {
     };
     assert_eq!(line1(&n), Some(vec![TEST_B.to_string()]));
     assert!(
-        n.coverage_unselected.is_some(),
+        n.coverage.unselected.is_some(),
         "full contexts kept for the filter"
     );
     assert!(
@@ -1393,7 +1425,10 @@ fn selection_baseline_runs_the_union_of_covering_tests() {
     // whole suite): the whole-suite baseline.
     assert_eq!(selection_baseline_ids(&cfg, &run(&[1])), None);
     let uncovered = Config {
-        coverage: None,
+        coverage: CoverageConfig {
+            contexts: None,
+            ..picked.clone().coverage
+        },
         ..picked.clone()
     };
     assert_eq!(selection_baseline_ids(&uncovered, &run(&[1])), None);
@@ -1417,12 +1452,16 @@ fn killer_outside_select_tests_is_no_killer_hit() {
     let full = fx.config(RunnerKind::Pytest, true);
     let narrowed = full
         .coverage
+        .contexts
         .as_ref()
         .unwrap()
         .select(&std::iter::once(TEST_B.to_string()).collect());
     let cfg = Config {
-        coverage_unselected: full.coverage.clone(),
-        coverage: Some(narrowed),
+        coverage: CoverageConfig {
+            unselected: full.coverage.contexts.clone(),
+            contexts: Some(narrowed),
+            ..full.coverage
+        },
         ..full
     };
     let runner = ScriptRunner::surviving();
@@ -1736,15 +1775,21 @@ fn persist_survives_every_bookkeeping_write_failure() {
     std::fs::write(&garbage, "{not json").unwrap();
     let cfg = Config {
         source_root: tmp.path().to_path_buf(),
-        cache: true,
-        cache_path: bad("cache.json"),
+        sidecars: SidecarConfig {
+            cache: true,
+            cache_path: bad("cache.json"),
+            kill_order_path: bad("kill-order.json"),
+            history: true,
+            history_path: bad("history.jsonl"),
+            dominators_path: garbage,
+            ..base_test_config().sidecars
+        },
         smart_order: true,
-        kill_order_path: bad("kill-order.json"),
         record_kill_sets: Some(bad("kill-sets.jsonl")),
-        history: true,
-        history_path: bad("history.jsonl"),
-        dominators_path: garbage,
-        max_time_secs: Some(1),
+        exec: ExecConfig {
+            max_time_secs: Some(1),
+            ..base_test_config().exec
+        },
         ..base_test_config()
     };
     let runner = AuditByIdRunner {
@@ -1811,7 +1856,10 @@ fn analyze_unique_files_degrades_per_file() {
     // Scope mode keys the cache on the enclosing scope when a map exists,
     // and falls back to the file hash when it doesn't.
     let cfg = Config {
-        cache_scope: CacheScope::Scope,
+        sidecars: SidecarConfig {
+            cache_scope: CacheScope::Scope,
+            ..base_test_config().sidecars
+        },
         ..base_test_config()
     };
     let scoped = mutant_identity_hash(&cfg, &good, &a.hashes, &a.scope_maps, None);
@@ -1857,15 +1905,21 @@ fn persist_survives_every_side_write_failing() {
     let dominators = tmp.path().join("dominators.json");
     std::fs::write(&dominators, "not json").unwrap();
     let cfg = Config {
-        cache: true,
-        cache_path: under("cache.json"),
+        sidecars: SidecarConfig {
+            cache: true,
+            cache_path: under("cache.json"),
+            kill_order_path: under("kill-order.json"),
+            history: true,
+            history_path: under("history.jsonl"),
+            dominators_path: dominators,
+            ..base_test_config().sidecars
+        },
         smart_order: true,
-        kill_order_path: under("kill-order.json"),
         record_kill_sets: Some(under("kill-sets.jsonl")),
-        history: true,
-        history_path: under("history.jsonl"),
-        dominators_path: dominators,
-        max_time_secs: Some(1),
+        exec: ExecConfig {
+            max_time_secs: Some(1),
+            ..base_test_config().exec
+        },
         ..base_test_config()
     };
     let m = Arc::new(arith_mutant("return x + 0", "+", "-"));
@@ -1906,7 +1960,10 @@ fn stale_dominator_store_yields_no_score() {
     });
     std::fs::write(&path, store.to_string()).unwrap();
     let cfg = Config {
-        dominators_path: path,
+        sidecars: SidecarConfig {
+            dominators_path: path,
+            ..base_test_config().sidecars
+        },
         ..base_test_config()
     };
     let m = Arc::new(arith_mutant("return x + 0", "+", "-"));
@@ -1937,7 +1994,10 @@ fn runner_build_picks_each_kind_without_spawning() {
     let m = Arc::new(arith_mutant("return x + 0", "+", "-"));
     for kind in [RunnerKind::Pytest, RunnerKind::Rstest, RunnerKind::Unittest] {
         let cfg = Config {
-            runner: kind,
+            exec: ExecConfig {
+                runner: kind,
+                ..base_test_config().exec
+            },
             tests: Some(PathBuf::from("tests")),
             ..base_test_config()
         };
@@ -1955,7 +2015,10 @@ fn runner_build_picks_each_kind_without_spawning() {
 fn save_flakes_merges_this_runs_flakes_and_logs_rechecks() {
     let dir = tempfile::tempdir().unwrap();
     let cfg = Config {
-        kill_order_path: dir.path().join("kill-order.json"),
+        sidecars: SidecarConfig {
+            kill_order_path: dir.path().join("kill-order.json"),
+            ..base_test_config().sidecars
+        },
         ..base_test_config()
     };
     let log = crate::util::logged(|| {
@@ -1970,7 +2033,7 @@ fn save_flakes_merges_this_runs_flakes_and_logs_rechecks() {
         log.contains("2 kills re-checked, 1 didn't happen again"),
         "{log}"
     );
-    let path = crate::flaky::path_beside(&cfg.kill_order_path);
+    let path = crate::flaky::path_beside(&cfg.sidecars.kill_order_path);
     assert!(crate::flaky::Flaky::load(&path).contains(TEST_A));
 }
 
@@ -1978,11 +2041,14 @@ fn save_flakes_merges_this_runs_flakes_and_logs_rechecks() {
 fn save_flakes_warns_when_the_file_cannot_be_written() {
     let dir = tempfile::tempdir().unwrap();
     let cfg = Config {
-        kill_order_path: dir.path().join("kill-order.json"),
+        sidecars: SidecarConfig {
+            kill_order_path: dir.path().join("kill-order.json"),
+            ..base_test_config().sidecars
+        },
         ..base_test_config()
     };
     // A directory where the file goes: the write fails, the run doesn't.
-    std::fs::create_dir(crate::flaky::path_beside(&cfg.kill_order_path)).unwrap();
+    std::fs::create_dir(crate::flaky::path_beside(&cfg.sidecars.kill_order_path)).unwrap();
     let log = crate::util::logged(|| {
         with_ctx(&cfg, &KillRunner, None, Vec::new(), |ctx| {
             ctx.flaky.add([TEST_A.to_string()]);

@@ -157,7 +157,7 @@ impl RunEnv {
             os: std::env::consts::OS.into(),
             arch: std::env::consts::ARCH.into(),
             command: redact_command(std::env::args()),
-            runner: cfg.runner.to_string(),
+            runner: cfg.exec.runner.to_string(),
             python: redact_home(&python.display().to_string()),
             python_version: probed.as_ref().map(|p| p.python.clone()),
             packages: probed.map(|p| p.packages).unwrap_or_default(),

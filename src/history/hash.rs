@@ -57,22 +57,22 @@ fn hash_with_shard(cfg: &Config, shard: Option<(u32, u32)>, mutants_from: Option
     // must no longer hash identically to a full run (which is what forced the
     // PR gate onto `--no-history` and the trend merge onto a manual `ci_scope`).
     h.update(b"v2|runner=");
-    h.update(format!("{:?}", cfg.runner).as_bytes());
+    h.update(format!("{:?}", cfg.exec.runner).as_bytes());
     h.update(b"|python=");
-    match &cfg.python {
+    match &cfg.exec.python {
         Some(p) => feed(&mut h, p.as_os_str().as_encoded_bytes()),
         None => h.update(b"none"),
     }
     h.update(b"|timeout=");
-    h.update(cfg.timeout_secs.to_le_bytes());
+    h.update(cfg.exec.timeout_secs.to_le_bytes());
     // Scores under a budgeted timeout aren't comparable with flat-timeout
     // ones. Fed only when set, so existing hashes are unchanged.
-    if let Some(f) = cfg.timeout_factor {
+    if let Some(f) = cfg.exec.timeout_factor {
         h.update(b"|timeout_factor=");
         h.update(f.to_le_bytes());
     }
     // Explicit caps only, as in the cache scope (engine.rs).
-    if let crate::config::MemoryCap::Bytes(b) = cfg.max_memory {
+    if let crate::config::MemoryCap::Bytes(b) = cfg.exec.max_memory {
         h.update(b"|max_memory=");
         h.update(b.to_le_bytes());
     }
@@ -87,7 +87,7 @@ fn hash_with_shard(cfg: &Config, shard: Option<(u32, u32)>, mutants_from: Option
     // moved only order-dependent mutants).
     // Fed only on opt-out, like the seed below: existing history keeps its
     // hash under the (new) private-home default.
-    if !cfg.private_home {
+    if !cfg.exec.private_home {
         h.update(b"|home=real");
     }
     let seed = crate::runner::hash_seed();
@@ -101,7 +101,7 @@ fn hash_with_shard(cfg: &Config, shard: Option<(u32, u32)>, mutants_from: Option
         feed(&mut h, a.as_bytes());
     }
     h.update(b"|cov=");
-    h.update(if cfg.coverage.is_some() {
+    h.update(if cfg.coverage.contexts.is_some() {
         &b"on"[..]
     } else {
         &b"off"[..]
@@ -256,7 +256,7 @@ fn hash_with_shard(cfg: &Config, shard: Option<(u32, u32)>, mutants_from: Option
         rel_to(&cfg.source_root, &cfg.tests_path()).as_bytes(),
     );
     h.update(b"|covpath=");
-    match &cfg.coverage_path {
+    match &cfg.coverage.path {
         Some(p) => feed(&mut h, rel_to(&cfg.source_root, p).as_bytes()),
         None => h.update(b"none"),
     }
@@ -292,6 +292,7 @@ fn feed_ops(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::{CoverageConfig, ExecConfig, SidecarConfig};
     use std::path::PathBuf;
 
     /// Minimal `Config` for exercising `config_hash`. Only the fields the hash
@@ -302,8 +303,22 @@ mod tests {
             source_root: PathBuf::from("."),
             tests: None,
             jobs: None,
-            timeout_secs: 30,
-            timeout_explicit: false,
+            exec: ExecConfig {
+                timeout_secs: 30,
+                timeout_explicit: false,
+                schemata: false,
+                runner: RunnerKind::Pytest,
+                python: None,
+                isolation: IsolationMode::Auto,
+                verify_baseline: false,
+                private_home: true,
+                keep_output: false,
+                baseline_timeout_secs: 300,
+                max_time_secs: None,
+                timeout_factor: None,
+                baseline_secs: None,
+                max_memory: crate::config::MemoryCap::Auto,
+            },
             ty_filter: false,
             ruff_filter: false,
             tce: false,
@@ -315,50 +330,42 @@ mod tests {
             overrides: Default::default(),
             diff_base: None,
             since: None,
-            coverage_path: None,
-            coverage: None,
-            coverage_unselected: None,
-            coverage_note: None,
+            coverage: CoverageConfig {
+                path: None,
+                contexts: None,
+                unselected: None,
+                note: None,
+            },
             hypothesis_seed: None,
             pytest_args: Vec::new(),
-            cache: false,
-            cache_audit_rate: 0.0,
-            cache_path: PathBuf::from(".fermut/cache.json"),
+            sidecars: SidecarConfig {
+                cache: false,
+                cache_audit_rate: 0.0,
+                cache_path: PathBuf::from(".fermut/cache.json"),
+                kill_order_path: PathBuf::from(".fermut/kill-order.json"),
+                dominators_path: PathBuf::from(".fermut/dominators.json"),
+                ledger_path: PathBuf::from(".fermut/ledger.toml"),
+                history: false,
+                history_path: PathBuf::from(".fermut/history.jsonl"),
+                cache_scope: CacheScope::File,
+            },
             smart_order: false,
             pytest_plugin: false,
-            schemata: false,
-            kill_order_path: PathBuf::from(".fermut/kill-order.json"),
-            dominators_path: PathBuf::from(".fermut/dominators.json"),
-            ledger_path: PathBuf::from(".fermut/ledger.toml"),
             operator_profile: crate::config::OperatorProfile::Classic,
             only_dominators: false,
             inferred_audit_rate: 0.0,
-            history: false,
-            history_path: PathBuf::from(".fermut/history.jsonl"),
             sample_ratio: None,
             sample_seed: None,
             shard: None,
             mutants_from: None,
             select: None,
-            runner: RunnerKind::Pytest,
-            python: None,
             unittest_pattern: None,
             unittest_top_level: None,
             unittest_cwd: None,
-            isolation: IsolationMode::Auto,
             equiv_detect: false,
-            cache_scope: CacheScope::File,
             fail_under: None,
             exclude: Vec::new(),
             ignore_patterns: Vec::new(),
-            verify_baseline: false,
-            private_home: true,
-            keep_output: false,
-            baseline_timeout_secs: 300,
-            max_time_secs: None,
-            timeout_factor: None,
-            baseline_secs: None,
-            max_memory: crate::config::MemoryCap::Auto,
             record_kill_sets: None,
         }
     }
@@ -367,7 +374,7 @@ mod tests {
     fn only_opting_out_of_the_private_home_changes_the_hash() {
         // The pinned classic hash below is taken with the default (on).
         let mut off = cfg();
-        off.private_home = false;
+        off.exec.private_home = false;
         assert_ne!(config_hash(&cfg()), config_hash(&off));
     }
 
@@ -494,12 +501,18 @@ mod tests {
         });
         assert_ne!(base, inferred, "an inferred-kill run must differ");
         let budgeted = config_hash(&Config {
-            timeout_factor: Some(3.0),
+            exec: ExecConfig {
+                timeout_factor: Some(3.0),
+                ..cfg().exec
+            },
             ..cfg()
         });
         assert_ne!(base, budgeted, "a budgeted-timeout run must differ");
         let capped = config_hash(&Config {
-            max_memory: crate::config::MemoryCap::Bytes(1 << 30),
+            exec: ExecConfig {
+                max_memory: crate::config::MemoryCap::Bytes(1 << 30),
+                ..cfg().exec
+            },
             ..cfg()
         });
         assert_ne!(base, capped, "an explicitly memory-capped run must differ");
@@ -548,7 +561,10 @@ mod tests {
             ..cfg()
         });
         let covpath = config_hash(&Config {
-            coverage_path: Some(PathBuf::from("cov.json")),
+            coverage: CoverageConfig {
+                path: Some(PathBuf::from("cov.json")),
+                ..cfg().coverage
+            },
             ..cfg()
         });
         assert_ne!(base, tests, "different --tests must differ");

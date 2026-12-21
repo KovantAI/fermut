@@ -257,10 +257,15 @@ pub fn build_chain(cfg: &Config) -> Result<Vec<Box<dyn Filter>>> {
         )?));
     }
 
-    if let Some(ctx) = cfg.coverage_unselected.as_ref().or(cfg.coverage.as_ref()) {
+    if let Some(ctx) = cfg
+        .coverage
+        .unselected
+        .as_ref()
+        .or(cfg.coverage.contexts.as_ref())
+    {
         chain.push(Box::new(coverage::CoverageFilter::new(ctx.clone())));
     }
-    if let (Some(full), Some(narrowed)) = (&cfg.coverage_unselected, &cfg.coverage) {
+    if let (Some(full), Some(narrowed)) = (&cfg.coverage.unselected, &cfg.coverage.contexts) {
         chain.push(Box::new(coverage::SelectionFilter::new(
             full.clone(),
             narrowed.clone(),
@@ -359,7 +364,9 @@ mod chain_order_tests {
     use std::sync::Arc;
 
     use super::{build_chain, CANONICAL_ORDER};
-    use crate::config::{CacheScope, Config, IsolationMode, RunnerKind};
+    use crate::config::{
+        CacheScope, Config, CoverageConfig, ExecConfig, IsolationMode, RunnerKind, SidecarConfig,
+    };
     use crate::filter::coverage::CoverageContexts;
     use crate::mutator::Operator;
     use std::collections::HashSet;
@@ -370,8 +377,22 @@ mod chain_order_tests {
             source_root: PathBuf::from("."),
             tests: None,
             jobs: None,
-            timeout_secs: 30,
-            timeout_explicit: false,
+            exec: ExecConfig {
+                timeout_secs: 30,
+                timeout_explicit: false,
+                schemata: false,
+                runner: RunnerKind::Pytest,
+                python: None,
+                isolation: IsolationMode::Auto,
+                verify_baseline: false,
+                private_home: true,
+                keep_output: false,
+                baseline_timeout_secs: 300,
+                max_time_secs: None,
+                timeout_factor: None,
+                baseline_secs: None,
+                max_memory: crate::config::MemoryCap::Auto,
+            },
             ty_filter: false,
             ruff_filter: false,
             tce: false,
@@ -383,50 +404,42 @@ mod chain_order_tests {
             overrides: Default::default(),
             diff_base: None,
             since: None,
-            coverage_path: None,
-            coverage: None,
-            coverage_unselected: None,
-            coverage_note: None,
+            coverage: CoverageConfig {
+                path: None,
+                contexts: None,
+                unselected: None,
+                note: None,
+            },
             hypothesis_seed: None,
             pytest_args: Vec::new(),
-            cache: false,
-            cache_audit_rate: 0.0,
-            cache_path: PathBuf::from(".fermut/cache.json"),
+            sidecars: SidecarConfig {
+                cache: false,
+                cache_audit_rate: 0.0,
+                cache_path: PathBuf::from(".fermut/cache.json"),
+                kill_order_path: PathBuf::from(".fermut/kill-order.json"),
+                dominators_path: PathBuf::from(".fermut/dominators.json"),
+                ledger_path: PathBuf::from(".fermut/ledger.toml"),
+                history: false,
+                history_path: PathBuf::from(".fermut/history.jsonl"),
+                cache_scope: CacheScope::File,
+            },
             smart_order: false,
             pytest_plugin: false,
-            schemata: false,
-            kill_order_path: PathBuf::from(".fermut/kill-order.json"),
-            dominators_path: PathBuf::from(".fermut/dominators.json"),
-            ledger_path: PathBuf::from(".fermut/ledger.toml"),
             operator_profile: crate::config::OperatorProfile::Classic,
             only_dominators: false,
             inferred_audit_rate: 0.0,
-            history: false,
-            history_path: PathBuf::from(".fermut/history.jsonl"),
             sample_ratio: None,
             sample_seed: None,
             shard: None,
             mutants_from: None,
             select: None,
-            runner: RunnerKind::Pytest,
-            python: None,
             unittest_pattern: None,
             unittest_top_level: None,
             unittest_cwd: None,
-            isolation: IsolationMode::Auto,
             equiv_detect: false,
-            cache_scope: CacheScope::File,
             fail_under: None,
             exclude: Vec::new(),
             ignore_patterns: Vec::new(),
-            verify_baseline: false,
-            private_home: true,
-            keep_output: false,
-            baseline_timeout_secs: 300,
-            max_time_secs: None,
-            timeout_factor: None,
-            baseline_secs: None,
-            max_memory: crate::config::MemoryCap::Auto,
             record_kill_sets: None,
         }
     }
@@ -490,7 +503,7 @@ mod chain_order_tests {
         cfg.ops_allow = Some(HashSet::from([Operator::ArithOpSwap]));
         cfg.shard = Some((1, 4));
         cfg.sample_ratio = Some(0.5);
-        cfg.coverage = Some(Arc::new(CoverageContexts::default()));
+        cfg.coverage.contexts = Some(Arc::new(CoverageContexts::default()));
 
         assert_eq!(
             names(&cfg),
@@ -517,7 +530,7 @@ mod chain_order_tests {
             |c| c.ops_allow = Some(HashSet::from([Operator::ArithOpSwap])),
             |c| c.shard = Some((1, 2)),
             |c| c.sample_ratio = Some(0.5),
-            |c| c.coverage = Some(Arc::new(CoverageContexts::default())),
+            |c| c.coverage.contexts = Some(Arc::new(CoverageContexts::default())),
         ];
 
         let n = flag_setters.len();
@@ -615,7 +628,7 @@ mod chain_order_tests {
         cfg.sample_ratio = Some(0.5);
         cfg.diff_base = Some("main".into());
         cfg.since = Some("HEAD".into());
-        cfg.coverage = Some(Arc::new(CoverageContexts::default()));
+        cfg.coverage.contexts = Some(Arc::new(CoverageContexts::default()));
         cfg.ruff_filter = true;
         cfg.ty_filter = true;
         cfg.jobs = Some(1);
@@ -675,8 +688,8 @@ mod chain_order_tests {
         cfg.source_root = root.clone();
         cfg.diff_base = Some("HEAD".into());
         cfg.since = Some("HEAD".into());
-        cfg.coverage_unselected = Some(Arc::new(CoverageContexts::default()));
-        cfg.coverage = Some(Arc::new(CoverageContexts::default()));
+        cfg.coverage.unselected = Some(Arc::new(CoverageContexts::default()));
+        cfg.coverage.contexts = Some(Arc::new(CoverageContexts::default()));
         // The venv `ruff` only wins when no VIRTUAL_ENV overrides discovery.
         cfg.ruff_filter = std::env::var_os("VIRTUAL_ENV").is_none();
         cfg.ty_filter = !super::ty::env_disables_embedded();

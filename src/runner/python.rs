@@ -217,12 +217,12 @@ fn is_executable_file(path: &Path) -> bool {
 /// The interpreter `cfg`'s runner runs the tests on.
 pub(crate) fn run_interpreter(cfg: &crate::config::Config) -> PathBuf {
     use crate::config::RunnerKind;
-    match cfg.runner {
-        RunnerKind::Pytest => pytest_interpreter(cfg.python.as_deref()),
+    match cfg.exec.runner {
+        RunnerKind::Pytest => pytest_interpreter(cfg.exec.python.as_deref()),
         RunnerKind::Rstest => {
-            rstest_interpreter(cfg.python.as_deref()).unwrap_or_else(|| interpreter(None))
+            rstest_interpreter(cfg.exec.python.as_deref()).unwrap_or_else(|| interpreter(None))
         }
-        RunnerKind::Unittest => interpreter(cfg.python.as_deref()),
+        RunnerKind::Unittest => interpreter(cfg.exec.python.as_deref()),
     }
 }
 

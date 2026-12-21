@@ -126,13 +126,13 @@ pub(crate) fn run(args: HomArgs) -> Result<()> {
     tracing::warn!("`fermut hom` is experimental: its flags and output format may change");
     let cfg = build_config(path, cfg_args)?;
 
-    let coverage = cfg.coverage.clone().ok_or_else(|| {
+    let coverage = cfg.coverage.contexts.clone().ok_or_else(|| {
         anyhow::anyhow!(
             "`fermut hom` needs per-test coverage to bound each candidate's test set. \
              Generate it (`COVERAGE_CORE=ctrace pytest --cov=src --cov-context=test`) and pass `--coverage`."
         )
     })?;
-    let exe = match cfg.runner {
+    let exe = match cfg.exec.runner {
         RunnerKind::Pytest => "pytest",
         RunnerKind::Rstest => "rstest",
         RunnerKind::Unittest => {
@@ -247,8 +247,8 @@ pub(crate) fn run(args: HomArgs) -> Result<()> {
     //    long run is watchable and survives an interrupt with partial data; a
     //    progress counter logs every 1000 pairs.
     let tests = cfg.tests_path();
-    let timeout = Duration::from_secs(cfg.timeout_secs);
-    let python = cfg.python.as_deref();
+    let timeout = Duration::from_secs(cfg.exec.timeout_secs);
+    let python = cfg.exec.python.as_deref();
     let source_root = &cfg.source_root;
 
     // Schemata: each pair is one more case in its function's switch (in each
@@ -299,9 +299,9 @@ pub(crate) fn run(args: HomArgs) -> Result<()> {
                     return Ok(false);
                 }
                 let spawn = || {
-                    crate::runner::with_worker_mirror(&tests, cfg.isolation, python, |mirror| {
+                    crate::runner::with_worker_mirror(&tests, cfg.exec.isolation, python, |mirror| {
                         let _patched = apply_both(mirror, &a.mutant, &b.mutant)?;
-                        any_test_fails(mirror, cfg.private_home, python, exe, timeout, stage_tests)
+                        any_test_fails(mirror, cfg.exec.private_home, python, exe, timeout, stage_tests)
                     })
                 };
                 #[cfg(unix)]

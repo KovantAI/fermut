@@ -14,8 +14,8 @@ use tracing::{info, warn};
 
 use super::RunConfigArgs;
 use crate::config::{
-    CacheScope, Config, ConfigSource, IsolationMode, LoadedConfig, MemoryCap, OperatorProfile,
-    RunnerKind,
+    CacheScope, Config, ConfigSource, CoverageConfig, ExecConfig, IsolationMode, LoadedConfig,
+    MemoryCap, OperatorProfile, RunnerKind, SidecarConfig,
 };
 use crate::filter;
 use crate::filter::coverage::CoverageContexts;
@@ -208,7 +208,7 @@ pub(crate) fn build_config(
         warn!("`--only-dominators` is experimental: some kills are inferred, not run");
     }
 
-    let cov = resolve_coverage(
+    let (coverage, stale_kept) = resolve_coverage(
         CoverageFlags {
             coverage: f.coverage,
             no_coverage: f.no_coverage,
@@ -227,7 +227,7 @@ pub(crate) fn build_config(
         file.pytest_args.clone().unwrap_or_default()
     };
 
-    let ch = resolve_cache_history(
+    let sidecars = resolve_cache_history(
         CacheFlags {
             no_cache: cli_no_cache,
             cache_path: cli_cache_path,
@@ -239,8 +239,8 @@ pub(crate) fn build_config(
         },
         &loaded,
         &artifact_root,
-        cov.unselected.is_some(),
-        cov.stale_kept,
+        coverage.unselected.is_some(),
+        stale_kept,
     )?;
 
     // Smart test ordering is verdict-neutral even with a per-mutant timeout:
@@ -305,7 +305,7 @@ pub(crate) fn build_config(
     } else {
         file.equiv_detect.unwrap_or(true)
     };
-    let run = resolve_runner(
+    let exec = resolve_runner(
         RunnerFlags {
             timeout: cli_timeout,
             runner: cli_runner.map(Into::into),
@@ -332,8 +332,7 @@ pub(crate) fn build_config(
         source_root,
         tests,
         jobs,
-        timeout_secs: run.timeout_secs,
-        timeout_explicit: run.timeout_explicit,
+        exec,
         ty_filter,
         ruff_filter,
         tce,
@@ -346,50 +345,27 @@ pub(crate) fn build_config(
         overrides,
         diff_base,
         since,
-        coverage_path: cov.path,
-        coverage: cov.contexts,
-        coverage_unselected: cov.unselected,
-        coverage_note: cov.note,
+        coverage,
         hypothesis_seed,
         pytest_args,
-        cache: ch.cache,
-        cache_path: ch.cache_path,
-        cache_audit_rate: ch.cache_audit_rate,
+        sidecars,
         smart_order,
         pytest_plugin,
-        schemata: run.schemata,
-        kill_order_path: ch.kill_order_path,
-        dominators_path: ch.dominators_path,
-        ledger_path: ch.ledger_path,
-        history: ch.history,
-        history_path: ch.history_path,
         sample_ratio,
         sample_seed,
         shard,
         mutants_from: cli_mutants_from,
         select: None,
-        runner: run.runner,
-        python: run.python,
         unittest_pattern: file.unittest_pattern.clone(),
         unittest_top_level: file
             .unittest_top_level
             .clone()
             .map(|p| loaded.resolve_path(p)),
         unittest_cwd: file.unittest_cwd.clone().map(|p| loaded.resolve_path(p)),
-        isolation: run.isolation,
         equiv_detect,
-        cache_scope: ch.cache_scope,
         fail_under,
         exclude,
         ignore_patterns,
-        verify_baseline: run.verify_baseline,
-        private_home: run.private_home,
-        keep_output: run.keep_output,
-        baseline_timeout_secs: run.baseline_timeout_secs,
-        max_time_secs: run.max_time_secs,
-        timeout_factor: run.timeout_factor,
-        baseline_secs: run.baseline_secs,
-        max_memory: run.max_memory,
         record_kill_sets: cli_record_kill_sets.map(absolutize),
         only_dominators,
         inferred_audit_rate: audit_inferred.unwrap_or(crate::config::DEFAULT_CACHE_AUDIT_RATE),
@@ -405,26 +381,18 @@ struct CoverageFlags {
     python: Option<PathBuf>,
 }
 
-/// Coverage this run selects tests with, and how it got there.
-struct ResolvedCoverage {
-    path: Option<PathBuf>,
-    contexts: Option<Arc<CoverageContexts>>,
-    /// Full contexts behind a `--select-tests` narrowing.
-    unselected: Option<Arc<CoverageContexts>>,
-    note: Option<String>,
-    /// An explicit DB kept despite being stale: its line numbers may no longer
-    /// match the source, so the `coverage` cache mode can't trust them.
-    stale_kept: bool,
-}
-
 /// Resolve the coverage file (explicit vs auto-discovered), apply the
 /// freshness guard, load it, and narrow it to `--select-tests`.
+///
+/// The `bool` is `stale_kept`: an explicit DB kept despite being stale. Its
+/// line numbers may no longer match the source, so the `coverage` cache mode
+/// can't trust them.
 fn resolve_coverage(
     cli: CoverageFlags,
     loaded: &LoadedConfig,
     source_root: &Path,
     tests: Option<&Path>,
-) -> Result<ResolvedCoverage> {
+) -> Result<(CoverageConfig, bool)> {
     let file = &loaded.file;
     let project_root =
         crate::runner::find_project_root(source_root).unwrap_or_else(|| source_root.to_path_buf());
@@ -459,14 +427,13 @@ fn resolve_coverage(
         }
     };
 
-    let mut cov = ResolvedCoverage {
+    let mut cov = CoverageConfig {
         path,
         contexts: None,
         unselected: None,
         note: None,
-        stale_kept: false,
     };
-    check_coverage_freshness(
+    let stale_kept = check_coverage_freshness(
         &mut cov,
         auto,
         source_root,
@@ -493,7 +460,7 @@ fn resolve_coverage(
             ),
         }
     }
-    Ok(cov)
+    Ok((cov, stale_kept))
 }
 
 /// Freshness guard: a `.coverage` older than the source/tests it claims to
@@ -501,15 +468,18 @@ fn resolve_coverage(
 /// newly-added or edited lines get wrongly skipped (false survivors / vacuous
 /// 100%). Detect it by content (fingerprint sidecar) or mtime, and act on
 /// provenance: refresh or drop an `auto` DB, warn and keep an explicit one.
+/// Returns whether a stale explicit DB was kept outside the tests dir.
 fn check_coverage_freshness(
-    cov: &mut ResolvedCoverage,
+    cov: &mut CoverageConfig,
     auto: bool,
     source_root: &Path,
     tests: Option<&Path>,
     project_root: &Path,
     python: Option<PathBuf>,
-) {
-    let Some(p) = cov.path.clone() else { return };
+) -> bool {
+    let Some(p) = cov.path.clone() else {
+        return false;
+    };
     // `fermut coverage` keys its sidecar on the same project root `run`
     // uses, so the content check and the refresh below agree.
     let cov_path = p.parent().unwrap_or(project_root).to_path_buf();
@@ -563,7 +533,9 @@ fn check_coverage_freshness(
     }
     let newer =
         content.unwrap_or_else(|| newer_source_than_coverage(&p, source_root, tests, project_root));
-    let Some(newer) = newer else { return };
+    let Some(newer) = newer else {
+        return false;
+    };
     if auto {
         warn!(
             "ignoring auto-discovered coverage {} — it is older than e.g. {} \
@@ -583,10 +555,11 @@ fn check_coverage_freshness(
             newer.display(),
         ));
         cov.path = None;
+        false
     } else {
         // Test edits leave source line numbers alone, and the
         // `coverage` cache mode leaves tests to the test fingerprint.
-        cov.stale_kept = !canon(&newer).starts_with(canon(&tests_dir));
+        let stale_kept = !canon(&newer).starts_with(canon(&tests_dir));
         // Also on stderr after the summary, which `-q` doesn't hide.
         cov.note = Some(format!(
             "coverage {} is older than {}, so survivors on changed lines may be \
@@ -603,6 +576,7 @@ fn check_coverage_freshness(
             newer.display(),
             src = source_root.display(),
         );
+        stale_kept
     }
 }
 
@@ -645,19 +619,6 @@ struct CacheFlags {
     cache_scope: Option<CacheScope>,
 }
 
-/// Cache, history, and the other `.fermut/` sidecar settings.
-struct CacheHistory {
-    cache: bool,
-    cache_path: PathBuf,
-    cache_audit_rate: f64,
-    cache_scope: CacheScope,
-    history: bool,
-    history_path: PathBuf,
-    kill_order_path: PathBuf,
-    dominators_path: PathBuf,
-    ledger_path: PathBuf,
-}
-
 /// Resolve the cache (path, audit rate, scope), history, and sidecar paths.
 /// Defaults land under `artifact_root/.fermut/`. `narrowed` (`--select-tests`)
 /// turns history off; `stale_kept` coverage downgrades the `coverage` scope.
@@ -667,7 +628,7 @@ fn resolve_cache_history(
     artifact_root: &Path,
     narrowed: bool,
     stale_kept: bool,
-) -> Result<CacheHistory> {
+) -> Result<SidecarConfig> {
     let file = &loaded.file;
     let cache = if cli.no_cache {
         false
@@ -718,7 +679,7 @@ fn resolve_cache_history(
         .map(|p| loaded.resolve_path(p))
         .unwrap_or_else(|| crate::kill_order::default_kill_order_path(artifact_root));
 
-    Ok(CacheHistory {
+    Ok(SidecarConfig {
         cache,
         cache_path,
         cache_audit_rate,
@@ -751,31 +712,12 @@ struct RunnerFlags {
     no_max_memory: bool,
 }
 
-/// How mutants are executed: runner, schemata, interpreter, isolation,
-/// timeouts, and memory cap.
-struct RunnerSettings {
-    timeout_secs: u64,
-    timeout_explicit: bool,
-    runner: RunnerKind,
-    schemata: bool,
-    python: Option<PathBuf>,
-    isolation: IsolationMode,
-    verify_baseline: bool,
-    private_home: bool,
-    keep_output: bool,
-    baseline_timeout_secs: u64,
-    max_time_secs: Option<u64>,
-    timeout_factor: Option<f64>,
-    baseline_secs: Option<f64>,
-    max_memory: MemoryCap,
-}
-
 /// Resolve runner, schemata, interpreter, isolation, timeouts, and memory cap.
 fn resolve_runner(
     cli: RunnerFlags,
     loaded: &LoadedConfig,
     source_root: &Path,
-) -> Result<RunnerSettings> {
+) -> Result<ExecConfig> {
     let file = &loaded.file;
     let timeout_explicit = cli.timeout.or(file.timeout);
     let timeout_secs = timeout_explicit.unwrap_or(DEFAULT_TIMEOUT_SECS);
@@ -846,7 +788,7 @@ fn resolve_runner(
         file.max_memory.as_deref(),
     )?;
 
-    Ok(RunnerSettings {
+    Ok(ExecConfig {
         timeout_secs,
         timeout_explicit: timeout_explicit.is_some(),
         runner,

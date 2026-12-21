@@ -77,8 +77,8 @@ where
 }
 
 fn load_prior(cfg: &Config) -> Vec<HistoryEntry> {
-    if cfg.history {
-        history::load(&cfg.history_path).unwrap_or_default()
+    if cfg.sidecars.history {
+        history::load(&cfg.sidecars.history_path).unwrap_or_default()
     } else {
         Vec::new()
     }

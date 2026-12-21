@@ -96,7 +96,7 @@ pub(super) fn audit_killer_hits(
     outcomes: &mut [MutantOutcome],
 ) -> Result<()> {
     let hits = std::mem::take(&mut *lock_recover(ctx.killer_hits));
-    let picked = sample_for_audit(hits, cfg.cache_audit_rate);
+    let picked = sample_for_audit(hits, cfg.sidecars.cache_audit_rate);
     if picked.is_empty() {
         return Ok(());
     }
@@ -227,7 +227,7 @@ const FULL_HIT_AUDIT_SHARE: f64 = 0.2;
 /// mutants then miss, so a fully cached run is low risk, and its first
 /// mutant run would pay the whole start-up (pyjwt: 0.5 s → 6 s at 1 %).
 pub(super) fn picks_full_hit(ctx: &EvalCtx, key: &str) -> bool {
-    let rate = ctx.cfg.cache_audit_rate * FULL_HIT_AUDIT_SHARE;
+    let rate = ctx.cfg.sidecars.cache_audit_rate * FULL_HIT_AUDIT_SHARE;
     if rate <= 0.0 || ctx.stats.fully_cached {
         return false;
     }
@@ -310,6 +310,7 @@ pub(super) fn sample_for_audit(mut hits: Vec<KillerHit>, rate: f64) -> Vec<Kille
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::SidecarConfig;
     use crate::engine::*;
 
     use crate::engine::tests::{
@@ -403,7 +404,10 @@ mod tests {
     #[test]
     fn audit_killer_hits_counts_errors_as_disagreements_and_skips_unauditable() {
         let cfg = Config {
-            cache_audit_rate: 1.0,
+            sidecars: SidecarConfig {
+                cache_audit_rate: 1.0,
+                ..base_test_config().sidecars
+            },
             ..base_test_config()
         };
         let runner = AuditByIdRunner::new();
@@ -424,7 +428,10 @@ mod tests {
     #[test]
     fn audit_killer_hits_is_skipped_past_the_deadline() {
         let cfg = Config {
-            cache_audit_rate: 1.0,
+            sidecars: SidecarConfig {
+                cache_audit_rate: 1.0,
+                ..base_test_config().sidecars
+            },
             ..base_test_config()
         };
         let runner = AuditByIdRunner::new();
@@ -563,7 +570,10 @@ mod tests {
     #[test]
     fn cache_audit_handles_error_none_and_deadline() {
         let cfg = Config {
-            cache_audit_rate: 1.0,
+            sidecars: SidecarConfig {
+                cache_audit_rate: 1.0,
+                ..base_test_config().sidecars
+            },
             ..base_test_config()
         };
         // Audit error: the cached kill is dropped and the mutant re-run.
@@ -663,7 +673,10 @@ mod tests {
     #[test]
     fn a_cached_kill_that_does_not_reproduce_marks_its_killer_flaky() {
         let cfg = Config {
-            cache_audit_rate: 1.0,
+            sidecars: SidecarConfig {
+                cache_audit_rate: 1.0,
+                ..base_test_config().sidecars
+            },
             ..base_test_config()
         };
         let (ms, hits, mut outs) = one_hit();
@@ -679,7 +692,10 @@ mod tests {
     fn a_fully_cached_run_audits_no_full_hits() {
         // Rate 5 × the full-hit share (0.2): every full hit, unless cached.
         let cfg = Config {
-            cache_audit_rate: 5.0,
+            sidecars: SidecarConfig {
+                cache_audit_rate: 5.0,
+                ..base_test_config().sidecars
+            },
             ..base_test_config()
         };
         let picks = |fully_cached: bool| {
@@ -740,7 +756,10 @@ mod tests {
     fn audits_past_the_deadline_say_why_they_skipped() {
         let cfg = Config {
             inferred_audit_rate: 1.0,
-            cache_audit_rate: 1.0,
+            sidecars: SidecarConfig {
+                cache_audit_rate: 1.0,
+                ..base_test_config().sidecars
+            },
             ..base_test_config()
         };
         let past = Instant::now() - Duration::from_secs(1);

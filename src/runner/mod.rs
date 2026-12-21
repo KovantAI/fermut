@@ -551,13 +551,13 @@ pub(crate) fn run_baseline_with_timeout(
 /// pytest-CLI-compatible drop-in that reuses the pytest runner wholesale).
 fn pytest_config(cfg: &Config, exe: &'static str) -> pytest::PytestConfig {
     let tests = cfg.tests_path();
-    let timeout = Duration::from_secs(cfg.timeout_secs);
-    let baseline_timeout = Duration::from_secs(cfg.baseline_timeout_secs);
+    let timeout = Duration::from_secs(cfg.exec.timeout_secs);
+    let baseline_timeout = Duration::from_secs(cfg.exec.baseline_timeout_secs);
     // Smart ordering: load the kill-order history once (immutable, shared for
     // no-lock ordering) and a fresh sink the runner appends kills to. When off,
     // the history is empty (ordering no-ops) and no kills are recorded.
     let kill_order = std::sync::Arc::new(if cfg.smart_order {
-        crate::kill_order::KillOrder::load(&cfg.kill_order_path)
+        crate::kill_order::KillOrder::load(&cfg.sidecars.kill_order_path)
     } else {
         crate::kill_order::KillOrder::default()
     });
@@ -571,9 +571,10 @@ fn pytest_config(cfg: &Config, exe: &'static str) -> pytest::PytestConfig {
     // `--select-tests`: verify only the tests mutants will run against — a
     // broken test outside the selection must not abort a narrowed run.
     let baseline_ids = cfg
-        .coverage_unselected
+        .coverage
+        .unselected
         .as_ref()
-        .and(cfg.coverage.as_ref())
+        .and(cfg.coverage.contexts.as_ref())
         .map(|narrowed| {
             let mut ids: Vec<String> = narrowed.test_ids().cloned().collect();
             ids.sort();
@@ -586,13 +587,13 @@ fn pytest_config(cfg: &Config, exe: &'static str) -> pytest::PytestConfig {
         timeout_ceiling: Duration::from_secs(cfg.timeout_ceiling_secs()),
         hypothesis_seed: cfg.hypothesis_seed,
         extra_args: cfg.pytest_args.clone(),
-        private_home: cfg.private_home,
-        isolation: cfg.isolation,
-        coverage: cfg.coverage.clone(),
+        private_home: cfg.exec.private_home,
+        isolation: cfg.exec.isolation,
+        coverage: cfg.coverage.contexts.clone(),
         python: if exe == "rstest" {
-            python::rstest_interpreter(cfg.python.as_deref())
+            python::rstest_interpreter(cfg.exec.python.as_deref())
         } else {
-            cfg.python.clone()
+            cfg.exec.python.clone()
         },
         exe,
         smart_order: cfg.smart_order,
@@ -601,11 +602,11 @@ fn pytest_config(cfg: &Config, exe: &'static str) -> pytest::PytestConfig {
         record_kill_sets,
         kill_set_sink,
         // Only coverage-selected runs can name a killer the cache can use.
-        learn_killer: cfg.cache && cfg.coverage.is_some(),
+        learn_killer: cfg.sidecars.cache && cfg.coverage.contexts.is_some(),
         key_base,
         plugin: cfg.pytest_plugin,
         baseline_ids,
-        keep_output: cfg.keep_output,
+        keep_output: cfg.exec.keep_output,
     }
 }
 
@@ -613,12 +614,13 @@ fn pytest_config(cfg: &Config, exe: &'static str) -> pytest::PytestConfig {
 /// schemata is on for a pytest-compatible runner.
 #[cfg(unix)]
 pub(crate) fn schema_runner(cfg: &Config) -> Option<schema::SchemaRunner<pytest::PytestRunner>> {
-    let exe = match cfg.runner {
+    let exe = match cfg.exec.runner {
         RunnerKind::Pytest => "pytest",
         RunnerKind::Rstest => "rstest",
         RunnerKind::Unittest => return None,
     };
-    cfg.schemata
+    cfg.exec
+        .schemata
         .then(|| schema::SchemaRunner::new(pytest::PytestRunner::new(pytest_config(cfg, exe))))
 }
 
@@ -629,21 +631,21 @@ pub fn build(cfg: &Config) -> Box<dyn Runner> {
         lock_recover(&KEPT_MIRRORS).get_or_insert_with(Vec::new);
     }
     let tests = cfg.tests_path();
-    let timeout = Duration::from_secs(cfg.timeout_secs);
-    let baseline_timeout = Duration::from_secs(cfg.baseline_timeout_secs);
-    let isolation = cfg.isolation;
+    let timeout = Duration::from_secs(cfg.exec.timeout_secs);
+    let baseline_timeout = Duration::from_secs(cfg.exec.baseline_timeout_secs);
+    let isolation = cfg.exec.isolation;
     let pytest_config = |exe| pytest_config(cfg, exe);
     let pytest_compatible = |exe: &'static str| -> Box<dyn Runner> {
         Box::new(pytest::PytestRunner::new(pytest_config(exe)))
     };
-    match cfg.runner {
+    match cfg.exec.runner {
         #[cfg(unix)]
-        RunnerKind::Pytest if cfg.schemata => {
+        RunnerKind::Pytest if cfg.exec.schemata => {
             let inner = pytest::PytestRunner::new(pytest_config("pytest"));
             Box::new(schema::SchemaRunner::new(inner))
         }
         #[cfg(unix)]
-        RunnerKind::Rstest if cfg.schemata => {
+        RunnerKind::Rstest if cfg.exec.schemata => {
             let inner = pytest::PytestRunner::new(pytest_config("rstest"));
             Box::new(schema::SchemaRunner::new(inner))
         }
@@ -655,11 +657,11 @@ pub fn build(cfg: &Config) -> Box<dyn Runner> {
                 timeout,
                 baseline_timeout,
                 isolation,
-                cfg.private_home,
+                cfg.exec.private_home,
                 // Resolve the interpreter once: the configured `--python` when
                 // set, else a PATH-probed `python3`/`python`. `unittest` has no
                 // console script, so it's always `<interp> -m unittest`.
-                interpreter(cfg.python.as_deref()),
+                interpreter(cfg.exec.python.as_deref()),
                 unittest::Discovery {
                     pattern: cfg.unittest_pattern.clone(),
                     top_level: cfg.unittest_top_level.clone(),
@@ -667,7 +669,7 @@ pub fn build(cfg: &Config) -> Box<dyn Runner> {
                 },
             );
             #[cfg(unix)]
-            if cfg.schemata {
+            if cfg.exec.schemata {
                 return Box::new(schema::SchemaRunner::new(inner));
             }
             Box::new(inner)

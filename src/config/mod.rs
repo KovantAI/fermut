@@ -26,12 +26,9 @@ pub struct Config {
     pub source_root: PathBuf,
     pub tests: Option<PathBuf>,
     pub jobs: Option<usize>,
-    pub timeout_secs: u64,
-    /// `timeout_secs` came from `--timeout` or the config file, not the
-    /// default. An explicit timeout hard-caps every per-mutant budget; the
-    /// default only applies when no baseline sizes the budget (see
-    /// [`Self::timeout_ceiling_secs`]).
-    pub timeout_explicit: bool,
+    /// How mutants execute: runner, interpreter, isolation, timeouts, memory;
+    /// see [`ExecConfig`].
+    pub exec: ExecConfig,
     pub ty_filter: bool,
     pub ruff_filter: bool,
     /// Trivial Compiler Equivalence pre-filter. When on, each mutant is
@@ -55,23 +52,12 @@ pub struct Config {
     pub overrides: PathOverrides,
     pub diff_base: Option<String>,
     pub since: Option<String>,
-    pub coverage_path: Option<PathBuf>,
-    /// Parsed per-line test contexts from `coverage.json`. When present, the
-    /// pytest runner narrows the invocation to the listed test ids per mutant
-    /// and the coverage filter skips mutants whose line has no context.
-    pub coverage: Option<Arc<CoverageContexts>>,
-    /// The full, un-narrowed contexts when `--select-tests` narrowed
-    /// [`Self::coverage`] to an allowlist; `None` otherwise. Only the coverage
-    /// filter reads it (an uncovered line stays a `coverage` skip); everything
-    /// else follows the narrowed `coverage`.
-    pub coverage_unselected: Option<Arc<CoverageContexts>>,
-    /// Set when an auto-discovered coverage DB was stale and dropped; repeated
-    /// next to the summary so a slow, low-scoring run explains itself.
-    pub coverage_note: Option<String>,
+    /// Coverage data the run selects tests with; see [`CoverageConfig`].
+    pub coverage: CoverageConfig,
     pub hypothesis_seed: Option<u64>,
     pub pytest_args: Vec<String>,
-    pub cache: bool,
-    pub cache_path: PathBuf,
+    /// Cache, history, and the other `.fermut/` sidecars; see [`SidecarConfig`].
+    pub sidecars: SidecarConfig,
     /// Smart test ordering: when on (and coverage is available), the
     /// coverage-selected tests for a mutant are reordered so the most targeted
     /// test runs first, letting pytest's `-x` short-circuit sooner. Two layers:
@@ -89,33 +75,6 @@ pub struct Config {
     /// stdout parsing. Default on; disable with `--no-pytest-plugin` /
     /// `pytest_plugin = false`.
     pub pytest_plugin: bool,
-    /// Schemata mode for the pytest runner: build every
-    /// function-body mutant into one schema up front, then run each by forking
-    /// a pytest process that has already imported and collected the suite,
-    /// instead of spawning pytest per mutant. Verdict-equivalent by design;
-    /// any mutant it can't serve safely runs the normal way. Pytest runner on
-    /// Unix only; on by default there. `--no-schemata` / `schemata = false`.
-    pub schemata: bool,
-    /// Fraction (0.0–1.0) of killer-keyed cache hits re-run each run against
-    /// just the recorded killing test, to catch flaky or order-dependent kills
-    /// (at least one hit is audited whenever any occur and the rate is > 0). A
-    /// disagreement drops the entry and re-runs the mutant fully. Full hits
-    /// are re-run in full at a fifth of the rate (no minimum). `0.0`
-    /// disables the audit. Default [`DEFAULT_CACHE_AUDIT_RATE`]; set via
-    /// `--cache-audit-rate` / `--no-cache-audit` / `cache_audit_rate`.
-    pub cache_audit_rate: f64,
-    /// Path to the advisory kill-order sidecar (`.fermut/kill-order.json`).
-    pub kill_order_path: PathBuf,
-    /// Dominator store written by `fermut subsume` (`.fermut/dominators.json`).
-    /// Read after a run to add `dominator_score` to the summary while fresh.
-    pub dominators_path: PathBuf,
-    /// Mutant ledger (`.fermut/ledger.toml`), applied to the outcomes after
-    /// the run; see [`crate::ledger`].
-    pub ledger_path: PathBuf,
-    /// When true, each `fermut run` appends a summary line to `history_path`.
-    /// Disable with `--no-history` or `history = false` in the config file.
-    pub history: bool,
-    pub history_path: PathBuf,
     pub sample_ratio: Option<f64>,
     pub sample_seed: Option<u64>,
     pub shard: Option<(u32, u32)>,
@@ -126,12 +85,6 @@ pub struct Config {
     /// one is skipped as `unselected`. Selected mutants bypass the cache lookup
     /// (an explicit re-run must run) and the run records no history.
     pub select: Option<Selection>,
-    pub runner: RunnerKind,
-    /// Resolved Python interpreter to run pytest with (`<python> -m pytest`),
-    /// or `None` to spawn a bare `pytest` from `PATH`. Set via `--python` /
-    /// the `python` config key, or auto-discovered from an active venv / a
-    /// `.venv` near the source root. See [`crate::runner::resolve_python`].
-    pub python: Option<PathBuf>,
     /// Glob passed to `unittest discover -p` (the `Unittest` runner only). The
     /// unittest default `test*.py` misses the `*_test.py` convention; set this
     /// to match a project's layout. A pattern that collects zero tests makes
@@ -144,20 +97,10 @@ pub struct Config {
     /// Working directory of the unittest runner, absolute. `None` = the
     /// project root. Unittest only.
     pub unittest_cwd: Option<PathBuf>,
-    pub isolation: IsolationMode,
     /// Run the equivalent-mutant detector on `Survived` outcomes. Provably-
     /// equivalent mutants are remapped to `Equivalent` and excluded from the
     /// score denominator. Disable with `--no-equiv-detect`.
     pub equiv_detect: bool,
-    /// Cache-key granularity for source-file identity. `File` (default) keys
-    /// each cache entry on the AST-hash of the whole file, so any structural
-    /// edit anywhere in the file invalidates every mutant in it. `Scope`
-    /// keys on the file's prelude plus the enclosing top-level def/class
-    /// body, so edits inside one function don't bust mutants in sibling
-    /// functions. `Scope` is opt-in because it assumes a mutant's test
-    /// outcome depends only on its enclosing scope plus the prelude — not
-    /// sound when tests reach into siblings via indirect calls.
-    pub cache_scope: CacheScope,
     /// Minimum mutation score (0.0–100.0). When set, exit status is driven
     /// by `score >= fail_under` instead of the default "any survivor fails".
     pub fail_under: Option<f64>,
@@ -169,52 +112,6 @@ pub struct Config {
     /// Regexes matched against each source line; mutants on a matching line
     /// are dropped at collection. Empty = none.
     pub ignore_patterns: Vec<String>,
-    /// Run the unmutated test suite once before mutating and abort if it
-    /// isn't green. A red suite makes every covered mutant exit non-zero and
-    /// be counted "killed", inflating the score toward 100%. Default on;
-    /// disable with `--no-verify-baseline` or `verify_baseline = false`.
-    pub verify_baseline: bool,
-    /// Run every test process with a private, empty `HOME` (and `XDG_*`
-    /// dirs) per worker and per schemata child, so tests writing under `~`
-    /// can't race across workers or touch the user's real home. Default on;
-    /// `--no-private-home` / `private_home = false` keeps the real home.
-    pub private_home: bool,
-    /// Keep the tail of a kill's failure text (`killer_output`) and of an
-    /// errored run's output (`output`) in the report. Off by default (test
-    /// output can hold secrets); never cached.
-    pub keep_output: bool,
-    /// Wall-clock cap (seconds) for the [`Self::verify_baseline`] run. Separate from
-    /// `timeout_secs` (which bounds a single mutant's coverage-selected subset)
-    /// because the baseline runs the entire suite. A hung suite is killed past
-    /// this so it can't stall the whole run. Set via `--baseline-timeout`.
-    pub baseline_timeout_secs: u64,
-    /// Optional wall-clock ceiling (seconds) on the per-mutant **testing
-    /// phase**. When set, mutants are evaluated highest-value first (covered
-    /// mutants ahead of uncovered ones) and, once the deadline passes, every
-    /// mutant not yet started is recorded as `skipped` with filter
-    /// `time-budget` rather than run. In-flight mutants finish. Bounds only the
-    /// testing phase — baseline verification, generation, and the ty pre-filter
-    /// are separate fixed costs the budget does not cover. `None` = run the
-    /// whole catalogue. Set via `--max-time`.
-    pub max_time_secs: Option<u64>,
-    /// Per-mutant timeout budget: when `Some(f)` and the baseline ran, each
-    /// mutant gets `min(ceiling, f × baseline wall + floor)` (see
-    /// [`Self::timeout_ceiling_secs`]) instead of
-    /// the flat `timeout_secs`. A mutant only runs a subset of the suite, so
-    /// the whole-suite baseline bounds an honest run; hung mutants then die in
-    /// seconds rather than at `timeout_secs`. On by default
-    /// ([`DEFAULT_TIMEOUT_FACTOR`]); `--timeout-factor 0` turns it off. A mutant
-    /// that only makes the suite many times slower becomes `timed_out`
-    /// (detected) instead of `survived`.
-    pub timeout_factor: Option<f64>,
-    /// Wall time (seconds) of a green whole-suite run the caller already did,
-    /// e.g. the `pytest --fermut` session. Sizes the `timeout_factor` budget
-    /// when fermut skips its own baseline (`--no-verify-baseline`); a baseline
-    /// fermut runs itself wins. Set via `--baseline-secs`.
-    pub baseline_secs: Option<f64>,
-    /// Per-mutant memory cap (Linux; see `runner::memory`). Set via
-    /// `--max-memory` / `--no-max-memory` / `max_memory`.
-    pub max_memory: MemoryCap,
     /// Experiment hook: when `Some(path)`, the pytest runner drops `-x` and
     /// records, per mutant, the FULL set of covering tests that fail (the
     /// mutant's kill-set `K(m)`), writing one JSON object per mutant to `path`
@@ -233,7 +130,132 @@ pub struct Config {
     pub inferred_audit_rate: f64,
 }
 
-/// [`Config::max_memory`]: how big a mutant's process may grow before it
+/// [`Config::coverage`]: the coverage DB and its per-test contexts.
+#[derive(Debug, Clone)]
+pub struct CoverageConfig {
+    pub path: Option<PathBuf>,
+    /// Parsed per-line test contexts from `coverage.json`. When present, the
+    /// pytest runner narrows the invocation to the listed test ids per mutant
+    /// and the coverage filter skips mutants whose line has no context.
+    pub contexts: Option<Arc<CoverageContexts>>,
+    /// The full, un-narrowed contexts when `--select-tests` narrowed
+    /// [`Self::contexts`] to an allowlist; `None` otherwise. Only the coverage
+    /// filter reads it (an uncovered line stays a `coverage` skip); everything
+    /// else follows the narrowed `coverage`.
+    pub unselected: Option<Arc<CoverageContexts>>,
+    /// Set when an auto-discovered coverage DB was stale and dropped; repeated
+    /// next to the summary so a slow, low-scoring run explains itself.
+    pub note: Option<String>,
+}
+
+/// [`Config::sidecars`]: cache, history, kill-order, dominators, ledger.
+#[derive(Debug, Clone)]
+pub struct SidecarConfig {
+    pub cache: bool,
+    pub cache_path: PathBuf,
+    /// Fraction (0.0–1.0) of killer-keyed cache hits re-run each run against
+    /// just the recorded killing test, to catch flaky or order-dependent kills
+    /// (at least one hit is audited whenever any occur and the rate is > 0). A
+    /// disagreement drops the entry and re-runs the mutant fully. Full hits
+    /// are re-run in full at a fifth of the rate (no minimum). `0.0`
+    /// disables the audit. Default [`DEFAULT_CACHE_AUDIT_RATE`]; set via
+    /// `--cache-audit-rate` / `--no-cache-audit` / `cache_audit_rate`.
+    pub cache_audit_rate: f64,
+    /// Cache-key granularity for source-file identity. `File` (default) keys
+    /// each cache entry on the AST-hash of the whole file, so any structural
+    /// edit anywhere in the file invalidates every mutant in it. `Scope`
+    /// keys on the file's prelude plus the enclosing top-level def/class
+    /// body, so edits inside one function don't bust mutants in sibling
+    /// functions. `Scope` is opt-in because it assumes a mutant's test
+    /// outcome depends only on its enclosing scope plus the prelude — not
+    /// sound when tests reach into siblings via indirect calls.
+    pub cache_scope: CacheScope,
+    /// When true, each `fermut run` appends a summary line to `history_path`.
+    /// Disable with `--no-history` or `history = false` in the config file.
+    pub history: bool,
+    pub history_path: PathBuf,
+    /// Path to the advisory kill-order sidecar (`.fermut/kill-order.json`).
+    pub kill_order_path: PathBuf,
+    /// Dominator store written by `fermut subsume` (`.fermut/dominators.json`).
+    /// Read after a run to add `dominator_score` to the summary while fresh.
+    pub dominators_path: PathBuf,
+    /// Mutant ledger (`.fermut/ledger.toml`), applied to the outcomes after
+    /// the run; see [`crate::ledger`].
+    pub ledger_path: PathBuf,
+}
+
+/// [`Config::exec`]: runner, schemata, interpreter, isolation, timeouts, memory cap.
+#[derive(Debug, Clone)]
+pub struct ExecConfig {
+    pub runner: RunnerKind,
+    /// Schemata mode for the pytest runner: build every
+    /// function-body mutant into one schema up front, then run each by forking
+    /// a pytest process that has already imported and collected the suite,
+    /// instead of spawning pytest per mutant. Verdict-equivalent by design;
+    /// any mutant it can't serve safely runs the normal way. Pytest runner on
+    /// Unix only; on by default there. `--no-schemata` / `schemata = false`.
+    pub schemata: bool,
+    /// Resolved Python interpreter to run pytest with (`<python> -m pytest`),
+    /// or `None` to spawn a bare `pytest` from `PATH`. Set via `--python` /
+    /// the `python` config key, or auto-discovered from an active venv / a
+    /// `.venv` near the source root. See [`crate::runner::resolve_python`].
+    pub python: Option<PathBuf>,
+    pub isolation: IsolationMode,
+    pub timeout_secs: u64,
+    /// `timeout_secs` came from `--timeout` or the config file, not the
+    /// default. An explicit timeout hard-caps every per-mutant budget; the
+    /// default only applies when no baseline sizes the budget (see
+    /// [`Config::timeout_ceiling_secs`]).
+    pub timeout_explicit: bool,
+    /// Wall-clock cap (seconds) for the [`Self::verify_baseline`] run. Separate from
+    /// `timeout_secs` (which bounds a single mutant's coverage-selected subset)
+    /// because the baseline runs the entire suite. A hung suite is killed past
+    /// this so it can't stall the whole run. Set via `--baseline-timeout`.
+    pub baseline_timeout_secs: u64,
+    /// Per-mutant timeout budget: when `Some(f)` and the baseline ran, each
+    /// mutant gets `min(ceiling, f × baseline wall + floor)` (see
+    /// [`Config::timeout_ceiling_secs`]) instead of
+    /// the flat `timeout_secs`. A mutant only runs a subset of the suite, so
+    /// the whole-suite baseline bounds an honest run; hung mutants then die in
+    /// seconds rather than at `timeout_secs`. On by default
+    /// ([`DEFAULT_TIMEOUT_FACTOR`]); `--timeout-factor 0` turns it off. A mutant
+    /// that only makes the suite many times slower becomes `timed_out`
+    /// (detected) instead of `survived`.
+    pub timeout_factor: Option<f64>,
+    /// Wall time (seconds) of a green whole-suite run the caller already did,
+    /// e.g. the `pytest --fermut` session. Sizes the `timeout_factor` budget
+    /// when fermut skips its own baseline (`--no-verify-baseline`); a baseline
+    /// fermut runs itself wins. Set via `--baseline-secs`.
+    pub baseline_secs: Option<f64>,
+    /// Optional wall-clock ceiling (seconds) on the per-mutant **testing
+    /// phase**. When set, mutants are evaluated highest-value first (covered
+    /// mutants ahead of uncovered ones) and, once the deadline passes, every
+    /// mutant not yet started is recorded as `skipped` with filter
+    /// `time-budget` rather than run. In-flight mutants finish. Bounds only the
+    /// testing phase — baseline verification, generation, and the ty pre-filter
+    /// are separate fixed costs the budget does not cover. `None` = run the
+    /// whole catalogue. Set via `--max-time`.
+    pub max_time_secs: Option<u64>,
+    /// Per-mutant memory cap (Linux; see `runner::memory`). Set via
+    /// `--max-memory` / `--no-max-memory` / `max_memory`.
+    pub max_memory: MemoryCap,
+    /// Run the unmutated test suite once before mutating and abort if it
+    /// isn't green. A red suite makes every covered mutant exit non-zero and
+    /// be counted "killed", inflating the score toward 100%. Default on;
+    /// disable with `--no-verify-baseline` or `verify_baseline = false`.
+    pub verify_baseline: bool,
+    /// Run every test process with a private, empty `HOME` (and `XDG_*`
+    /// dirs) per worker and per schemata child, so tests writing under `~`
+    /// can't race across workers or touch the user's real home. Default on;
+    /// `--no-private-home` / `private_home = false` keeps the real home.
+    pub private_home: bool,
+    /// Keep the tail of a kill's failure text (`killer_output`) and of an
+    /// errored run's output (`output`) in the report. Off by default (test
+    /// output can hold secrets); never cached.
+    pub keep_output: bool,
+}
+
+/// [`ExecConfig::max_memory`]: how big a mutant's process may grow before it
 /// fails with `MemoryError` (scored killed).
 /// The mutants a `--mutant`/`--status` run tests. Resolved against the
 /// mutants generated this run (see [`crate::filter::select::resolve`]).
@@ -259,7 +281,7 @@ pub enum MemoryCap {
     Bytes(u64),
 }
 
-/// Default for [`Config::cache_audit_rate`].
+/// Default for [`SidecarConfig::cache_audit_rate`].
 pub const DEFAULT_CACHE_AUDIT_RATE: f64 = 0.05;
 
 /// Default `--timeout-factor`. On schemata runs it cut wall time 1.2–3.4× on
@@ -267,7 +289,7 @@ pub const DEFAULT_CACHE_AUDIT_RATE: f64 = 0.05;
 /// to timed out across 6 repos (benchmarks/schemata/results/tf/).
 pub const DEFAULT_TIMEOUT_FACTOR: f64 = 3.0;
 
-/// Cache-key granularity for source-file identity. See `Config::cache_scope`.
+/// Cache-key granularity for source-file identity. See `SidecarConfig::cache_scope`.
 /// Warning for the pre-0.7 profile name `default`, which now means `classic`.
 pub const DEPRECATED_DEFAULT_PROFILE: &str = "operator profile `default` is deprecated: it is now \
      called `classic` (the operators fermut used before 0.7). `minimal` is the default now; \
@@ -454,10 +476,10 @@ impl Config {
     /// `--timeout`, else the whole suite's `--baseline-timeout` (a mutant runs
     /// a subset of the suite).
     pub fn timeout_ceiling_secs(&self) -> u64 {
-        if self.timeout_explicit {
-            self.timeout_secs
+        if self.exec.timeout_explicit {
+            self.exec.timeout_secs
         } else {
-            self.baseline_timeout_secs.max(self.timeout_secs)
+            self.exec.baseline_timeout_secs.max(self.exec.timeout_secs)
         }
     }
 }

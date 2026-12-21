@@ -72,11 +72,21 @@ fn run_to(args: CacheArgs, out: &mut impl Write) -> Result<()> {
     match args.cmd {
         CacheCmd::Stats(t) => {
             let (cfg, format) = t.config()?;
-            stats(&cfg.cache_path, &probe::probe(&cfg, None)?, format, out)
+            stats(
+                &cfg.sidecars.cache_path,
+                &probe::probe(&cfg, None)?,
+                format,
+                out,
+            )
         }
         CacheCmd::Prune { dry_run, target } => {
             let (cfg, _) = target.config()?;
-            prune(&cfg.cache_path, probe::probe(&cfg, None)?, dry_run, out)
+            prune(
+                &cfg.sidecars.cache_path,
+                probe::probe(&cfg, None)?,
+                dry_run,
+                out,
+            )
         }
         CacheCmd::Why { selector, target } => {
             let (cfg, format) = target.config()?;

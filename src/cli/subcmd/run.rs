@@ -292,8 +292,8 @@ pub fn run(opts: RunOpts) -> Result<()> {
     if watch {
         crate::watch::watch_loop(&cfg, on_report)
     } else {
-        let prior_snapshot = if cfg.history {
-            crate::history::load(&cfg.history_path).unwrap_or_default()
+        let prior_snapshot = if cfg.sidecars.history {
+            crate::history::load(&cfg.sidecars.history_path).unwrap_or_default()
         } else {
             Vec::new()
         };
@@ -302,10 +302,8 @@ pub fn run(opts: RunOpts) -> Result<()> {
                 // No cache writes: a flipping verdict must not be stored as
                 // whichever run happened to come last. Selected mutants skip
                 // the lookup anyway, so this only drops the write.
-                let repeat_cfg = Config {
-                    cache: false,
-                    ..cfg.clone()
-                };
+                let mut repeat_cfg = cfg.clone();
+                repeat_cfg.sidecars.cache = false;
                 let runs = (0..n)
                     .map(|_| crate::engine::run(&repeat_cfg).map(|(r, _)| r))
                     .collect::<Result<Vec<_>>>()?;
@@ -326,7 +324,7 @@ pub fn run(opts: RunOpts) -> Result<()> {
         for dir in crate::runner::kept_mirrors() {
             eprintln!("kept mirror: {}", dir.display());
         }
-        if let Some(note) = &cfg.coverage_note {
+        if let Some(note) = &cfg.coverage.note {
             eprintln!("note: {note}");
         }
         let mut gate_failed = false;
@@ -350,7 +348,7 @@ pub fn run(opts: RunOpts) -> Result<()> {
             gate_failed = true;
         }
         if let Some(threshold) = fail_on_regression {
-            if !cfg.history {
+            if !cfg.sidecars.history {
                 eprintln!(
                     "--fail-on-regression needs history enabled \
                      (currently --no-history)"
@@ -376,7 +374,7 @@ pub fn run(opts: RunOpts) -> Result<()> {
                 // entry — never against `entries.last()`,
                 // which is the *previous* run when our own
                 // append silently failed.
-                let prior_now = load_prior_excluding(&cfg.history_path, current);
+                let prior_now = load_prior_excluding(&cfg.sidecars.history_path, current);
                 if let Some(drop) = crate::history::regression_against(&prior_now, current) {
                     if drop > threshold {
                         eprintln!(
@@ -465,7 +463,7 @@ pub(crate) fn apply_selection(
         statuses.join(" or ")
     );
     cfg.select = Some(sel);
-    cfg.history = false;
+    cfg.sidecars.history = false;
     Ok(prev)
 }
 
@@ -780,7 +778,7 @@ mod tests {
         .write_json(&last)
         .unwrap();
         let mut c = cfg();
-        assert!(c.history);
+        assert!(c.sidecars.history);
         let prev = apply_selection(
             &mut c,
             vec!["1".into(), "glob*".into()],
@@ -789,7 +787,7 @@ mod tests {
         )
         .unwrap();
         assert!(prev.is_some());
-        assert!(!c.history, "a selected run records no history");
+        assert!(!c.sidecars.history, "a selected run records no history");
         let sel = c.select.unwrap();
         assert_eq!(sel.selectors, ["a.py@1:k", "glob*"], "index → relative id");
         assert_eq!(

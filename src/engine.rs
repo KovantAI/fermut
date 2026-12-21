@@ -18,7 +18,7 @@ use tracing::{debug, info, warn};
 
 use crate::ast_hash::{self, ScopeMap};
 use crate::cache::Cache;
-use crate::config::{CacheScope, Config};
+use crate::config::{CacheScope, Config, CoverageConfig};
 use crate::cov_identity::CovIdentity;
 use crate::equiv::{EquivPipeline, EquivVerdict};
 use crate::filter::{self, Filter};
@@ -77,7 +77,7 @@ fn retain_requested_ops(mutants: &mut Vec<Arc<Mutant>>, cfg: &Config) {
 /// fast, so the expensive budget still lands on covered mutants; the ordering
 /// makes that the common case, not a hard guarantee.
 fn order_by_value(mutants: &mut [Arc<Mutant>], cfg: &Config) {
-    let Some(cov) = cfg.coverage.as_ref() else {
+    let Some(cov) = cfg.coverage.contexts.as_ref() else {
         return;
     };
     // key 0 = covered (run first), 1 = uncovered. `sort_by_cached_key` computes
@@ -133,7 +133,7 @@ pub fn run(cfg: &Config) -> Result<(Report, Option<HistoryEntry>)> {
     // of uncovered ones, which the coverage filter would skip anyway. Stable so
     // generation order is preserved within each tier — and left untouched
     // entirely when no budget is set, so non-budgeted runs are byte-identical.
-    if cfg.max_time_secs.is_some() {
+    if cfg.exec.max_time_secs.is_some() {
         order_by_value(&mut mutants, cfg);
     }
 
@@ -168,7 +168,12 @@ pub fn run(cfg: &Config) -> Result<(Report, Option<HistoryEntry>)> {
     audit_killer_hits(cfg, &ctx, &mutants, &mut outcomes)?;
     let audit_failures = audit_inferred(cfg, &ctx, &mutants, &mut outcomes, inferred)?;
     save_flakes(cfg, &ctx);
-    crate::ledger::apply(&cfg.ledger_path, &state.files.root, &mut outcomes, true)?;
+    crate::ledger::apply(
+        &cfg.sidecars.ledger_path,
+        &state.files.root,
+        &mut outcomes,
+        true,
+    )?;
 
     let (mut report, entry) = persist(
         cfg,
@@ -194,7 +199,7 @@ fn evaluate_with_dominators(
 ) -> Result<(Vec<MutantOutcome>, Vec<KillerHit>)> {
     let files: std::collections::BTreeSet<&Path> =
         mutants.iter().map(|m| m.file.as_path()).collect();
-    let plan = crate::subsume::DominatorPlan::load(&cfg.dominators_path, files)?;
+    let plan = crate::subsume::DominatorPlan::load(&cfg.sidecars.dominators_path, files)?;
     let (first, deferred): (Vec<usize>, Vec<usize>) =
         (0..mutants.len()).partition(|&i| plan.runs_first(&mutants[i]));
     info!(
@@ -360,11 +365,15 @@ fn prepare(cfg: &Config, mutants: &[Arc<Mutant>]) -> Result<RunState> {
     // none of these, nor the scope prefix.
     let mut files = analyze_unique_files(
         mutants,
-        matches!(cfg.cache_scope, CacheScope::Scope),
+        matches!(cfg.sidecars.cache_scope, CacheScope::Scope),
         cfg.equiv_detect,
     );
     files.root = crate::history::resolve_root(&cfg.source_root);
-    if let (true, CacheScope::Coverage, Some(ctx)) = (cfg.cache, cfg.cache_scope, &cfg.coverage) {
+    if let (true, CacheScope::Coverage, Some(ctx)) = (
+        cfg.sidecars.cache,
+        cfg.sidecars.cache_scope,
+        &cfg.coverage.contexts,
+    ) {
         files.cov = Some(CovIdentity::build(
             ctx,
             &cfg.tests_path(),
@@ -395,8 +404,8 @@ fn prepare(cfg: &Config, mutants: &[Arc<Mutant>]) -> Result<RunState> {
     let scope_prefix = compute_scope_prefix(cfg);
     // Walked and hashed once; each mutant's test fingerprint folds from it.
     let test_tree = TestTree::walk(&cfg.tests_path());
-    let cache = if cfg.cache {
-        let mut c = Cache::load(&cfg.cache_path);
+    let cache = if cfg.sidecars.cache {
+        let mut c = Cache::load(&cfg.sidecars.cache_path);
         c.relativize_keys(&files.root);
         Mutex::new(c)
     } else {
@@ -424,7 +433,7 @@ fn prepare(cfg: &Config, mutants: &[Arc<Mutant>]) -> Result<RunState> {
 
     // Nothing will run: the baseline would only guard runs that don't happen.
     let own_baseline = if to_run.is_empty() {
-        if cfg.verify_baseline && !mutants.is_empty() {
+        if cfg.exec.verify_baseline && !mutants.is_empty() {
             info!("every mutant is cached or filtered: skipping the baseline");
         }
         None
@@ -444,7 +453,7 @@ fn prepare(cfg: &Config, mutants: &[Arc<Mutant>]) -> Result<RunState> {
         // would replace the whole suite's.
         if let Some(d) = d
             .as_ref()
-            .filter(|d| cfg.cache && cfg.select.is_none() && !d.deselected.is_empty())
+            .filter(|d| cfg.sidecars.cache && cfg.select.is_none() && !d.deselected.is_empty())
         {
             lock_recover(&cache).remember_deselection(dkey, d.clone());
         }
@@ -462,7 +471,7 @@ fn prepare(cfg: &Config, mutants: &[Arc<Mutant>]) -> Result<RunState> {
     }
     let cfg = narrowed.as_ref().unwrap_or(cfg);
     if let Some(bytes) = memory_cap_bytes(
-        cfg.max_memory,
+        cfg.exec.max_memory,
         own_baseline.and_then(|_| runner::memory::children_peak_rss()),
     ) {
         info!(
@@ -471,7 +480,8 @@ fn prepare(cfg: &Config, mutants: &[Arc<Mutant>]) -> Result<RunState> {
         );
         runner.set_memory_cap(bytes);
     }
-    let baseline_wall = own_baseline.or_else(|| cfg.baseline_secs.map(Duration::from_secs_f64));
+    let baseline_wall =
+        own_baseline.or_else(|| cfg.exec.baseline_secs.map(Duration::from_secs_f64));
     // Only the runner sees the budget. The cache scope and history hash keep
     // the configured `timeout_secs` + factor: the budget moves a little every
     // run and would otherwise miss the cache every time.
@@ -504,7 +514,7 @@ fn prepare(cfg: &Config, mutants: &[Arc<Mutant>]) -> Result<RunState> {
             ..CacheStats::default()
         },
         killer_hits: Mutex::new(Vec::new()),
-        flaky: crate::flaky::Flaky::load(&crate::flaky::path_beside(&cfg.kill_order_path)),
+        flaky: crate::flaky::Flaky::load(&crate::flaky::path_beside(&cfg.sidecars.kill_order_path)),
         narrowed,
     })
 }
@@ -516,18 +526,21 @@ fn prepare(cfg: &Config, mutants: &[Arc<Mutant>]) -> Result<RunState> {
 /// when nothing was deselected, there's no coverage to narrow, or
 /// `--select-tests` already narrowed it.
 fn narrow_to_baseline(cfg: &Config, d: &runner::Deselection) -> Option<Config> {
-    if d.deselected.is_empty() || cfg.coverage_unselected.is_some() {
+    if d.deselected.is_empty() || cfg.coverage.unselected.is_some() {
         return None;
     }
-    let full = cfg.coverage.clone()?;
+    let full = cfg.coverage.contexts.clone()?;
     info!(
         deselected = d.deselected.len(),
         "pytest deselected tests in the baseline; mutants only they cover are skipped \
          as `selection`"
     );
     Some(Config {
-        coverage: Some(full.deselect(&d.deselected, &d.ran)),
-        coverage_unselected: Some(full),
+        coverage: CoverageConfig {
+            contexts: Some(full.deselect(&d.deselected, &d.ran)),
+            unselected: Some(full),
+            ..cfg.clone().coverage
+        },
         ..cfg.clone()
     })
 }
@@ -539,7 +552,7 @@ fn narrow_to_baseline(cfg: &Config, d: &runner::Deselection) -> Option<Config> {
 /// has no covering tests (it runs the whole suite).
 fn selection_baseline_ids(cfg: &Config, to_run: &[Arc<Mutant>]) -> Option<Vec<String>> {
     cfg.select.as_ref()?;
-    let cov = cfg.coverage.as_ref()?;
+    let cov = cfg.coverage.contexts.as_ref()?;
     let mut ids = std::collections::BTreeSet::new();
     for m in to_run {
         ids.extend(cov.tests_for_mutant(m)?.iter().cloned());
@@ -625,7 +638,7 @@ fn is_cached(
 /// a failed write only forfeits the next run's re-checks.
 fn save_flakes(cfg: &Config, ctx: &EvalCtx) {
     ctx.flaky.add(ctx.runner.take_flakes());
-    let path = crate::flaky::path_beside(&cfg.kill_order_path);
+    let path = crate::flaky::path_beside(&cfg.sidecars.kill_order_path);
     if let Err(e) = ctx.flaky.save(&path) {
         warn!(path = %path.display(), error = %e, "failed to save flaky tests");
     }
@@ -664,7 +677,7 @@ fn persist(
         if budget_skipped > 0 {
             warn!(
                 budget_skipped,
-                max_time_secs = cfg.max_time_secs,
+                max_time_secs = cfg.exec.max_time_secs,
                 "--max-time budget exhausted: {budget_skipped} mutant(s) not tested \
                  (recorded as skipped/`{TIME_BUDGET_FILTER}`, excluded from the score)"
             );
@@ -679,10 +692,10 @@ fn persist(
     if cfg.smart_order {
         let records = runner.take_kill_records();
         if !records.is_empty() {
-            let mut ko = crate::kill_order::KillOrder::load(&cfg.kill_order_path);
+            let mut ko = crate::kill_order::KillOrder::load(&cfg.sidecars.kill_order_path);
             ko.apply(&records);
-            if let Err(e) = ko.save(&cfg.kill_order_path) {
-                warn!(path = %cfg.kill_order_path.display(), error = %e, "failed to save kill-order");
+            if let Err(e) = ko.save(&cfg.sidecars.kill_order_path) {
+                warn!(path = %cfg.sidecars.kill_order_path.display(), error = %e, "failed to save kill-order");
             }
         }
     }
@@ -709,7 +722,7 @@ fn persist(
     report.dominator_score = dominator_score(cfg, &report.outcomes);
     report.config_hash = Some(crate::history::universe_hash(cfg));
     report.duration_ms = u64::try_from(started.elapsed().as_millis()).ok();
-    report.coverage_selection = Some(cfg.coverage.is_some());
+    report.coverage_selection = Some(cfg.coverage.contexts.is_some());
     report.env = Some(crate::report::env::RunEnv::capture(cfg));
     // Observational, like history: a git failure warns, never sinks the run.
     match crate::filter::diff::anchor(cfg)
@@ -720,17 +733,17 @@ fn persist(
         None => {}
     }
 
-    let entry = if cfg.history {
+    let entry = if cfg.sidecars.history {
         let hash = crate::history::config_hash(cfg);
         let entry =
             HistoryEntry::from_report(&report, &cfg.source_root, report.duration_ms, Some(hash));
-        if let Err(e) = crate::history::append(&cfg.history_path, &entry) {
+        if let Err(e) = crate::history::append(&cfg.sidecars.history_path, &entry) {
             // Never let history-log IO sink the run — `fermut run` already
             // has a final report; trend tracking is observational. The
             // entry still flows back to the caller so the regression gate
             // and trend block compare against the run that actually
             // happened, not against whatever the file happens to hold.
-            warn!(path = %cfg.history_path.display(), error = %e, "failed to append history entry");
+            warn!(path = %cfg.sidecars.history_path.display(), error = %e, "failed to append history entry");
         }
         Some(entry)
     } else {
@@ -744,18 +757,18 @@ fn persist(
 /// describes this run. Advisory: a missing store is silent, a stale or broken
 /// one logs why at debug/warn level and leaves the score out.
 fn dominator_score(cfg: &Config, outcomes: &[MutantOutcome]) -> Option<f64> {
-    let store = match crate::subsume::DominatorStore::load(&cfg.dominators_path) {
+    let store = match crate::subsume::DominatorStore::load(&cfg.sidecars.dominators_path) {
         Ok(Some(store)) => store,
         Ok(None) => return None,
         Err(e) => {
-            warn!(path = %cfg.dominators_path.display(), error = %e, "ignoring dominator store");
+            warn!(path = %cfg.sidecars.dominators_path.display(), error = %e, "ignoring dominator store");
             return None;
         }
     };
     match crate::subsume::report_dominator_score(&store, outcomes) {
         Ok(score) => score,
         Err(reason) => {
-            debug!(path = %cfg.dominators_path.display(), %reason, "dominator store is stale; no dominator_score");
+            debug!(path = %cfg.sidecars.dominators_path.display(), %reason, "dominator store is stale; no dominator_score");
             None
         }
     }
@@ -810,14 +823,14 @@ fn evaluate_all_with(
 /// A non-zero `dropped_on_load` is the signal that someone fed us a tampered
 /// or stale cache. No-op when caching is disabled.
 fn summarize_integrity(cfg: &Config, cache: &Mutex<Cache>, stats: &CacheStats) {
-    if !cfg.cache {
+    if !cfg.sidecars.cache {
         return;
     }
     let guard = lock_recover(cache);
     let dropped = guard.dropped_on_load();
     let entries = guard.len();
-    if let Err(e) = guard.save(&cfg.cache_path) {
-        warn!(path = %cfg.cache_path.display(), error = %e, "failed to save cache");
+    if let Err(e) = guard.save(&cfg.sidecars.cache_path) {
+        warn!(path = %cfg.sidecars.cache_path.display(), error = %e, "failed to save cache");
     }
     let full = stats.full_hits.load(Ordering::Relaxed);
     let killer = stats.killer_hits.load(Ordering::Relaxed);

@@ -1109,6 +1109,11 @@ mod tests {
         print_grouping(&entries, TrendGroupBy::File);
         // An identical pair has an empty diff → silent early return.
         print_survivor_diff(&entries[..2], true);
+        // A survivor marked equivalent is listed as excluded, not killed.
+        let mut d = entries[2].clone();
+        d.survivor_ids = Some(vec!["src/b.py@1:new".into()]);
+        d.excluded_ids = Some(vec!["src/a.py@1:old".into()]);
+        print_survivor_diff(&[entries[2].clone(), d], true);
     }
 
     #[test]

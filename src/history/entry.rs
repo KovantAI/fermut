@@ -311,6 +311,24 @@ mod tests {
     }
 
     #[test]
+    fn from_report_splits_survivor_and_equivalent_ids() {
+        let report = Report::new(vec![
+            MutantOutcome::killed(mutant("k")),
+            MutantOutcome::survived(mutant("s")),
+            MutantOutcome::equivalent(mutant("e"), "no-op", "ledger:equivalent"),
+        ]);
+        let e = HistoryEntry::from_report(&report, Path::new("."), None, None);
+        assert_eq!(
+            e.survivor_ids,
+            Some(vec![report.outcomes[1].mutant().id.clone()])
+        );
+        assert_eq!(
+            e.excluded_ids,
+            Some(vec![report.outcomes[2].mutant().id.clone()])
+        );
+    }
+
+    #[test]
     fn projects_round_trip_and_old_entries_still_parse() {
         let mut r = Report::new(vec![]);
         r.projects = vec![ProjectSummary {

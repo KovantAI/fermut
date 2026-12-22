@@ -46,6 +46,8 @@ use serde::{Deserialize, Serialize};
 use crate::mutator::Mutant;
 use crate::report::MutantOutcome;
 
+pub mod per_test;
+
 /// Schema version of [`DominatorStore`]. Bump on a breaking change; a store
 /// with another version is treated as absent.
 ///

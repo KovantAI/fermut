@@ -11,6 +11,7 @@ use std::path::PathBuf;
 use anyhow::Result;
 
 use crate::cli::Format;
+use crate::subsume::per_test::{self, Verdict};
 use crate::subsume::{self, DominatorStore, Stats};
 
 /// `fermut subsume` arguments.
@@ -27,6 +28,16 @@ pub(crate) struct SubsumeArgs {
     /// Output format for the summary on stdout.
     #[arg(long, value_enum, default_value_t = Format::Human)]
     pub(crate) format: Format,
+
+    /// Report per-test effectiveness instead: kills, sole kills, and which
+    /// tests are redundant for mutation. Writes no store.
+    #[arg(long)]
+    pub(crate) tests: bool,
+
+    /// With `--tests`: the `.coverage` database, to also list tests that cover
+    /// a recorded file but kill nothing.
+    #[arg(long, value_name = "PATH", requires = "tests")]
+    pub(crate) coverage: Option<PathBuf>,
 }
 
 pub(crate) fn run(args: SubsumeArgs) -> Result<()> {
@@ -34,8 +45,13 @@ pub(crate) fn run(args: SubsumeArgs) -> Result<()> {
         kill_sets,
         output,
         format,
+        tests,
+        coverage,
     } = args;
     let records = subsume::load_records(&kill_sets)?;
+    if tests {
+        return run_tests(&records, coverage.as_deref(), format);
+    }
     let hashes = subsume::file_hashes(&records);
     let store = DominatorStore::new(subsume::analyze(&records), &kill_sets, hashes);
 
@@ -58,6 +74,44 @@ pub(crate) fn run(args: SubsumeArgs) -> Result<()> {
         );
     }
     Ok(())
+}
+
+fn run_tests(
+    records: &[subsume::Record],
+    coverage: Option<&std::path::Path>,
+    format: Format,
+) -> Result<()> {
+    let covering = match coverage {
+        Some(db) => per_test::covering_tests(db, records)?,
+        None => Default::default(),
+    };
+    let rows = per_test::per_test(records, &covering);
+    match format {
+        Format::Json => println!("{}", serde_json::to_string_pretty(&rows)?),
+        Format::Human => print_tests_human(&rows, coverage.is_some()),
+    }
+    Ok(())
+}
+
+fn print_tests_human(rows: &[per_test::TestRow], with_coverage: bool) {
+    let n = |v: Verdict| rows.iter().filter(|r| r.verdict == v).count();
+    println!(
+        "tests: {} ({} sole killers, {} redundant, {} no kills)",
+        rows.len(),
+        n(Verdict::SoleKiller),
+        n(Verdict::Redundant),
+        n(Verdict::NoKills)
+    );
+    for r in rows.iter().filter(|r| r.verdict != Verdict::SoleKiller) {
+        match r.verdict {
+            Verdict::NoKills => println!("  no kills   {}", r.test),
+            _ => println!("  redundant  {} ({} kills, all shared)", r.test, r.kills),
+        }
+    }
+    if !with_coverage {
+        println!("(pass --coverage .coverage to list covering tests that kill nothing)");
+    }
+    println!("redundant for mutation, not proof a test can go: re-record after tests change");
 }
 
 fn print_human(s: &Stats, output: &std::path::Path) {
@@ -122,6 +176,8 @@ mod tests {
                 kill_sets: ks.clone(),
                 output: Some(out.clone()),
                 format,
+                tests: false,
+                coverage: None,
             })
             .unwrap();
             let store = DominatorStore::load(&out).unwrap().expect("store written");
@@ -153,11 +209,84 @@ mod tests {
             kill_sets: ks,
             output: Some(out.clone()),
             format: Format::Human,
+            tests: false,
+            coverage: None,
         })
         .unwrap();
         let store = DominatorStore::load(&out).unwrap().unwrap();
         assert!(store.file_hashes.is_empty());
         assert_eq!(store.stats.dominator_score, None);
+    }
+
+    #[test]
+    fn run_tests_prints_report_and_writes_no_store() {
+        let dir = tempfile::tempdir().unwrap();
+        let ks = write_kill_sets(dir.path());
+        for format in [Format::Human, Format::Json] {
+            let out = dir.path().join("d.json");
+            run(SubsumeArgs {
+                kill_sets: ks.clone(),
+                output: Some(out.clone()),
+                format,
+                tests: true,
+                coverage: None,
+            })
+            .unwrap();
+            assert!(!out.exists(), "--tests is report-only");
+        }
+    }
+
+    /// `.coverage` whose contexts ran `src`: `t1` (a killer) and `idle`.
+    fn write_coverage(dir: &std::path::Path, src: &std::path::Path) -> PathBuf {
+        let db = dir.join(".coverage");
+        let conn = rusqlite::Connection::open(&db).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE context (id integer primary key, context text);
+             CREATE TABLE file (id integer primary key, path text);
+             CREATE TABLE line_bits (file_id integer, context_id integer, numbits blob);
+             INSERT INTO context VALUES (1,'tests/t.py::t1|run'),(2,'tests/t.py::idle|run');
+             INSERT INTO line_bits VALUES (10,1,x'02'),(10,2,x'02');",
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO file VALUES (10, ?1)",
+            [src.display().to_string()],
+        )
+        .unwrap();
+        db
+    }
+
+    #[test]
+    fn run_tests_with_coverage_reports_no_kill_tests() {
+        let dir = tempfile::tempdir().unwrap();
+        let ks = write_kill_sets(dir.path());
+        let db = write_coverage(dir.path(), &dir.path().join("a.py"));
+        for format in [Format::Human, Format::Json] {
+            run(SubsumeArgs {
+                kill_sets: ks.clone(),
+                output: None,
+                format,
+                tests: true,
+                coverage: Some(db.clone()),
+            })
+            .unwrap();
+        }
+    }
+
+    #[test]
+    fn run_tests_errors_on_unreadable_coverage() {
+        let dir = tempfile::tempdir().unwrap();
+        let ks = write_kill_sets(dir.path());
+        let db = dir.path().join(".coverage");
+        std::fs::write(&db, "not sqlite").unwrap();
+        assert!(run(SubsumeArgs {
+            kill_sets: ks,
+            output: None,
+            format: Format::Human,
+            tests: true,
+            coverage: Some(db),
+        })
+        .is_err());
     }
 
     #[test]
@@ -167,6 +296,8 @@ mod tests {
             kill_sets: dir.path().join("nope.jsonl"),
             output: Some(dir.path().join("d.json")),
             format: Format::Json,
+            tests: false,
+            coverage: None,
         })
         .is_err());
     }
@@ -196,6 +327,8 @@ mod tests {
                 kill_sets: ks.clone(),
                 output: Some(out.clone()),
                 format,
+                tests: false,
+                coverage: None,
             })
             .unwrap();
             let store = DominatorStore::load(&out).unwrap().unwrap();
@@ -220,6 +353,8 @@ mod tests {
             kill_sets: ks,
             output: Some(out.clone()),
             format: Format::Human,
+            tests: false,
+            coverage: None,
         })
         .unwrap();
         let store = DominatorStore::load(&out).unwrap().unwrap();
@@ -233,6 +368,8 @@ mod tests {
             kill_sets: tmp.path().join("nope.jsonl"),
             output: Some(tmp.path().join("d.json")),
             format: Format::Json,
+            tests: false,
+            coverage: None,
         })
         .is_err());
     }

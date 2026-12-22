@@ -15,6 +15,8 @@ fermut subsume kill-sets.jsonl
 | `<KILL_SETS>`         | JSONL from `fermut run --record-kill-sets` (required).                      |
 | `-o, --output <PATH>` | Where to write the store. Default `<project root>/.fermut/dominators.json`. |
 | `--format human\|json` | Summary on stdout. `json` prints the `stats` object below.                 |
+| `--tests`             | Print the [per-test report](#per-test-report-tests) instead. Writes no store. |
+| `--coverage <PATH>`   | With `--tests`: `.coverage` DB, to list covering tests that kill nothing.   |
 
 `--record-kill-sets` is experimental. It drops pytest's `-x`, so every
 selected test runs on a killed mutant (about 3.8× a normal run on pyjwt: 236 s vs 62 s).
@@ -89,6 +91,35 @@ class, which can only lower the score.
   fails collection before pytest names any test. An empty set would be a
   subset of every class and become the only dominator, so these are counted
   apart.
+
+## Per-test report (`--tests`)
+
+Which tests pull their weight against mutants:
+
+```sh
+fermut subsume kill-sets.jsonl --tests --coverage .coverage
+```
+
+```text
+tests: 5 (2 sole killers, 2 redundant, 1 no kills)
+  no kills   tests/test_calc.py::test_label_smoke
+  redundant  tests/test_calc.py::test_add (2 kills, all shared)
+  redundant  tests/test_calc.py::test_add_again (2 kills, all shared)
+```
+
+- **sole killer**: kills at least one mutant no other test kills.
+- **redundant**: kills, but every mutant it kills another test also kills.
+  Judged one test at a time: two tests redundant with each other can't
+  both go.
+- **no kills**: covers a file the recording scored, yet fails on no
+  mutant. Kill-sets list only failing tests, so this needs `--coverage`.
+
+`--format json` prints one object per test: `test`, `kills`, `sole_kills`,
+`verdict` (`sole-killer`, `redundant`, `no-kills`), weakest first.
+
+This means redundant *for mutation*, not safe to delete. A test may check
+what no operator mutates (I/O, logging, side effects). Record the full
+scope with `--no-cache`: a sampled or partly cached recording misses kills.
 
 ## `dominator_score` in `fermut run`
 

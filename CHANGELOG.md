@@ -9,6 +9,10 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
 ## [Unreleased]
 
 ### Added
+- `fermut subsume --tests` reports per-test effectiveness from recorded
+  kill-sets: kills, sole kills, and which tests are redundant for mutation.
+  With `--coverage .coverage` it also lists tests that cover recorded code but
+  kill nothing.
 - `fermut run --stryker <path>` and `fermut merge --stryker <path>` write the
   report in Stryker's `mutation-testing-elements` JSON format (schema 2), so
   any viewer for that format can browse it: file tree, source view, filters by

@@ -10,8 +10,9 @@ mod human;
 pub mod json;
 pub mod junit;
 pub mod markdown;
+pub mod stryker;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::Result;
 
@@ -26,6 +27,8 @@ pub struct ReportSinks {
     pub junit: Option<PathBuf>,
     pub html: Option<PathBuf>,
     pub markdown: Option<PathBuf>,
+    /// Stryker `mutation-testing-elements` JSON (embeds source; opt-in).
+    pub stryker: Option<PathBuf>,
 }
 
 impl ReportSinks {
@@ -35,12 +38,19 @@ impl ReportSinks {
             || self.junit.is_some()
             || self.html.is_some()
             || self.markdown.is_some()
+            || self.stryker.is_some()
     }
 
     /// Write every configured format with its default renderer. `fermut merge`
     /// uses this directly; `fermut run` writes markdown itself so it can layer
     /// in the trend history block, but writes the rest the same way.
-    pub fn write_all(&self, report: &Report) -> Result<()> {
+    /// `root` makes the Stryker report's file keys relative.
+    pub fn write_all(
+        &self,
+        report: &Report,
+        root: &Path,
+        thresholds: crate::config::StrykerThresholds,
+    ) -> Result<()> {
         if let Some(p) = &self.json {
             report.write_json(p)?;
         }
@@ -52,6 +62,9 @@ impl ReportSinks {
         }
         if let Some(p) = &self.markdown {
             report.write_markdown(p)?;
+        }
+        if let Some(p) = &self.stryker {
+            report.write_stryker(p, root, thresholds)?;
         }
         Ok(())
     }
@@ -91,14 +104,17 @@ mod tests {
             junit: p("r.xml"),
             html: p("r.html"),
             markdown: p("r.md"),
+            stryker: p("r.stryker.json"),
         };
         assert!(sinks.any());
         assert!(!ReportSinks::default().any());
         let report = Report::new(vec![crate::report::MutantOutcome::survived(
             crate::report::testing::make_mutant(),
         )]);
-        sinks.write_all(&report).unwrap();
-        for n in ["r.json", "r.xml", "r.html", "r.md"] {
+        sinks
+            .write_all(&report, tmp.path(), Default::default())
+            .unwrap();
+        for n in ["r.json", "r.xml", "r.html", "r.md", "r.stryker.json"] {
             let body = std::fs::read_to_string(tmp.path().join(n)).unwrap();
             assert!(!body.is_empty(), "{n} empty");
         }

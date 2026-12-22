@@ -5,7 +5,7 @@ monorepo into one pooled report.
 
 ```sh
 fermut merge [<DIR>=]<input.json> [[<DIR>=]<input.json> ...] \
-    [--json <p>] [--junit <p>] [--html <p>] [--markdown <p>] \
+    [--json <p>] [--junit <p>] [--html <p>] [--markdown <p>] [--stryker <p>] \
     [--history <p>] [--config-hash <hex>] [--project <dir>] \
     [--expect-shards <n>] [--max-errored <n>] [--require-complete]
 ```

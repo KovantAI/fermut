@@ -102,6 +102,7 @@ pub struct FileConfig {
     pub equiv_detect: Option<bool>,
     pub cache_scope: Option<CacheScope>,
     pub fail_under: Option<f64>,
+    pub stryker_thresholds: Option<super::StrykerThresholds>,
     /// Run the unmutated suite once before mutating and abort if it isn't
     /// green. Default true; set false to skip (e.g. CI already ran the suite).
     pub verify_baseline: Option<bool>,

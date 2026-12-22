@@ -181,7 +181,17 @@ pub(super) fn merge_reports(
     };
     let config_hash = config_hash.or_else(|| merged.config_hash.clone());
 
-    sinks.write_all(&merged)?;
+    // merge builds no Config: read the thresholds from the project's config,
+    // only when they're used.
+    let thresholds = match sinks.stryker {
+        Some(_) => crate::config::LoadedConfig::load(project_root)?
+            .file
+            .stryker_thresholds
+            .unwrap_or_default()
+            .validated()?,
+        None => Default::default(),
+    };
+    sinks.write_all(&merged, project_root, thresholds)?;
     if !sinks.any() && history.is_none() {
         // Nothing requested → print JSON to stdout so the command is useful by default.
         merged.print(ReportFormat::Json);
@@ -566,6 +576,12 @@ pub(crate) struct MergeArgs {
     #[arg(long)]
     pub(crate) markdown: Option<std::path::PathBuf>,
 
+    /// Also write a Stryker `mutation-testing-elements` JSON report (schema
+    /// 2), viewable in any mutation-testing-elements viewer. Embeds the full
+    /// source of every mutated file.
+    #[arg(long, value_name = "PATH")]
+    pub(crate) stryker: Option<std::path::PathBuf>,
+
     /// Write a single history entry built from the merged report to this
     /// path (overwriting). Git sha/branch are read from the merge checkout
     /// and the fermut version is stamped automatically; the counts are the
@@ -614,6 +630,7 @@ pub(crate) fn run(args: MergeArgs) -> Result<()> {
         junit,
         html,
         markdown,
+        stryker,
         history,
         config_hash,
         project,
@@ -628,6 +645,7 @@ pub(crate) fn run(args: MergeArgs) -> Result<()> {
             junit,
             html,
             markdown,
+            stryker,
         },
         history.as_ref(),
         config_hash,

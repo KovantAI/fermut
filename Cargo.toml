@@ -142,6 +142,13 @@ lossy_float_literal = "warn"
 # break so the doc can't silently drift from the code.
 broken_intra_doc_links = "deny"
 
+# Line tables keep file:line in panics/backtraces but drop variable-level
+# debuginfo: cold dev build 76s -> 49s, edit-to-test-binary loop ~17s -> ~3.5s
+# (measured 2026-12-22). `test` inherits this. Bump to `debug = true` locally
+# when you need locals in a debugger.
+[profile.dev]
+debug = "line-tables-only"
+
 [profile.release]
 lto = "thin"
 codegen-units = 1

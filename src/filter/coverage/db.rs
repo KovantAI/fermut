@@ -27,7 +27,7 @@ fn open(path: &Path) -> Result<Connection> {
 /// node id plus `|run`/`|setup`/... phase) that ran it. Inverts the
 /// per-(file, context) `numbits` bitmaps (or branch `arc`s) into the
 /// per-(file, line) shape the filter wants.
-pub(super) fn executed_lines(path: &Path) -> Result<HashMap<String, HashMap<u32, Vec<String>>>> {
+pub(crate) fn executed_lines(path: &Path) -> Result<HashMap<String, HashMap<u32, Vec<String>>>> {
     let conn = open_read_only(path)?;
 
     // context id -> nodeid string (with the `|run|setup|teardown` phase

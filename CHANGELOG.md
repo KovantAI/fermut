@@ -8,6 +8,12 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
 
 ## [Unreleased]
 
+### Added
+- `fermut subsume --tests` reports per-test effectiveness from recorded
+  kill-sets: kills, sole kills, and which tests are redundant for mutation.
+  With `--coverage .coverage` it also lists tests that cover recorded code but
+  kill nothing.
+
 ### Changed
 - In `coverage` cache mode a cached kill is reused across source edits its
   killing test never runs, not only across test edits. A one-line edit in a

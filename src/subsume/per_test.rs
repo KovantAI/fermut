@@ -1,0 +1,164 @@
+//! Per-test effectiveness over recorded kill-sets (`fermut subsume --tests`).
+//!
+//! For each test: how many recorded mutants it kills, and how many of those
+//! only it kills (a *sole* kill: `K(m) = {t}`). That sorts tests into:
+//!
+//! - **sole killer**: at least one sole kill; dropping it loses a kill.
+//! - **redundant**: kills, but every kill is shared with another test. Judged
+//!   one test at a time: two tests redundant with each other can't both go.
+//! - **no kills**: covers a recorded file (from `.coverage` contexts) yet
+//!   kills nothing. Kill-sets list only failing tests, so this class needs
+//!   the coverage join.
+//!
+//! "Redundant for mutation", not "safe to delete": a test may assert things
+//! no operator mutates (I/O, side effects), and a sampled or cached recording
+//! misses kills.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+
+use anyhow::{Context, Result};
+use serde::Serialize;
+
+use super::{id_file, Record};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Verdict {
+    NoKills,
+    Redundant,
+    SoleKiller,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct TestRow {
+    pub test: String,
+    /// Recorded mutants this test fails on.
+    pub kills: usize,
+    /// Of those, mutants no other test kills.
+    pub sole_kills: usize,
+    pub verdict: Verdict,
+}
+
+/// Rows sorted weakest first: verdict (no kills, redundant, sole killer), then
+/// fewest kills, then name.
+pub fn per_test(records: &[Record], covering: &BTreeSet<String>) -> Vec<TestRow> {
+    let mut counts: BTreeMap<&str, (usize, usize)> = BTreeMap::new();
+    for r in records.iter().filter(|r| r.status == "killed") {
+        let sole = r.kill_set.len() == 1;
+        for t in &r.kill_set {
+            let c = counts.entry(t.as_str()).or_default();
+            c.0 += 1;
+            c.1 += usize::from(sole);
+        }
+    }
+    for t in covering {
+        counts.entry(t.as_str()).or_default();
+    }
+    let mut rows: Vec<TestRow> = counts
+        .into_iter()
+        .map(|(t, (kills, sole_kills))| TestRow {
+            test: t.to_string(),
+            kills,
+            sole_kills,
+            verdict: match (kills, sole_kills) {
+                (0, _) => Verdict::NoKills,
+                (_, 0) => Verdict::Redundant,
+                _ => Verdict::SoleKiller,
+            },
+        })
+        .collect();
+    rows.sort_by(|a, b| (a.verdict, a.kills, &a.test).cmp(&(b.verdict, b.kills, &b.test)));
+    rows
+}
+
+/// Pytest node ids whose coverage contexts executed a file the recording
+/// scored (killed or survived mutants). Files outside the recording are left
+/// out, so a test of unrecorded code isn't reported as killing nothing.
+pub fn covering_tests(coverage: &Path, records: &[Record]) -> Result<BTreeSet<String>> {
+    let files: BTreeSet<String> = records
+        .iter()
+        .filter(|r| matches!(r.status.as_str(), "killed" | "survived"))
+        .filter_map(|r| id_file(&r.mutant_id))
+        .map(|f| f.replace('\\', "/"))
+        .collect();
+    let files: Vec<String> = files.into_iter().collect();
+    let contexts = crate::filter::coverage::db::contexts_covering_sources(coverage, &files)
+        .with_context(|| format!("reading test contexts from {}", coverage.display()))?;
+    // `<nodeid>|<phase>` → `<nodeid>`; `""` and `<file>|collect` aren't tests.
+    Ok(contexts
+        .iter()
+        .map(|c| c.rsplit_once('|').map_or(c.as_str(), |(l, _)| l))
+        .filter(|id| id.contains("::"))
+        .map(|id| id.trim_start_matches("./").to_string())
+        .collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rec(id: &str, status: &str, kills: &[&str]) -> Record {
+        Record {
+            mutant_id: id.into(),
+            status: status.into(),
+            kill_set: kills.iter().map(|s| s.to_string()).collect(),
+        }
+    }
+
+    #[test]
+    fn classifies_sole_redundant_and_no_kill_tests() {
+        let records = [
+            rec("a.py@1:x:a->b", "killed", &["t::sole"]),
+            rec("a.py@2:x:a->b", "killed", &["t::sole", "t::shared"]),
+            rec("a.py@3:x:a->b", "killed", &["t::shared", "t::other"]),
+            rec("a.py@4:x:a->b", "killed", &["t::other"]),
+            rec("a.py@5:x:a->b", "survived", &[]),
+            rec("a.py@6:x:a->b", "killed", &[]),
+        ];
+        let covering: BTreeSet<String> = ["t::sole", "t::idle"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        let rows = per_test(&records, &covering);
+        let got: Vec<(&str, usize, usize, Verdict)> = rows
+            .iter()
+            .map(|r| (r.test.as_str(), r.kills, r.sole_kills, r.verdict))
+            .collect();
+        assert_eq!(
+            got,
+            vec![
+                ("t::idle", 0, 0, Verdict::NoKills),
+                ("t::shared", 2, 0, Verdict::Redundant),
+                ("t::other", 2, 1, Verdict::SoleKiller),
+                ("t::sole", 2, 1, Verdict::SoleKiller),
+            ]
+        );
+    }
+
+    #[test]
+    fn covering_tests_keeps_recorded_files_and_strips_phases() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db = tmp.path().join(".coverage");
+        let conn = rusqlite::Connection::open(&db).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE context (id integer primary key, context text);
+             CREATE TABLE file (id integer primary key, path text);
+             CREATE TABLE line_bits (file_id integer, context_id integer, numbits blob);
+             INSERT INTO context VALUES (1,'tests/t.py::a|run'),(2,'tests/t.py::a|setup'),
+                 (3,'tests/t.py|collect'),(4,''),(5,'tests/t.py::b|run');
+             INSERT INTO file VALUES (10,'/abs/src/pkg/a.py'),(11,'/abs/src/pkg/b.py');
+             INSERT INTO line_bits VALUES (10,1,x'02'),(10,2,x'02'),(10,3,x'02'),
+                 (10,4,x'02'),(11,5,x'02');",
+        )
+        .unwrap();
+        drop(conn);
+        let records = [
+            rec("src/pkg/a.py@1:x:a->b", "survived", &[]),
+            // b.py only timed out: not part of the recording's scope.
+            rec("src/pkg/b.py@1:x:a->b", "timed_out", &[]),
+        ];
+        let got = covering_tests(&db, &records).unwrap();
+        assert_eq!(got.into_iter().collect::<Vec<_>>(), vec!["tests/t.py::a"]);
+    }
+}

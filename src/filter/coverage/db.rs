@@ -198,14 +198,40 @@ pub(crate) fn per_test_contexts(conn: &Connection) -> rusqlite::Result<i64> {
 /// file's mutants need fresh line→test mapping, which only re-running its
 /// covering tests produces.
 ///
-/// coverage.py stores source paths absolute or relative depending on
-/// `relative_files`, so each is matched by exact or path-suffix equality. A
-/// context node id is `<file>::<test>|<phase>`; the file part is the test file
-/// to re-run.
+/// A context node id is `<file>::<test>|<phase>`; the file part is the test
+/// file to re-run.
 pub(crate) fn tests_covering_sources(
     db_path: &Path,
     source_rels: &[String],
 ) -> Result<Vec<PathBuf>> {
+    let test_files: BTreeSet<String> = contexts_covering_sources(db_path, source_rels)?
+        .iter()
+        .filter_map(|ctx| {
+            // `<file>::<test>|<phase>` → `<file>`; also handles a context with
+            // no `::` (module-level) by stripping the trailing `|<phase>`.
+            let file = ctx
+                .split("::")
+                .next()
+                .unwrap_or(ctx)
+                .split('|')
+                .next()
+                .unwrap_or("")
+                .trim_start_matches("./");
+            (!file.is_empty()).then(|| file.to_string())
+        })
+        .collect();
+    Ok(test_files.into_iter().map(PathBuf::from).collect())
+}
+
+/// Raw contexts (`<nodeid>|<phase>`, `<file>|collect`, or `""`) that executed
+/// any line (or branch arc) of any of `source_rels`.
+///
+/// coverage.py stores source paths absolute or relative depending on
+/// `relative_files`, so each is matched by exact or path-suffix equality.
+pub(crate) fn contexts_covering_sources(
+    db_path: &Path,
+    source_rels: &[String],
+) -> Result<BTreeSet<String>> {
     let conn = open_read_only(db_path)?;
     // Branch coverage records `arc` rows instead of `line_bits`; a context
     // covers the file if it has either.
@@ -215,7 +241,7 @@ pub(crate) fn tests_covering_sources(
     } else {
         "line_bits"
     };
-    let mut test_files = BTreeSet::<String>::new();
+    let mut out = BTreeSet::new();
     for src in source_rels {
         let suffix = like_suffix(src);
         let mut stmt = conn.prepare(&format!(
@@ -225,23 +251,9 @@ pub(crate) fn tests_covering_sources(
              WHERE lb.file_id IN ({FILE_IDS_MATCHING})"
         ))?;
         let rows = stmt.query_map((src, &suffix), |r| r.get::<_, String>(0))?;
-        for ctx in rows.filter_map(|r| r.ok()) {
-            // `<file>::<test>|<phase>` → `<file>`; also handles a context with
-            // no `::` (module-level) by stripping the trailing `|<phase>`.
-            let file = ctx
-                .split("::")
-                .next()
-                .unwrap_or(&ctx)
-                .split('|')
-                .next()
-                .unwrap_or("")
-                .trim_start_matches("./");
-            if !file.is_empty() {
-                test_files.insert(file.to_string());
-            }
-        }
+        out.extend(rows.filter_map(|r| r.ok()));
     }
-    Ok(test_files.into_iter().map(PathBuf::from).collect())
+    Ok(out)
 }
 
 /// `file` ids whose stored path is `?1` exactly or ends in `/?1` (`?2` is

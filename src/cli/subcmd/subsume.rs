@@ -236,6 +236,59 @@ mod tests {
         }
     }
 
+    /// `.coverage` whose contexts ran `src`: `t1` (a killer) and `idle`.
+    fn write_coverage(dir: &std::path::Path, src: &std::path::Path) -> PathBuf {
+        let db = dir.join(".coverage");
+        let conn = rusqlite::Connection::open(&db).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE context (id integer primary key, context text);
+             CREATE TABLE file (id integer primary key, path text);
+             CREATE TABLE line_bits (file_id integer, context_id integer, numbits blob);
+             INSERT INTO context VALUES (1,'tests/t.py::t1|run'),(2,'tests/t.py::idle|run');
+             INSERT INTO line_bits VALUES (10,1,x'02'),(10,2,x'02');",
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO file VALUES (10, ?1)",
+            [src.display().to_string()],
+        )
+        .unwrap();
+        db
+    }
+
+    #[test]
+    fn run_tests_with_coverage_reports_no_kill_tests() {
+        let dir = tempfile::tempdir().unwrap();
+        let ks = write_kill_sets(dir.path());
+        let db = write_coverage(dir.path(), &dir.path().join("a.py"));
+        for format in [Format::Human, Format::Json] {
+            run(SubsumeArgs {
+                kill_sets: ks.clone(),
+                output: None,
+                format,
+                tests: true,
+                coverage: Some(db.clone()),
+            })
+            .unwrap();
+        }
+    }
+
+    #[test]
+    fn run_tests_errors_on_unreadable_coverage() {
+        let dir = tempfile::tempdir().unwrap();
+        let ks = write_kill_sets(dir.path());
+        let db = dir.path().join(".coverage");
+        std::fs::write(&db, "not sqlite").unwrap();
+        assert!(run(SubsumeArgs {
+            kill_sets: ks,
+            output: None,
+            format: Format::Human,
+            tests: true,
+            coverage: Some(db),
+        })
+        .is_err());
+    }
+
     #[test]
     fn run_rejects_missing_kill_sets() {
         let dir = tempfile::tempdir().unwrap();

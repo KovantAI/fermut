@@ -146,10 +146,11 @@ mod tests {
              CREATE TABLE file (id integer primary key, path text);
              CREATE TABLE line_bits (file_id integer, context_id integer, numbits blob);
              INSERT INTO context VALUES (1,'tests/t.py::a|run'),(2,'tests/t.py::a|setup'),
-                 (3,'tests/t.py|collect'),(4,''),(5,'tests/t.py::b|run');
+                 (3,'tests/t.py|collect'),(4,''),(5,'tests/t.py::b|run'),
+                 (6,'./tests/t.py::c');
              INSERT INTO file VALUES (10,'/abs/src/pkg/a.py'),(11,'/abs/src/pkg/b.py');
              INSERT INTO line_bits VALUES (10,1,x'02'),(10,2,x'02'),(10,3,x'02'),
-                 (10,4,x'02'),(11,5,x'02');",
+                 (10,4,x'02'),(11,5,x'02'),(10,6,x'02');",
         )
         .unwrap();
         drop(conn);
@@ -159,6 +160,39 @@ mod tests {
             rec("src/pkg/b.py@1:x:a->b", "timed_out", &[]),
         ];
         let got = covering_tests(&db, &records).unwrap();
-        assert_eq!(got.into_iter().collect::<Vec<_>>(), vec!["tests/t.py::a"]);
+        // `./` stripped; a phase-less context is kept whole.
+        assert_eq!(
+            got.into_iter().collect::<Vec<_>>(),
+            vec!["tests/t.py::a", "tests/t.py::c"]
+        );
+    }
+
+    #[test]
+    fn covering_tests_errors_on_unreadable_coverage() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db = tmp.path().join(".coverage");
+        std::fs::write(&db, "not sqlite").unwrap();
+        let records = [rec("a.py@1:x:a->b", "killed", &["t::a"])];
+        let err = covering_tests(&db, &records).unwrap_err();
+        assert!(
+            format!("{err:#}").contains("reading test contexts from"),
+            "{err:#}"
+        );
+    }
+
+    #[test]
+    fn verdicts_serialize_kebab_case() {
+        let row = TestRow {
+            test: "t::a".into(),
+            kills: 0,
+            sole_kills: 0,
+            verdict: Verdict::NoKills,
+        };
+        let v = serde_json::to_value(&row).unwrap();
+        assert_eq!(v["verdict"], "no-kills");
+        assert_eq!(
+            serde_json::to_value(Verdict::SoleKiller).unwrap(),
+            "sole-killer"
+        );
     }
 }

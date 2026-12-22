@@ -102,11 +102,23 @@ fn print_tests_human(rows: &[per_test::TestRow], with_coverage: bool) {
         n(Verdict::Redundant),
         n(Verdict::NoKills)
     );
-    for r in rows.iter().filter(|r| r.verdict != Verdict::SoleKiller) {
+    let kept = rows.iter().filter(|r| r.keep).count();
+    println!(
+        "cover: keep {kept} to keep every kill; the other {} can go together:",
+        rows.len() - kept
+    );
+    for r in rows.iter().filter(|r| !r.keep) {
         match r.verdict {
             Verdict::NoKills => println!("  no kills   {}", r.test),
             _ => println!("  redundant  {} ({} kills, all shared)", r.test, r.kills),
         }
+    }
+    let kept_redundant = rows
+        .iter()
+        .filter(|r| r.keep && r.verdict == Verdict::Redundant)
+        .count();
+    if kept_redundant > 0 {
+        println!("  ({kept_redundant} redundant tests kept: dropping them too would lose kills)");
     }
     if !with_coverage {
         println!("(pass --coverage .coverage to list covering tests that kill nothing)");

@@ -6,6 +6,12 @@
 //! - **sole killer**: at least one sole kill; dropping it loses a kill.
 //! - **redundant**: kills, but every kill is shared with another test. Judged
 //!   one test at a time: two tests redundant with each other can't both go.
+//!
+//! The *cover* answers the joint question: a small set of tests that still
+//! kills every attributed mutant (`keep`). Everything outside it can go
+//! together. Greedy set cover over the dominator kill-sets: a test killing a
+//! dominator also kills every mutant it subsumes, so covering the dominators
+//! covers all kills.
 //! - **no kills**: covers a recorded file (from `.coverage` contexts) yet
 //!   kills nothing. Kill-sets list only failing tests, so this class needs
 //!   the coverage join.
@@ -38,6 +44,8 @@ pub struct TestRow {
     /// Of those, mutants no other test kills.
     pub sole_kills: usize,
     pub verdict: Verdict,
+    /// In the cover: dropping every test with `keep == false` loses no kill.
+    pub keep: bool,
 }
 
 /// Rows sorted weakest first: verdict (no kills, redundant, sole killer), then
@@ -55,6 +63,7 @@ pub fn per_test(records: &[Record], covering: &BTreeSet<String>) -> Vec<TestRow>
     for t in covering {
         counts.entry(t.as_str()).or_default();
     }
+    let keep = cover(records);
     let mut rows: Vec<TestRow> = counts
         .into_iter()
         .map(|(t, (kills, sole_kills))| TestRow {
@@ -66,10 +75,40 @@ pub fn per_test(records: &[Record], covering: &BTreeSet<String>) -> Vec<TestRow>
                 (_, 0) => Verdict::Redundant,
                 _ => Verdict::SoleKiller,
             },
+            keep: keep.contains(t),
         })
         .collect();
     rows.sort_by(|a, b| (a.verdict, a.kills, &a.test).cmp(&(b.verdict, b.kills, &b.test)));
     rows
+}
+
+/// Greedy set cover of the dominator kill-sets: repeatedly keep the test that
+/// kills the most still-uncovered dominators (ties: name order). Within ln(n)
+/// of the smallest cover; sole killers always land in it.
+// ponytail: unweighted; weight by per-test duration once runs record it.
+fn cover(records: &[Record]) -> BTreeSet<String> {
+    let mut open: Vec<Vec<String>> = super::analyze(records)
+        .classes
+        .into_iter()
+        .filter(|c| c.dominator)
+        .map(|c| c.kill_set)
+        .collect();
+    let mut keep = BTreeSet::new();
+    while !open.is_empty() {
+        let mut hits: BTreeMap<&str, usize> = BTreeMap::new();
+        for t in open.iter().flatten() {
+            *hits.entry(t.as_str()).or_default() += 1;
+        }
+        // Most hits; on a tie the reversed name order makes the first name win.
+        let best = hits
+            .into_iter()
+            .max_by(|a, b| a.1.cmp(&b.1).then_with(|| b.0.cmp(a.0)))
+            .map(|(t, _)| t.to_string())
+            .expect("open kill-sets are non-empty");
+        open.retain(|k| !k.contains(&best));
+        keep.insert(best);
+    }
+    keep
 }
 
 /// Pytest node ids whose coverage contexts executed a file the recording
@@ -121,19 +160,51 @@ mod tests {
             .map(|s| s.to_string())
             .collect();
         let rows = per_test(&records, &covering);
-        let got: Vec<(&str, usize, usize, Verdict)> = rows
+        let got: Vec<(&str, usize, usize, Verdict, bool)> = rows
             .iter()
-            .map(|r| (r.test.as_str(), r.kills, r.sole_kills, r.verdict))
+            .map(|r| (r.test.as_str(), r.kills, r.sole_kills, r.verdict, r.keep))
             .collect();
         assert_eq!(
             got,
             vec![
-                ("t::idle", 0, 0, Verdict::NoKills),
-                ("t::shared", 2, 0, Verdict::Redundant),
-                ("t::other", 2, 1, Verdict::SoleKiller),
-                ("t::sole", 2, 1, Verdict::SoleKiller),
+                ("t::idle", 0, 0, Verdict::NoKills, false),
+                ("t::shared", 2, 0, Verdict::Redundant, false),
+                ("t::other", 2, 1, Verdict::SoleKiller, true),
+                ("t::sole", 2, 1, Verdict::SoleKiller, true),
             ]
         );
+    }
+
+    /// m1 {a,b}, m2 {b,c}: all three are redundant one at a time, but only
+    /// `b` must stay; dropping a and c together loses nothing.
+    #[test]
+    fn cover_keeps_one_of_mutually_redundant_tests() {
+        let records = [
+            rec("a.py@1:x:a->b", "killed", &["t::a", "t::b"]),
+            rec("a.py@2:x:a->b", "killed", &["t::b", "t::c"]),
+            // Subsumed by m1: covered through it.
+            rec("a.py@3:x:a->b", "killed", &["t::a", "t::b", "t::c"]),
+        ];
+        let rows = per_test(&records, &BTreeSet::new());
+        assert!(rows.iter().all(|r| r.verdict == Verdict::Redundant));
+        let kept: Vec<&str> = rows
+            .iter()
+            .filter(|r| r.keep)
+            .map(|r| r.test.as_str())
+            .collect();
+        assert_eq!(kept, ["t::b"]);
+    }
+
+    #[test]
+    fn cover_breaks_ties_by_name_and_covers_every_dominator() {
+        // Disjoint {a,b} and {c}: a wins the tie, c is forced.
+        let records = [
+            rec("a.py@1:x:a->b", "killed", &["t::b", "t::a"]),
+            rec("a.py@2:x:a->b", "killed", &["t::c"]),
+        ];
+        let keep = cover(&records);
+        assert_eq!(keep.into_iter().collect::<Vec<_>>(), ["t::a", "t::c"]);
+        assert!(cover(&[rec("a.py@1:x:a->b", "survived", &[])]).is_empty());
     }
 
     #[test]
@@ -187,6 +258,7 @@ mod tests {
             kills: 0,
             sole_kills: 0,
             verdict: Verdict::NoKills,
+            keep: false,
         };
         let v = serde_json::to_value(&row).unwrap();
         assert_eq!(v["verdict"], "no-kills");

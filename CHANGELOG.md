@@ -13,6 +13,12 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
   kill-sets: kills, sole kills, and which tests are redundant for mutation.
   With `--coverage .coverage` it also lists tests that cover recorded code but
   kill nothing.
+- `fermut run --stryker <path>` and `fermut merge --stryker <path>` write the
+  report in Stryker's `mutation-testing-elements` JSON format (schema 2), so
+  any viewer for that format can browse it: file tree, source view, filters by
+  status and operator. The file embeds the full source of every mutated file,
+  so it is only written on request. `stryker_thresholds = { high, low }` in
+  `fermut.toml` sets the score bands the viewer colours by (default 80/60).
 
 ### Changed
 - In `coverage` cache mode a cached kill is reused across source edits its

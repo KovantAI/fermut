@@ -4,6 +4,7 @@ use ruff_text_size::TextRange;
 
 use super::*;
 use crate::mutator::{Mutant, Operator};
+use crate::report::Timing;
 
 fn mutant(file: &Path, src: &str, original: &str, repl: &str) -> Mutant {
     let start = src.find(original).expect("original in source") as u32;
@@ -126,4 +127,133 @@ fn thresholds_come_from_config_and_partial_tables_keep_defaults() {
         .validated()
         .is_err());
     assert!(toml::from_str::<StrykerThresholds>("hi = 1").is_err());
+}
+
+#[test]
+fn reasons_durations_and_filter_statuses() {
+    let src = "a = 1 + 2\nb = 3 - 4\nc = 5 * 6\nd = 7 / 8\ne = 9 % 9\nf = x | y\ng = x & y\n";
+    let (tmp, file) = project(src);
+    let m = |o: &str| mutant(&file, src, o, "?");
+    let report = Report::new(vec![
+        MutantOutcome::killed_inferred(m("+"), "tests/t.py::test_a".into(), "key-dom".into())
+            .with_timing(Timing {
+                duration_ms: 900,
+                test_ms: Some(40),
+            }),
+        MutantOutcome::survived(m("-")).with_timing(Timing {
+            duration_ms: 700,
+            test_ms: None,
+        }),
+        MutantOutcome::error(m("*"), "boom".into()),
+        MutantOutcome::equivalent(m("/"), "same bytecode", "ledger"),
+        MutantOutcome::skipped(m("%"), crate::engine::TIME_BUDGET_FILTER),
+        MutantOutcome::skipped(m("|"), "ruff"),
+        MutantOutcome::skipped(m("&"), "tce"),
+    ]);
+    let v = report.stryker(tmp.path(), Default::default());
+    let ms = v["files"]["pkg/m.py"]["mutants"].as_array().unwrap();
+    let field = |k: &str| -> Vec<Value> { ms.iter().map(|m| m[k].clone()).collect() };
+    assert_eq!(
+        field("status"),
+        [
+            "Killed",
+            "Survived",
+            "RuntimeError",
+            "Ignored",
+            "Pending",
+            "CompileError",
+            "CompileError"
+        ]
+    );
+    assert_eq!(
+        field("statusReason"),
+        [
+            json!("inferred from dominator key-dom, not run"),
+            Value::Null,
+            json!("boom"),
+            json!("same bytecode"),
+            json!(format!("skipped by {}", crate::engine::TIME_BUDGET_FILTER)),
+            json!("skipped by ruff"),
+            json!("skipped by tce"),
+        ]
+    );
+    // Net test time wins over wall time; untimed outcomes carry no duration.
+    assert_eq!(field("duration")[..3], [json!(40), json!(700), Value::Null]);
+    assert_eq!(ms[0]["killedBy"], json!(["tests/t.py::test_a"]));
+    assert!(ms[1].get("killedBy").is_none());
+    assert_eq!(ms[0]["mutatorName"], Operator::ArithOpSwap.name());
+    assert_eq!(ms[0]["replacement"], "?");
+}
+
+#[test]
+fn file_with_only_scoping_skips_is_omitted() {
+    let src = "a = 1 + 2\n";
+    let (tmp, file) = project(src);
+    let report = Report::new(vec![
+        MutantOutcome::skipped(mutant(&file, src, "+", "-"), "shard"),
+        MutantOutcome::skipped(mutant(&file, src, "+", "*"), "sample"),
+    ]);
+    let v = report.stryker(tmp.path(), Default::default());
+    assert_eq!(v["files"], json!({}));
+    assert_eq!(v["framework"]["name"], "fermut");
+    assert_eq!(v["framework"]["version"], env!("CARGO_PKG_VERSION"));
+}
+
+#[test]
+fn out_of_root_file_keeps_absolute_key() {
+    let src = "a = 1 + 2\n";
+    let (_tmp, file) = project(src);
+    let other = tempfile::tempdir().unwrap();
+    let report = Report::new(vec![MutantOutcome::survived(mutant(&file, src, "+", "-"))]);
+    let v = report.stryker(other.path(), Default::default());
+    let keys: Vec<&String> = v["files"].as_object().unwrap().keys().collect();
+    assert_eq!(keys.len(), 1);
+    assert!(
+        keys[0].ends_with("pkg/m.py") && keys[0] != "pkg/m.py",
+        "{keys:?}"
+    );
+}
+
+#[test]
+fn line_index_positions_line_starts_and_clamps_past_eof() {
+    let src = "ab\ncd\n";
+    let lines = LineIndex::new(src);
+    assert_eq!(lines.position(src, 0), json!({"line": 1, "column": 1}));
+    assert_eq!(lines.position(src, 2), json!({"line": 1, "column": 3}));
+    assert_eq!(lines.position(src, 3), json!({"line": 2, "column": 1}));
+    assert_eq!(lines.position(src, 6), json!({"line": 3, "column": 1}));
+    // A stale range past the end clamps to EOF rather than panicking.
+    assert_eq!(lines.position(src, 99), json!({"line": 3, "column": 1}));
+    // An offset inside a multi-byte char falls back to the byte count.
+    let src = "é";
+    assert_eq!(
+        LineIndex::new(src).position(src, 1),
+        json!({"line": 1, "column": 2})
+    );
+}
+
+#[test]
+fn write_stryker_creates_parent_dirs_and_reports_failures() {
+    let src = "a = 1 + 2\n";
+    let (tmp, file) = project(src);
+    let report = Report::new(vec![MutantOutcome::survived(mutant(&file, src, "+", "-"))]);
+    let out = tmp.path().join("out/deep/r.stryker.json");
+    report
+        .write_stryker(&out, tmp.path(), StrykerThresholds { high: 90, low: 10 })
+        .unwrap();
+    let v: Value = serde_json::from_str(&std::fs::read_to_string(&out).unwrap()).unwrap();
+    assert_eq!(v["thresholds"], json!({"high": 90, "low": 10}));
+    assert_eq!(v["files"]["pkg/m.py"]["mutants"][0]["status"], "Survived");
+
+    // Parent is a file: creating the directory fails with context.
+    let blocked = file.join("r.json");
+    let err = report
+        .write_stryker(&blocked, tmp.path(), Default::default())
+        .unwrap_err();
+    assert!(format!("{err:#}").contains("creating"), "{err:#}");
+    // Target is a directory: the write fails with context.
+    let err = report
+        .write_stryker(tmp.path(), tmp.path(), Default::default())
+        .unwrap_err();
+    assert!(format!("{err:#}").contains("writing"), "{err:#}");
 }

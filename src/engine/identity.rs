@@ -109,8 +109,8 @@ pub(super) const DELTA_AUDIT_SEED: u64 = 0xde17_a5ed;
 
 /// Re-check a cached survivor against only the covering tests that are new or
 /// changed since its verdict. `None` when there is no usable cached survivor,
-/// the run shape changed, or the runner can't select tests: the caller then
-/// runs the mutant fully.
+/// the run shape changed, more than half the covering tests changed, or the
+/// runner can't select tests: the caller then runs the mutant fully.
 ///
 /// A survivor passed every covering test; an unchanged test still passes and a
 /// removed one can't kill it. The delta runs new tests without the old ones
@@ -139,7 +139,7 @@ pub(super) fn survivor_delta(
     if current.prefix != old.prefix {
         return None;
     }
-    let delta = current.delta_from(&old);
+    let delta = current.rerun_delta(&old)?;
     let full = current.tests.len();
 
     if delta.is_empty() {

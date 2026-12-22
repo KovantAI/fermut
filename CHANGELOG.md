@@ -19,7 +19,8 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
   fields still re-run everything. Caches from earlier versions miss once.
 - In `coverage` cache mode a cached survivor is re-checked after a source
   edit against only the covering tests that run the edited code, instead of
-  being re-run in full.
+  being re-run in full. When more than half its covering tests changed it
+  runs in full, which is faster.
 
 ### Fixed
 - A run could hang for good with every process idle: the embedded ty filter's

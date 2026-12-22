@@ -274,6 +274,15 @@ impl SurvivorBasis {
             .cloned()
             .collect()
     }
+
+    /// [`Self::delta_from`], or `None` when more than half the covering tests
+    /// changed: a delta runs without the warm fork, so re-running most of the
+    /// set costs more than running the mutant fully.
+    #[must_use]
+    pub fn rerun_delta(&self, old: &SurvivorBasis) -> Option<Vec<String>> {
+        let delta = self.delta_from(old);
+        (delta.len() * 2 <= self.tests.len()).then_some(delta)
+    }
 }
 
 /// The file part of a pytest node id (`tests/test_a.py::test_x` → `tests/test_a.py`).

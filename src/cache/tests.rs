@@ -560,6 +560,22 @@ fn delta_includes_tests_whose_source_changed() {
 }
 
 #[test]
+fn rerun_delta_gives_up_when_most_tests_changed() {
+    let with = |a: &str, b: &str| {
+        let mut x = basis(&[("a.py::x", "1"), ("a.py::y", "1")]);
+        x.sources = [("a.py::x".into(), a.into()), ("a.py::y".into(), b.into())].into();
+        x
+    };
+    let old = with("s1", "s1");
+    assert_eq!(
+        with("s1", "s2").rerun_delta(&old),
+        Some(vec!["a.py::y".into()])
+    );
+    assert_eq!(with("s1", "s1").rerun_delta(&old), Some(vec![]));
+    assert_eq!(with("s2", "s2").rerun_delta(&old), None);
+}
+
+#[test]
 fn survivor_with_sources_is_served_across_a_source_edit() {
     let mut b = basis(&[("a.py::x", "1")]);
     let mut c = Cache::default();

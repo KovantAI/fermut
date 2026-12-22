@@ -26,6 +26,7 @@ Miss causes:
 | `source_changed`    | The code the verdict depends on was edited (file, enclosing scope, or the code its tests run, per `cache_scope`). |
 | `run_shape_changed` | Runner, interpreter, timeout, pytest args, coverage on/off, ... differ. |
 | `tests_changed`     | Covering tests changed and the survivor can't be re-checked against only those. |
+| `most_tests_changed` | More than half the covering tests changed, so the survivor runs fully instead of re-checking them. |
 | `killer_changed`    | The test that killed it changed or no longer covers it. |
 | `scope_changed`     | Covering tests or the run shape changed (no finer record kept). |
 | `no_hash`           | The file couldn't be hashed. |

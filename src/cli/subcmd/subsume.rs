@@ -81,11 +81,11 @@ fn run_tests(
     coverage: Option<&std::path::Path>,
     format: Format,
 ) -> Result<()> {
-    let covering = match coverage {
-        Some(db) => per_test::covering_tests(db, records)?,
-        None => Default::default(),
+    let lines = match coverage {
+        Some(db) => per_test::coverage_lines(db, records)?,
+        None => Vec::new(),
     };
-    let rows = per_test::per_test(records, &covering);
+    let rows = per_test::per_test(records, &lines);
     match format {
         Format::Json => println!("{}", serde_json::to_string_pretty(&rows)?),
         Format::Human => print_tests_human(&rows, coverage.is_some()),
@@ -102,14 +102,40 @@ fn print_tests_human(rows: &[per_test::TestRow], with_coverage: bool) {
         n(Verdict::Redundant),
         n(Verdict::NoKills)
     );
-    for r in rows.iter().filter(|r| r.verdict != Verdict::SoleKiller) {
+    let kept = rows.iter().filter(|r| r.keep).count();
+    println!(
+        "cover: keep {kept} to keep every kill{}; the other {} can go together:",
+        if with_coverage {
+            " and covered line"
+        } else {
+            ""
+        },
+        rows.len() - kept
+    );
+    for r in rows.iter().filter(|r| !r.keep) {
         match r.verdict {
             Verdict::NoKills => println!("  no kills   {}", r.test),
             _ => println!("  redundant  {} ({} kills, all shared)", r.test, r.kills),
         }
     }
+    let kept_redundant = rows
+        .iter()
+        .filter(|r| r.keep && r.verdict == Verdict::Redundant)
+        .count();
+    if kept_redundant > 0 {
+        println!(
+            "  ({kept_redundant} redundant tests kept: dropping them too would lose {})",
+            if with_coverage {
+                "kills or lines"
+            } else {
+                "kills"
+            }
+        );
+    }
     if !with_coverage {
-        println!("(pass --coverage .coverage to list covering tests that kill nothing)");
+        println!(
+            "(pass --coverage .coverage to list tests that kill nothing and keep line coverage)"
+        );
     }
     println!("redundant for mutation, not proof a test can go: re-record after tests change");
 }

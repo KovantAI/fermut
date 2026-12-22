@@ -16,7 +16,7 @@ fermut subsume kill-sets.jsonl
 | `-o, --output <PATH>` | Where to write the store. Default `<project root>/.fermut/dominators.json`. |
 | `--format human\|json` | Summary on stdout. `json` prints the `stats` object below.                 |
 | `--tests`             | Print the [per-test report](#per-test-report-tests) instead. Writes no store. |
-| `--coverage <PATH>`   | With `--tests`: `.coverage` DB, to list covering tests that kill nothing.   |
+| `--coverage <PATH>`   | With `--tests`: `.coverage` DB, to list tests that kill nothing and keep every covered line in the cover. |
 
 `--record-kill-sets` is experimental. It drops pytest's `-x`, so every
 selected test runs on a killed mutant (about 3.8× a normal run on pyjwt: 236 s vs 62 s).
@@ -102,9 +102,10 @@ fermut subsume kill-sets.jsonl --tests --coverage .coverage
 
 ```text
 tests: 5 (2 sole killers, 2 redundant, 1 no kills)
+cover: keep 3 to keep every kill and covered line; the other 2 can go together:
   no kills   tests/test_calc.py::test_label_smoke
-  redundant  tests/test_calc.py::test_add (2 kills, all shared)
   redundant  tests/test_calc.py::test_add_again (2 kills, all shared)
+  (1 redundant tests kept: dropping them too would lose kills or lines)
 ```
 
 - **sole killer**: kills at least one mutant no other test kills.
@@ -114,8 +115,27 @@ tests: 5 (2 sole killers, 2 redundant, 1 no kills)
 - **no kills**: covers a file the recording scored, yet fails on no
   mutant. Kill-sets list only failing tests, so this needs `--coverage`.
 
+Because verdicts are one test at a time, the report also computes a
+**cover**: a small set of tests that still kills every attributed mutant.
+Every test outside it can go *together*. If m1 is killed by `{a, b}` and m2
+by `{b, c}`, all three are redundant, but the cover keeps only `b`. It is a
+greedy set cover over the dominator kill-sets (covering a dominator covers
+every mutant it subsumes): close to the smallest, not guaranteed minimal, and
+blind to test run time.
+
+Kills alone can drop coverage: a test may be the only one running a line
+whose mutants all survived, or a line no operator mutates. With
+`--coverage`, every line of a recorded file that some test runs joins the
+cover, so the tests outside it go without losing a kill *or* a line.
+Lines only import time runs are left out: no test owns them. Without
+`--coverage` the cover guards kills only.
+
 `--format json` prints one object per test: `test`, `kills`, `sole_kills`,
-`verdict` (`sole-killer`, `redundant`, `no-kills`), weakest first.
+`verdict` (`sole-killer`, `redundant`, `no-kills`), `keep` (in the cover),
+weakest first.
+
+Before deleting, confirm: re-run `fermut run` with the dropped tests
+deselected and check the killed count holds.
 
 This means redundant *for mutation*, not safe to delete. A test may check
 what no operator mutates (I/O, logging, side effects). Record the full

@@ -15,7 +15,7 @@ fermut subsume kill-sets.jsonl
 | `<KILL_SETS>`         | JSONL from `fermut run --record-kill-sets` (required).                      |
 | `-o, --output <PATH>` | Where to write the store. Default `<project root>/.fermut/dominators.json`. |
 | `--format human\|json` | Summary on stdout. `json` prints the `stats` object below.                 |
-| `--tests`             | Print the [per-test report](#per-test-report---tests) instead. Writes no store. |
+| `--tests`             | Print the [per-test report](#per-test-report-tests) instead. Writes no store. |
 | `--coverage <PATH>`   | With `--tests`: `.coverage` DB, to list covering tests that kill nothing.   |
 
 `--record-kill-sets` is experimental. It drops pytest's `-x`, so every

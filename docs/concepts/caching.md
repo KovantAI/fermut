@@ -211,8 +211,11 @@ settings are unchanged:
 
 This is the inner loop's common case: you add a test for a survivor and
 re-run, and fermut runs that test, not the whole covering set again.
-A support-file edit changes every file's fingerprint, so every covering
-test runs, as before. An `equivalent` verdict takes the same path.
+When more than half the covering tests changed (a support-file edit
+changes every file's fingerprint), the mutant runs fully instead: a
+re-check of only the changed tests skips the warm fork, so re-running
+most of the set that way costs more than a full run. An `equivalent`
+verdict takes the same path.
 
 `timed_out` verdicts don't: editing the test that hung can turn a
 timeout into a survivor, so they re-run fully.

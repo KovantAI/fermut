@@ -222,7 +222,16 @@ fn classify(
     if cfg.record_kill_sets.is_none() {
         if let (Some((_, _, old)), Some(cur)) = (cache.lookup_survivor(&key, &hash), &current) {
             if cur.prefix == old.prefix {
-                let delta = cur.delta_from(&old);
+                let Some(delta) = cur.rerun_delta(&old) else {
+                    return probe(
+                        Lookup::Miss,
+                        "most_tests_changed",
+                        format!(
+                            "more than half of its {} covering tests changed; a full run is cheaper",
+                            cur.tests.len()
+                        ),
+                    );
+                };
                 let detail = if delta.is_empty() {
                     "covering tests were only removed; nothing to re-run".into()
                 } else {
@@ -584,7 +593,7 @@ mod tests {
         );
         assert_eq!(
             at(l1[2]),
-            (Lookup::SurvivorDelta, "tests_changed", Some("survived"))
+            (Lookup::Miss, "most_tests_changed", Some("survived"))
         );
         assert_eq!(
             at(l1[3]),
@@ -595,11 +604,6 @@ mod tests {
         assert_eq!(at(l2[0]), (Lookup::Miss, "killer_changed", Some("killed")));
         assert_eq!(at(l2[1]), (Lookup::Miss, "no_entry", None));
         assert!(on(3).all(|m| at(m).0 == Lookup::Filtered));
-        let delta = p.probes.iter().find(|pr| pr.key == key(l1[2])).unwrap();
-        assert_eq!(
-            delta.detail,
-            format!("re-runs 1 of 1 covering tests: {test_a}")
-        );
 
         let detail = |m: &Mutant| {
             let pr = p.probes.iter().find(|pr| pr.key == key(m)).unwrap();

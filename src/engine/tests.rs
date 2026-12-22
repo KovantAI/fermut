@@ -823,7 +823,7 @@ fn survivor_ignores_a_new_uncovering_test_in_a_covering_file() {
 }
 
 #[test]
-fn support_file_edit_puts_every_covering_test_in_the_delta() {
+fn support_file_edit_changing_every_covering_test_runs_the_mutant_fully() {
     let fx = two_covering();
     let second = DeltaRunner::new(Verdict::Survive, Some(Verdict::Survive));
     survived_then(
@@ -831,10 +831,8 @@ fn support_file_edit_puts_every_covering_test_in_the_delta() {
         |fx| fx.write("tests/helpers.py", "changed = 1\n"),
         &second,
     );
-    assert_eq!(
-        second.asked(),
-        vec![vec![TEST_A.to_string(), TEST_B.to_string()]]
-    );
+    assert!(second.asked().is_empty());
+    assert_eq!(second.full_runs(), 1);
 }
 
 #[test]

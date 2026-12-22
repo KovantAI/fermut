@@ -104,6 +104,8 @@ pub struct Config {
     /// Minimum mutation score (0.0–100.0). When set, exit status is driven
     /// by `score >= fail_under` instead of the default "any survivor fails".
     pub fail_under: Option<f64>,
+    /// `stryker_thresholds`: score colour bands in the `--stryker` report.
+    pub stryker_thresholds: StrykerThresholds,
     /// Glob patterns matched against paths relative to `source_root` during
     /// mutation collection. `build_config` has already added each glob
     /// rebased from the project root and the configured `source_root`. Matching files and directories are pruned before
@@ -352,6 +354,35 @@ pub enum CoverageRunner {
     Auto,
     Pytest,
     Rstest,
+}
+
+/// `stryker_thresholds = { high = 80, low = 60 }`: the score bands a
+/// `--stryker` report's viewer colours by (green at `high` and above, red
+/// below `low`). Display only, never a gate: that's `fail_under`.
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct StrykerThresholds {
+    pub high: u8,
+    pub low: u8,
+}
+
+impl Default for StrykerThresholds {
+    /// Stryker's own defaults.
+    fn default() -> Self {
+        Self { high: 80, low: 60 }
+    }
+}
+
+impl StrykerThresholds {
+    pub fn validated(self) -> anyhow::Result<Self> {
+        anyhow::ensure!(
+            self.low <= self.high && self.high <= 100,
+            "`stryker_thresholds` needs 0 <= low <= high <= 100, got low {} high {}",
+            self.low,
+            self.high
+        );
+        Ok(self)
+    }
 }
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Default, Deserialize)]

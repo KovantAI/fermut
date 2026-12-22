@@ -727,3 +727,38 @@ fn parse_shard_spec_accepts_valid_and_rejects_bad_specs() {
         .unwrap_err()
         .contains("out of range"));
 }
+
+#[test]
+fn stryker_sink_reads_thresholds_from_project_config() {
+    let dir = tempfile::tempdir().unwrap();
+    let tmp = dir.path();
+    let p = tmp.join("s.json");
+    Report::new(vec![MutantOutcome::killed(mutant("a"))])
+        .write_json(&p)
+        .unwrap();
+    let out = tmp.join("r.stryker.json");
+    let sinks = ReportSinks {
+        stryker: Some(out.clone()),
+        ..Default::default()
+    };
+    let merge = || {
+        merge_reports(
+            std::slice::from_ref(&p),
+            &sinks,
+            None,
+            None,
+            tmp,
+            &MergeGates::default(),
+        )
+    };
+
+    std::fs::write(tmp.join("fermut.toml"), "[stryker_thresholds]\nhigh = 70\n").unwrap();
+    merge().unwrap();
+    let v: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&out).unwrap()).unwrap();
+    assert_eq!(v["thresholds"], serde_json::json!({"high": 70, "low": 60}));
+
+    // Invalid bands fail the merge instead of writing a misleading report.
+    std::fs::write(tmp.join("fermut.toml"), "[stryker_thresholds]\nhigh = 50\n").unwrap();
+    assert!(format!("{:#}", merge().unwrap_err()).contains("stryker_thresholds"));
+}

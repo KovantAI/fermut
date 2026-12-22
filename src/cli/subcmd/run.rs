@@ -76,6 +76,12 @@ pub(crate) struct RunArgs {
     #[arg(long)]
     pub(crate) markdown: Option<PathBuf>,
 
+    /// Also write a Stryker `mutation-testing-elements` JSON report (schema
+    /// 2), viewable in any mutation-testing-elements viewer. Embeds the full
+    /// source of every mutated file.
+    #[arg(long, value_name = "PATH")]
+    pub(crate) stryker: Option<PathBuf>,
+
     /// Include a compact trend block (sparkline + delta vs previous
     /// run) at the top of the Markdown report. Reads prior entries
     /// from the history log; no-op when there's no prior history or
@@ -175,6 +181,7 @@ impl From<RunArgs> for RunOpts {
             junit,
             html,
             markdown,
+            stryker,
             trend,
             trend_branch,
             fail_on_regression,
@@ -195,6 +202,7 @@ impl From<RunArgs> for RunOpts {
                 junit,
                 html,
                 markdown,
+                stryker,
             },
             trend,
             trend_branch,
@@ -229,6 +237,8 @@ pub fn run(opts: RunOpts) -> Result<()> {
     let want_annotations = annotate || std::env::var("GITHUB_ACTIONS").as_deref() == Ok("true");
     let fmt = format.into();
     let last_report = crate::cli::last_report_path(&cfg.source_root);
+    let project_root =
+        crate::util::project_root(&cfg.source_root).unwrap_or_else(|| cfg.source_root.clone());
     let prev = apply_selection(&mut cfg, mutant, &status, &last_report)?;
     if let Some(sel) = cfg.select.as_mut() {
         sel.keep_mirror = keep_mirror;
@@ -271,6 +281,9 @@ pub fn run(opts: RunOpts) -> Result<()> {
         }
         if let Some(p) = &sinks.html {
             report.write_html(p)?;
+        }
+        if let Some(p) = &sinks.stryker {
+            report.write_stryker(p, &project_root, cfg.stryker_thresholds)?;
         }
         if let Some(p) = &sinks.markdown {
             if trend {
@@ -926,6 +939,7 @@ mod tests {
                 junit: Some(root.join("out/r.xml")),
                 html: Some(root.join("out/r.html")),
                 markdown: Some(root.join("out/r.md")),
+                stryker: Some(root.join("out/r.stryker.json")),
             },
             trend: true,
             trend_branch: Some("main".into()),

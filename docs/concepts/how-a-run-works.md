@@ -132,7 +132,7 @@ The score is `(killed + timed_out) / (killed + timed_out + survived)`.
 `skipped`, `equivalent` and `error` count on neither side
 ([Mutation score](mutation-testing.md#the-mutation-score)). fermut prints
 the survivors and the summary line, writes any reports you asked for
-(`--json`, `--markdown`, `--junit`, `--html`), and appends an entry to
+(`--json`, `--markdown`, `--junit`, `--html`, `--stryker`), and appends an entry to
 `.fermut/history.jsonl` for [`trend`](../reference/cli/trend.md) and
 [`score`](../reference/cli/score.md). The exit code is non-zero if any
 mutant survived, or with `--fail-under`, if the score is below it.

@@ -366,6 +366,7 @@ pub(crate) fn build_config(
         unittest_cwd: file.unittest_cwd.clone().map(|p| loaded.resolve_path(p)),
         equiv_detect,
         fail_under,
+        stryker_thresholds: file.stryker_thresholds.unwrap_or_default().validated()?,
         exclude,
         ignore_patterns,
         record_kill_sets: cli_record_kill_sets.map(|p| absolutize(&p)),

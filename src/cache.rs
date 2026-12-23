@@ -462,6 +462,17 @@ impl Cache {
         before - self.entries.len()
     }
 
+    /// Take every entry of `other`, replacing ours under the same key, and its
+    /// saved deselection if it has one. Both sides were verified on load, so
+    /// entries keep their MACs. Not journaled: callers save right after.
+    pub fn absorb(&mut self, other: Cache) {
+        self.entries.extend(other.entries);
+        if other.deselection.is_some() {
+            self.deselection = other.deselection;
+        }
+        self.dropped_on_load += other.dropped_on_load;
+    }
+
     /// Append from now on to `path`'s journal. A journal that can't be
     /// opened only costs crash safety, so it warns and carries on.
     pub(crate) fn open_journal(&mut self, path: &Path) {

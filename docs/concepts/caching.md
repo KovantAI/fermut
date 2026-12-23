@@ -362,6 +362,9 @@ an empty cache (plus whatever `cache.journal` holds).
 
 ## Where next
 
+- **[Sharing the cache](../guides/shared-cache.md)** — start PR runs from
+  `main`'s verdicts on GitLab, Jenkins, CircleCI, Azure Pipelines or an
+  object store.
 - **[Coding agents → cache strategy](../guides/coding-agents.md#cache-strategy)**
   — CI / agent persistence patterns and the recommended GHA setup.
 - **[Internals](../reference/internals/index.md)** — code-level view of

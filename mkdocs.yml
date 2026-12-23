@@ -114,6 +114,7 @@ nav:
           - CI recipes: guides/integrations.md
           - GitLab CI and Jenkins: guides/ci-gitlab-jenkins.md
           - Coverage in CI: guides/ci-coverage.md
+          - Sharing the cache: guides/shared-cache.md
           - Rolling out to a team: guides/projects.md
           - Trends: guides/trends.md
       - Coding agents:

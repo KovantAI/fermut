@@ -9,6 +9,13 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
 ## [Unreleased]
 
 ### Added
+- `fermut cache merge -o OUT IN...` combines result caches, say one per CI
+  shard, into one: interrupted runs' journals are folded in, entries that fail
+  `FERMUT_CACHE_KEY` verification are dropped, and the `kill-order.json` and
+  `flaky.json` beside each input are merged too.
+- A [Sharing the cache](docs/guides/shared-cache.md) guide: start PR runs from
+  `main`'s verdicts on GitLab CI, Jenkins, CircleCI, Azure Pipelines or any
+  object store, including sharded runs and runs that time out.
 - `fermut subsume --tests` reports per-test effectiveness from recorded
   kill-sets: kills, sole kills, and which tests are redundant for mutation.
   With `--coverage .coverage` it also lists tests that cover recorded code but
@@ -24,6 +31,13 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
   `fermut.toml` sets the score bands the viewer colours by (default 80/60).
 
 ### Changed
+- The sharded sweep action shares one verdict cache across its shards. Each
+  shard uploads its verdicts, even when it fails or is cancelled; `merge` and
+  `trend` pool them with `fermut cache merge` and save the result, and every
+  shard restores it next run. Before, each shard restored its own cache, or
+  another shard's when its own was missing, so a sharded sweep rarely hit the
+  cache and a shard-count change emptied it. `merge` and `trend` take a
+  `cache-key-prefix` input, which must match the shards'.
 - In `coverage` cache mode a cached kill is reused across source edits its
   killing test never runs, not only across test edits. A one-line edit in a
   helper used by 225 of pyjwt's tests now serves 369 kills from the cache

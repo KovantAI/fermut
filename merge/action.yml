@@ -35,6 +35,10 @@ inputs:
     description: "Newline-separated repo-relative project dirs, one per sweep `project`. Pools every project into one score with a per-project breakdown. Empty: one project's shards."
     required: false
     default: ""
+  cache-key-prefix:
+    description: "The cache-key-prefix the sweep jobs used. This job saves their pooled verdict cache under it."
+    required: false
+    default: "fermut"
   fermut-version:
     description: >-
       fermut release to install from PyPI. Empty matches the action tag or SHA, else
@@ -110,6 +114,31 @@ runs:
         ARTIFACT: ${{ inputs.artifact-name }}
         PROJECTS: ${{ inputs.projects }}
       run: bash "$GITHUB_ACTION_PATH/../scripts/action/merge.sh"
+
+    # Pool the shards' verdict caches into one per project and save it for the
+    # next sweep's shards (scripts/action/verdicts.sh). Also after a refused
+    # merge: the verdicts the shards did reach are still good.
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+      if: always() && steps.env.outcome == 'success'
+      with:
+        pattern: ${{ inputs.artifact-name }}-verdicts-*
+        path: ${{ steps.setup.outputs.out }}/verdicts
+
+    - name: Pool verdict caches
+      id: verdicts
+      if: always() && steps.env.outcome == 'success'
+      shell: bash
+      env:
+        FERMUT: ${{ steps.env.outputs.bin }}
+        OUT: ${{ steps.setup.outputs.out_abs }}
+        ARTIFACT: ${{ inputs.artifact-name }}
+      run: bash "$GITHUB_ACTION_PATH/../scripts/action/verdicts.sh" merge
+
+    - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+      if: always() && steps.verdicts.outputs.merged == 'true'
+      with:
+        path: .fermut-verdicts
+        key: ${{ inputs.cache-key-prefix }}-verdicts-pooled-${{ runner.os }}-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
 
     - name: Read results
       id: stats

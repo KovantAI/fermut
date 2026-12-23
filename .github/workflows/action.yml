@@ -187,28 +187,38 @@ jobs:
           jq -e '[.outcomes[] | select(.filter == "time-budget" or .filter == "shard")] | length == 0' "$JSON"
 
   timeout-shard:
-    # A shard that `timeout-minutes` kills mid-run, as on a runner slower than
-    # its `--max-time` assumed. Every test sleeps, so the 39 mutants need
-    # longer than the job gets; the verdicts reached so far exist only in
-    # cache.journal. A fresh cache prefix per run keeps it cold.
+    # A shard SIGKILLed mid-run, as `timeout-minutes` does on a runner slower
+    # than its `--max-time` assumed. Every test sleeps, so the 39 mutants need
+    # longer than fermut gets; the verdicts reached so far exist only in
+    # cache.journal. A fresh cache prefix per run keeps it cold. The kill
+    # comes from a background watcher, not `timeout-minutes`: a job that
+    # times out ends `cancelled`, which `continue-on-error` doesn't cover,
+    # so the PR check would go red.
     needs: build
     runs-on: ubuntu-latest
-    timeout-minutes: 3
-    continue-on-error: true
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - *bin
       - *path
-      - uses: ./sweep
+      - id: sweep
+        uses: ./sweep
+        continue-on-error: true
         with:
           shard: 1/1
           working-directory: ${{ env.SAMPLE }}
           fermut-version: project
           install-command: ${{ env.INSTALL }}
-          post-install-command: printf 'import time\n\ndef pytest_runtest_call(item):\n    time.sleep(3)\n' > tests/conftest.py
+          post-install-command: |
+            printf 'import time\n\ndef pytest_runtest_call(item):\n    time.sleep(3)\n' > tests/conftest.py
+            setsid nohup bash -c 'until pgrep -f "[f]ermut run --no-history" >/dev/null; do sleep 1; done; sleep 75; pkill -KILL -f "[f]ermut run --no-history"' >/dev/null 2>&1 &
           artifact-name: selftest-timeout
           cache-key-prefix: selftest-timeout-${{ github.run_id }}
           args: --jobs 1
+      - name: Assert fermut was killed before finishing
+        env:
+          SWEEP: ${{ steps.sweep.outcome }}
+        run: test "$SWEEP" = failure
 
   timeout-pool:
     # The killed shard's verdicts still reach the pool: its always() upload

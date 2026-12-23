@@ -86,6 +86,19 @@ fn is_bare_literal_stmt(stmt: &Stmt) -> bool {
     )
 }
 
+/// `__name__` passed to a logger factory: `logging.getLogger(__name__)`,
+/// `getLogger(__name__)`, `structlog.get_logger(__name__)`. `None` or no
+/// argument still returns a working logger, so mutating it is equivalent.
+fn is_logger_name_arg(func: &Expr, arg: &Expr) -> bool {
+    let callee = match func {
+        Expr::Name(n) => n.id.as_str(),
+        Expr::Attribute(a) => a.attr.as_str(),
+        _ => return false,
+    };
+    matches!(callee, "getLogger" | "get_logger")
+        && matches!(arg, Expr::Name(n) if n.id.as_str() == "__name__")
+}
+
 /// Byte offset of the first character of each line (0-based). `line_starts[0]`
 /// is always 0; entry `i` is the offset just past the `i`-th `\n`. Precomputed
 /// once so `line_of` is a binary search instead of an O(n) rescan per lookup.
@@ -989,6 +1002,11 @@ impl<'a> Collector<'a> {
             }
         }
         for arg in &*c.arguments.args {
+            // `getLogger(__name__)` → `getLogger(None)` / `getLogger()` both
+            // yield a working (root) logger: equivalent, no test can see it.
+            if is_logger_name_arg(&c.func, arg) {
+                continue;
+            }
             // Parity: drop the positional argument entirely.
             let ar = self.paren_range(arg, (&c.arguments).into());
             let dr = self.extend_to_consume_comma(ar, c.arguments.range());

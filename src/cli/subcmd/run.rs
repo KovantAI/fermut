@@ -51,8 +51,9 @@ pub(crate) struct RunArgs {
     #[arg(long)]
     pub(crate) annotate: bool,
 
-    /// Watch the source root and re-run on every `.py` change. Loops
-    /// until interrupted with Ctrl+C.
+    /// Watch the source root and the tests dir; re-run on every `.py`
+    /// change, cancelling a pass a newer change made stale. Loops until
+    /// interrupted with Ctrl+C.
     #[arg(long)]
     pub(crate) watch: bool,
 
@@ -240,6 +241,8 @@ pub fn run(opts: RunOpts) -> Result<()> {
         repeat,
         keep_mirror,
     } = opts;
+    // `--watch` rebuilds the config per pass, so coverage refreshes after edits.
+    let rebuild_args = watch.then(|| (path.clone(), cfg_args.clone()));
     let mut cfg = build_config(path, cfg_args)?;
     let want_annotations = annotate || std::env::var("GITHUB_ACTIONS").as_deref() == Ok("true");
     let fmt = format.into();
@@ -312,8 +315,13 @@ pub fn run(opts: RunOpts) -> Result<()> {
         }
         Ok(())
     };
-    if watch {
-        crate::cli::watch::watch_loop(&cfg, on_report)
+    if let Some((path, args)) = rebuild_args {
+        let rebuild = || {
+            let mut c = build_config(path.clone(), args.clone())?;
+            c.select.clone_from(&cfg.select);
+            Ok(c)
+        };
+        crate::cli::watch::watch_loop(&cfg, rebuild, on_report)
     } else {
         let prior_snapshot = if cfg.sidecars.history {
             crate::history::load(&cfg.sidecars.history_path).unwrap_or_default()

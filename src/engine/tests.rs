@@ -336,6 +336,7 @@ fn eval_in_file(
         false,
     );
     let ctx = EvalCtx {
+        cancel: None,
         cfg,
         filters: &[],
         runner,
@@ -634,6 +635,7 @@ fn eval_with(
     let stats = CacheStats::default();
     let killer_hits = Mutex::new(Vec::new());
     let ctx = EvalCtx {
+        cancel: None,
         cfg: &cfg,
         filters: &[],
         runner,
@@ -1409,6 +1411,7 @@ pub(super) fn with_ctx<R>(
     let empty_sources = HashMap::new();
     let tree = TestTree::default();
     let ctx = EvalCtx {
+        cancel: None,
         cfg,
         filters: &[],
         runner,

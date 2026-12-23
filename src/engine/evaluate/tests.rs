@@ -168,6 +168,7 @@ fn eval_with_deadline(runner: &dyn Runner, deadline: Option<Instant>) -> MutantO
     let m = Arc::new(arith_mutant("return x + 0", "+", "-"));
     let cache = Mutex::new(Cache::default());
     let ctx = EvalCtx {
+        cancel: None,
         cfg: &cfg,
         filters: &[],
         runner,
@@ -247,6 +248,21 @@ fn past_deadline_still_reports_cheap_filter_skips() {
             }
         });
     }
+}
+
+#[test]
+fn cancelled_run_skips_without_running() {
+    // `--watch` cancels a stale run: no runner call, even with no deadline.
+    let cfg = base_test_config();
+    let m = Arc::new(arith_mutant("x + 0", "+", "-"));
+    let cancel = std::sync::atomic::AtomicBool::new(true);
+    with_ctx(&cfg, &PanicRunner, None, Vec::new(), |ctx| {
+        let ctx = EvalCtx {
+            cancel: Some(&cancel),
+            ..*ctx
+        };
+        assert!(matches!(evaluate(&ctx, &m), MutantOutcome::Skipped { .. }));
+    });
 }
 
 #[test]
@@ -395,6 +411,7 @@ fn warm_hit_on_unchecked_survivor_rewrites_entry_as_checked() {
     let pipeline = EquivPipeline::default_pipeline();
     let stats = CacheStats::default();
     let ctx = EvalCtx {
+        cancel: None,
         cfg: &cfg,
         filters: &[],
         runner: &SurviveRunner,

@@ -194,7 +194,7 @@ pub(crate) struct FilterArgs {
 /// variant and `build_config` pass one value instead of ~26 positional args.
 /// The report/gate flags (annotate, format, json, gate thresholds, …) stay on
 /// the variant because the `run` arm consumes them directly.
-#[derive(Args, Debug, Default)]
+#[derive(Args, Debug, Clone, Default)]
 pub(crate) struct RunConfigArgs {
     /// Test directory passed to pytest. Defaults to `<path>/tests` (beside a
     /// file `<path>`), else the project root's `tests/`.

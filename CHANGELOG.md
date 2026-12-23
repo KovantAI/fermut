@@ -9,6 +9,11 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
 ## [Unreleased]
 
 ### Added
+- `fermut run --watch` also watches the tests dir. Each pass refreshes an
+  auto-discovered `.coverage` for the tests that changed, so the verdict cache
+  re-runs only the mutants they affect. A change made while a pass is running
+  cancels it and starts a new one; verdicts already reached stay cached. Saves
+  that leave a file's content unchanged no longer trigger a re-run.
 - `fermut subsume --tests` reports per-test effectiveness from recorded
   kill-sets: kills, sole kills, and which tests are redundant for mutation.
   With `--coverage .coverage` it also lists tests that cover recorded code but

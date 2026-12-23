@@ -46,7 +46,8 @@ guide or reference page.
   seed, pytest args, and the per-mutant test selection set when
   coverage-driven selection is on. See **[Caching](../concepts/caching.md)**.
 - **`--shard i/n`.** Zero-coordination CI matrix parallelism.
-- **`--watch`.** Re-runs on every `.py` change.
+- **`--watch`.** Re-runs on every `.py` change to sources or tests,
+  refreshing coverage and cancelling a pass a newer save made stale.
 
 ## CI integration
 

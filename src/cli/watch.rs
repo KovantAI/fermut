@@ -127,9 +127,16 @@ where
         info!(path = %root.display(), "watching for .py changes");
         eprintln!("watching {} — Ctrl+C to exit", root.display());
     }
-    let mut changes = Changes::new(rx);
+    serve(cfg, Changes::new(rx), &rebuild, on_report)
+}
 
-    // The first pass fails loudly: a broken setup must not loop forever.
+/// The first pass, then `pump`. The first pass fails loudly: a broken setup
+/// must not loop forever.
+fn serve<B, F>(cfg: &Config, mut changes: Changes, rebuild: &B, on_report: F) -> Result<()>
+where
+    B: Fn() -> Result<Config>,
+    F: Fn(&Report, &[HistoryEntry]) -> Result<()>,
+{
     let prior = load_prior(cfg);
     let stale = match run_until_change(cfg, &mut changes)? {
         Some(report) => {
@@ -138,7 +145,7 @@ where
         }
         None => true,
     };
-    pump(&rebuild, &mut changes, on_report, stale)
+    pump(rebuild, &mut changes, on_report, stale)
 }
 
 /// The source root plus the tests dir, unless the source root holds it.
@@ -542,10 +549,36 @@ mod tests {
     }
 
     #[test]
+    fn serve_reruns_at_once_when_first_pass_is_cancelled() {
+        // A change queued before the first pass cancels it; `serve` must then
+        // re-run without waiting for another change. The rebuild fails, so
+        // `pump` waits, finds the channel closed and returns.
+        let tmp = tempfile::tempdir().unwrap();
+        tiny_project(tmp.path());
+        let cfg = config(tmp.path(), Some(tmp.path().join("no-such-python")), true);
+        let (tx, rx) = channel();
+        tx.send(Ok(event(EventKind::Modify(ModifyKind::Any), &["a.py"])))
+            .unwrap();
+        drop(tx);
+        let rebuilds = std::cell::Cell::new(0);
+        let rebuild = || {
+            rebuilds.set(rebuilds.get() + 1);
+            anyhow::bail!("bad config")
+        };
+        let err = serve(&cfg, Changes::new(rx), &rebuild, |_, _| unreachable!()).unwrap_err();
+        assert!(
+            err.to_string().contains("watcher channel closed"),
+            "got: {err}"
+        );
+        assert_eq!(rebuilds.get(), 1, "re-ran once without a new change");
+    }
+
+    #[test]
     #[ignore = "requires pytest on PATH"]
-    fn watch_loop_propagates_initial_report_error() {
+    fn serve_propagates_initial_report_error() {
         // The initial run's handler error aborts before the (endless) watch
-        // loop starts, so this exercises setup without a file watcher.
+        // loop starts. A closed channel instead of a real watcher: FSEvents
+        // can replay the files written just above and cancel the pass.
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path();
         std::fs::write(root.join("pyproject.toml"), "[project]\nname = \"w\"\n").unwrap();
@@ -565,9 +598,10 @@ mod tests {
         let cfg =
             crate::cli::build_config::build_config(root.join("src"), Default::default()).unwrap();
         let seen = std::cell::Cell::new(0usize);
-        let err = watch_loop(
+        let err = serve(
             &cfg,
-            || unreachable!(),
+            Changes::new(channel().1),
+            &|| unreachable!(),
             |report: &Report, _prior: &[HistoryEntry]| {
                 seen.set(report.outcomes.len());
                 anyhow::bail!("stop after initial run")

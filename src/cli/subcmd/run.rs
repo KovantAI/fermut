@@ -972,17 +972,10 @@ mod tests {
         }
     }
 
-    #[test]
-    fn run_writes_every_sink_and_evaluates_regression_gate() {
-        let Some(py) = python_with_pytest() else {
-            eprintln!("skipping: python3 with pytest not available");
-            return;
-        };
-        let tmp = tempfile::tempdir().unwrap();
-        let root = tmp.path();
+    /// `adult` is tested; `double` is not, so a run has survivors and a
+    /// score below 100.
+    fn calc_project(root: &Path) {
         std::fs::write(root.join("fermut.toml"), "").unwrap();
-        // `adult` is tested; `double` is not, so the run has survivors and a
-        // score below 100.
         std::fs::write(
             root.join("calc.py"),
             "def adult(x):\n    return x >= 18\n\ndef double(x):\n    return x * 2\n",
@@ -994,6 +987,41 @@ mod tests {
             "from calc import adult\n\ndef test_adult():\n    assert adult(18)\n    assert not adult(17)\n",
         )
         .unwrap();
+    }
+
+    #[test]
+    fn repeat_in_human_format_survives_unwritable_last_report() {
+        let Some(py) = python_with_pytest() else {
+            eprintln!("skipping: python3 with pytest not available");
+            return;
+        };
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        calc_project(root);
+        // A directory where `.fermut/last.json` goes: that write is
+        // best-effort, so the run must still succeed and write its sinks.
+        std::fs::create_dir_all(root.join(".fermut/last.json")).unwrap();
+        let mut opts = run_opts(root, &py, true);
+        opts.format = Format::Human;
+        opts.repeat = Some(2);
+        opts.fail_on_regression = None;
+        run(opts).unwrap();
+        assert!(root.join(".fermut/last.json").is_dir());
+        let report = crate::report::load(&root.join("out/r.json")).unwrap();
+        // Both verdicts agree across repeats: no flake turned into an error.
+        assert_eq!(report.counts().errored, 0);
+        assert!(report.counts().killed > 0 && report.counts().survived > 0);
+    }
+
+    #[test]
+    fn run_writes_every_sink_and_evaluates_regression_gate() {
+        let Some(py) = python_with_pytest() else {
+            eprintln!("skipping: python3 with pytest not available");
+            return;
+        };
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        calc_project(root);
 
         run(run_opts(root, &py, false)).unwrap();
         for f in ["r.json", "r.xml", "r.html", "r.md"] {

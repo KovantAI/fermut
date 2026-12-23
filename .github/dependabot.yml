@@ -90,3 +90,18 @@ updates:
     labels:
       - ci
       - dependencies
+
+  # docker/Dockerfile base images (python, uv), pinned by digest.
+  - package-ecosystem: docker
+    directory: /docker
+    schedule:
+      interval: weekly
+      day: monday
+      time: "09:00"
+      timezone: Etc/UTC
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: ci
+    labels:
+      - ci
+      - dependencies

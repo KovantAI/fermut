@@ -12,8 +12,8 @@ The two highest-leverage tracks left:
 
 - **Distribution — meet users where they already are.** Now that runs
   are quick, adoption is gated by setup friction, not speed. The
-  cluster (`pytest --fermut` and the official GitHub Action have shipped):
-  a **pinned Docker image** (ty + ruff + coverage preinstalled), a **VS Code plugin**
+  cluster (`pytest --fermut`, the official GitHub Action and the Docker
+  image have shipped): a **VS Code plugin**
   (inline survivor decorations), plus a packaged **pre-commit hook** and
   a **Homebrew formula**. Each removes a reason a team bounces off.
   Detail under [Integrations and distribution](#integrations-and-distribution).
@@ -106,9 +106,9 @@ return is highest today.
   history. See [GitHub Action](guides/github-action.md).
 - **Pre-commit hook.** Officially packaged `.pre-commit-hooks.yaml`
   in the repo. Today's pre-commit guide is local-only.
-- **Docker image.** Pinned-version image with ty + ruff + coverage
-  preinstalled. Useful for CI runners that don't want to manage
-  Python toolchain state.
+- **Docker image — shipped.** `ghcr.io/kovantai/fermut:X.Y.Z`
+  (amd64 + arm64): fermut, Python 3.12, uv and git. coverage and pytest
+  stay in the project venv. See [Docker image](guides/docker.md).
 - **VS Code plugin.** Inline survivor decorations, "run mutation
   on this file" command, hover-to-see-mutant.
 - **Homebrew formula.** `brew install fermut`. Today's non-source

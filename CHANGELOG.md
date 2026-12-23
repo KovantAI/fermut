@@ -9,6 +9,11 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
 ## [Unreleased]
 
 ### Added
+- A CI image, `ghcr.io/kovantai/fermut:X.Y.Z` (also `X.Y` and `latest`),
+  for `linux/amd64` and `linux/arm64`. It holds fermut, Python 3.12, uv and
+  git, and works when the job runs as a non-root uid with no home directory.
+  Releases build it from the same wheels they publish to PyPI and attest its
+  provenance. See the Docker image guide.
 - `fermut subsume --tests` reports per-test effectiveness from recorded
   kill-sets: kills, sole kills, and which tests are redundant for mutation.
   With `--coverage .coverage` it also lists tests that cover recorded code but

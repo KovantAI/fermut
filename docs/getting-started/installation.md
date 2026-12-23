@@ -59,6 +59,9 @@ uv tool install fermut
 of its own, so it doesn't pollute the project venv. It resolves the
 prebuilt wheel from public PyPI — no Rust toolchain required.
 
+For CI on GitLab, Jenkins or other container runners, the
+[Docker image](../guides/docker.md) has fermut, uv and git installed.
+
 Alternatives:
 
 ```sh

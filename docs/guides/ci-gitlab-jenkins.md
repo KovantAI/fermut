@@ -4,7 +4,8 @@ fermut is a plain CLI, so it runs anywhere a shell does. The
 [packaged action](github-action.md) and `fermut pr-comment` are
 GitHub-only; everything else on this page is the same CLI the action
 wraps. These recipes translate the [generic steps](integrations.md#other-ci-systems)
-for GitLab CI and Jenkins.
+for GitLab CI and Jenkins. To skip installing fermut in each job, run
+them in the [Docker image](docker.md).
 
 > **Not CI-tested by fermut.** fermut's own CI runs on GitHub Actions. The
 > recipes below use documented GitLab/Jenkins features and fermut flags,

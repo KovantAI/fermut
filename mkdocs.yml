@@ -113,6 +113,7 @@ nav:
           - GitHub Action: guides/github-action.md
           - CI recipes: guides/integrations.md
           - GitLab CI and Jenkins: guides/ci-gitlab-jenkins.md
+          - Docker image: guides/docker.md
           - Coverage in CI: guides/ci-coverage.md
           - Rolling out to a team: guides/projects.md
           - Trends: guides/trends.md

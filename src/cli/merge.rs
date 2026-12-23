@@ -582,6 +582,11 @@ pub(crate) struct MergeArgs {
     #[arg(long, value_name = "PATH")]
     pub(crate) stryker: Option<std::path::PathBuf>,
 
+    /// Also write a GitLab Code Quality JSON report: survived and errored
+    /// mutants as issues for `artifacts:reports:codequality`.
+    #[arg(long, value_name = "PATH")]
+    pub(crate) codequality: Option<std::path::PathBuf>,
+
     /// Write a single history entry built from the merged report to this
     /// path (overwriting). Git sha/branch are read from the merge checkout
     /// and the fermut version is stamped automatically; the counts are the
@@ -631,6 +636,7 @@ pub(crate) fn run(args: MergeArgs) -> Result<()> {
         html,
         markdown,
         stryker,
+        codequality,
         history,
         config_hash,
         project,
@@ -646,6 +652,7 @@ pub(crate) fn run(args: MergeArgs) -> Result<()> {
             html,
             markdown,
             stryker,
+            codequality,
         },
         history.as_ref(),
         config_hash,

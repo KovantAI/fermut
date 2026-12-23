@@ -22,6 +22,14 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
   status and operator. The file embeds the full source of every mutated file,
   so it is only written on request. `stryker_thresholds = { high, low }` in
   `fermut.toml` sets the score bands the viewer colours by (default 80/60).
+- `fermut run --codequality <path>` and `fermut merge --codequality <path>`
+  write a GitLab Code Quality report, so survived and errored mutants show in
+  the merge request widget. Paths are relative to the git repository, and a
+  survivor keeps its identity when code above its function moves.
+- `fermut init --ci github|gitlab|jenkins` writes a PR-gate CI file:
+  `.github/workflows/fermut.yml`, `.gitlab/fermut.yml` (include it from
+  `.gitlab-ci.yml`) or `Jenkinsfile.fermut`. The GitLab job uploads JUnit and
+  Code Quality reports. `--with-gha` still works and means `--ci github`.
 
 ### Changed
 - In `coverage` cache mode a cached kill is reused across source edits its

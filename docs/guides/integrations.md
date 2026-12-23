@@ -10,7 +10,7 @@ something it doesn't do.
 ## GitHub Actions
 
 A PR-gate workflow with caching and a score trend. `fermut init
---with-gha` writes a simpler variant at `.github/workflows/fermut.yml`
+--ci github` writes a simpler variant at `.github/workflows/fermut.yml`
 (the same file as
 [`examples/github-actions/pr-gate.yml`](https://github.com/KovantAI/fermut/blob/main/examples/github-actions/pr-gate.yml)):
 it has no cache or history steps, no `--trend`, and adds
@@ -173,7 +173,7 @@ one `fermut.toml`; the difference is CLI flags on the `run` step.
 **Shared config** — initialize once with the `pr-gate` profile:
 
 ```sh
-fermut init --profile pr-gate --with-gha --force
+fermut init --profile pr-gate --ci github --force
 ```
 
 This generates `.github/workflows/fermut.yml` (the simpler PR gate

@@ -1,0 +1,51 @@
+// fermut mutation gate. Pull/merge-request builds (CHANGE_TARGET set) mutate
+// the changed lines; branch builds sweep everything. Survivors show as failed
+// tests through the JUnit plugin.
+//
+// Written by `fermut init --ci jenkins`. Point a multibranch job's Script
+// Path at Jenkinsfile.fermut, or copy these stages into your Jenkinsfile.
+// Turn off the Git plugin's shallow clone: --diff-only needs the merge base.
+//
+// `fermut run` reads source_root / tests from fermut.toml. It exits 1 when
+// the gate fails and 3 when the run itself broke (bad config, red suite).
+pipeline {
+  agent { docker { image 'python:3.12' } }
+  // To sign the verdict cache, add a secret-text credential and uncomment.
+  // A missing credential ID fails the whole pipeline.
+  // environment { FERMUT_CACHE_KEY = credentials('fermut-cache-key') }
+  stages {
+    stage('Install') {
+      steps {
+        // A project venv: the agent isn't root, and fermut picks up ./.venv.
+        // Add your project's test dependencies here.
+        sh 'python -m venv .venv && .venv/bin/pip install fermut==0.10.0 pytest pytest-cov -e .'
+      }
+    }
+    stage('Coverage') {
+      steps { sh '.venv/bin/fermut coverage' }
+    }
+    stage('Mutation') {
+      steps {
+        // Single-quoted: the shell expands CHANGE_TARGET as quoted data. A
+        // branch name can hold `;` or `$(`, so never splice it in with Groovy.
+        sh '''
+          if [ -n "$CHANGE_TARGET" ]; then
+            git fetch origin "$CHANGE_TARGET:refs/remotes/origin/$CHANGE_TARGET"
+            set -- --diff-only "origin/$CHANGE_TARGET"
+          else
+            set -- --no-diff-only
+          fi
+          .venv/bin/fermut run "$@" --no-verify-baseline \\
+            --json fermut-report.json --markdown fermut-report.md \\
+            --junit fermut-report.xml
+        '''
+      }
+    }
+  }
+  post {
+    always {
+      junit allowEmptyResults: true, testResults: 'fermut-report.xml'
+      archiveArtifacts artifacts: 'fermut-report.*', allowEmptyArchive: true
+    }
+  }
+}

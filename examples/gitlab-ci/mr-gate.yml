@@ -1,0 +1,53 @@
+# fermut mutation gate for merge requests: mutates the lines an MR changed
+# and fails the job if a mutant survives. Survivors show in the MR widget
+# (Code Quality) and the test report (JUnit).
+#
+# Written by `fermut init --ci gitlab`. Pull it into your pipeline from
+# .gitlab-ci.yml:
+#
+#   include:
+#     - local: .gitlab/fermut.yml
+#
+# `fermut run` reads source_root / tests from fermut.toml. It exits 1 when
+# the gate fails and 3 when the run itself broke (bad config, red suite).
+
+fermut:
+  image: python:3.12
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+  # Rolling out: uncomment so a failed gate only warns, while a broken run
+  # still fails the job.
+  # allow_failure:
+  #   exit_codes: [1]
+  variables:
+    GIT_DEPTH: 0 # full history so --diff-only finds the merge base
+  cache:
+    key: fermut-$CI_COMMIT_REF_SLUG
+    fallback_keys: [fermut-$CI_DEFAULT_BRANCH]
+    paths: [.fermut/] # verdict cache: MRs start from the default branch's verdicts
+  script:
+    # Add your project's test dependencies here.
+    - pip install fermut==0.10.0 pytest pytest-cov -e .
+    - git fetch origin "$CI_MERGE_REQUEST_TARGET_BRANCH_NAME"
+    - fermut coverage # per-test coverage; also proves the suite is green
+    - fermut run
+        --diff-only "origin/$CI_MERGE_REQUEST_TARGET_BRANCH_NAME"
+        --no-verify-baseline
+        --json fermut-report.json --markdown fermut-report.md
+        --junit fermut-report.xml --codequality gl-code-quality.json
+  after_script:
+    # Optional MR note: set FERMUT_NOTE_TOKEN (project access token, `api`
+    # scope, masked). Without it the report stays an artifact.
+    - >
+      [ -n "$FERMUT_NOTE_TOKEN" ] && [ -f fermut-report.md ] &&
+      curl -sf -X POST
+      -H "PRIVATE-TOKEN: $FERMUT_NOTE_TOKEN"
+      --data-urlencode "body@fermut-report.md"
+      "$CI_API_V4_URL/projects/$CI_PROJECT_ID/merge_requests/$CI_MERGE_REQUEST_IID/notes"
+      || true
+  artifacts:
+    when: always
+    paths: [fermut-report.json, fermut-report.md]
+    reports:
+      junit: fermut-report.xml
+      codequality: gl-code-quality.json

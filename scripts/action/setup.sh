@@ -73,6 +73,8 @@ mkdir -p "$GITHUB_WORKSPACE/$dir"
 out out "$dir"
 out out_abs "$GITHUB_WORKSPACE/$dir"
 out artifact "$artifact"
+# Uploaded with the report, for lib.sh's unflatten.
+echo "$artifact" > "$GITHUB_WORKSPACE/$dir/artifact-name"
 out wd "$wd"
 # Cache-key scope, so projects of one repo don't share a coverage DB.
 out scope "${scope:+$scope-}"

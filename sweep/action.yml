@@ -332,6 +332,7 @@ runs:
         path: |
           ${{ steps.setup.outputs.out }}/report.json
           ${{ steps.setup.outputs.out }}/report.md
+          ${{ steps.setup.outputs.out }}/artifact-name
         if-no-files-found: error
 
     # Even after a failure, a timeout or a cancel: an unfinished run's
@@ -342,6 +343,7 @@ runs:
       env:
         WD: ${{ steps.setup.outputs.wd }}
         OUT: ${{ steps.setup.outputs.out_abs }}
+        NAME: ${{ steps.setup.outputs.verdicts_artifact }}
       run: bash "$GITHUB_ACTION_PATH/../scripts/action/verdicts.sh" stage
 
     - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2

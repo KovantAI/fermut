@@ -60,6 +60,11 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
   runs in full, which is faster.
 
 ### Fixed
+- The `merge` and `trend` actions, and `sweep` with `leftovers: true`, failed
+  with "No shard reports found" when only one sweep artifact existed (a single
+  shard or project): download-artifact unpacks a lone match without its
+  artifact-name directory. Sweep artifacts now carry their name, and the
+  actions put a lone match back under it.
 - A run could hang for good with every process idle: the embedded ty filter's
   own parallel work ran on fermut's worker pool, and a waiting worker could
   pick up another mutant's type check and block on a lock it already held.

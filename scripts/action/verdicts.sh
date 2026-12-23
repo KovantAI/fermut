@@ -12,7 +12,8 @@
 # verdicts.sh restore   (sweep, before the run)
 #   env: POOL, WD          copies <pool>/ into WD/.fermut/
 # verdicts.sh stage     (sweep, after the run, even a failed or cancelled one)
-#   env: WD, OUT           copies WD/.fermut/ verdict files to OUT/verdicts/
+#   env: WD, OUT, NAME     copies WD/.fermut/ verdict files to OUT/verdicts/,
+#                          NAME (the verdicts artifact) to its artifact-name
 # verdicts.sh merge     (merge/trend, after downloading the verdict artifacts)
 #   env: FERMUT, OUT, ARTIFACT
 #   out: merged=true when a pooled cache was written
@@ -43,9 +44,13 @@ case "${1:-}" in
     for f in "${files[@]}"; do
       if [ -f "$WD/.fermut/$f" ]; then cp "$WD/.fermut/$f" "$OUT/verdicts/$f"; fi
     done
+    # Only beside verdicts: an artifact of just this file would be noise.
+    staged=("$OUT"/verdicts/*)
+    if [ "${#staged[@]}" != 0 ]; then echo "$NAME" > "$OUT/verdicts/artifact-name"; fi
     ;;
   merge)
     out merged false
+    unflatten "$OUT/verdicts"
     dirs=("$OUT"/verdicts/"$ARTIFACT"-verdicts-*/)
     if [ "${#dirs[@]}" = 0 ]; then
       echo "No shard verdicts to pool."

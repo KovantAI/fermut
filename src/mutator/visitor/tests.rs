@@ -601,6 +601,23 @@ def f(brand, color, origin, a, b, c, xs, n, d):
     }
 
     #[test]
+    fn logger_name_arg_not_mutated() {
+        // getLogger(None) / getLogger() still return a working logger.
+        for src in [
+            "logger = logging.getLogger(__name__)\n",
+            "logger = getLogger(__name__)\n",
+            "log = structlog.get_logger(__name__)\n",
+        ] {
+            let ops = ops_for(src);
+            assert!(!ops.contains(&Operator::ArgToNone), "{src}");
+            assert!(!ops.contains(&Operator::PositionalDrop), "{src}");
+        }
+        // Other args to getLogger, and __name__ elsewhere, still mutate.
+        assert!(contains("logging.getLogger('x')\n", Operator::ArgToNone));
+        assert!(contains("f(__name__)\n", Operator::ArgToNone));
+    }
+
+    #[test]
     fn none_to_value_fires() {
         assert!(contains("x = None\n", Operator::NoneToValue));
         assert!(contains(

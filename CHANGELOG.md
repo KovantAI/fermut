@@ -44,6 +44,10 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
   edit against only the covering tests that run the edited code, instead of
   being re-run in full. When more than half its covering tests changed it
   runs in full, which is faster.
+- `arg-to-none` and `positional-drop` no longer mutate `__name__` passed to
+  `getLogger` or `get_logger` (`logging.getLogger(__name__)`,
+  `structlog.get_logger(__name__)`). Passing `None` or nothing still returns a
+  working logger, so these mutants always survived and nothing could kill them.
 
 ### Fixed
 - A run could hang for good with every process idle: the embedded ty filter's

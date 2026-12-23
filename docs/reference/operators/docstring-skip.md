@@ -22,3 +22,12 @@ class Config:
 
 Reduces noise dramatically on documented codebases. No flag —
 always on.
+
+## Logger names
+
+`__name__` passed to a logger factory (`logging.getLogger(__name__)`,
+`getLogger(__name__)`, `structlog.get_logger(__name__)`) is not touched
+by `arg-to-none` or `positional-drop`. `getLogger(None)` and
+`getLogger()` return the root logger, which logs just as well, so no
+test can tell the mutant apart. Other arguments to these calls still
+mutate.

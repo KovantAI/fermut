@@ -1,0 +1,78 @@
+name: Verdict diff
+
+# The last release vs main on pinned real repos: the same mutants must get the
+# same verdicts. Most past P1s silently changed verdicts (false kills, vacuous
+# 100%, wrong selection) while every unit test stayed green. Script and
+# allowlist: benchmarks/verdict-diff/. Run it by hand before tagging a release.
+
+on:
+  schedule:
+    # Saturday 03:00 UTC: off the weekday CI peak and off mutants-weekly (Sunday).
+    - cron: '0 3 * * 6'
+  workflow_dispatch:
+    inputs:
+      base:
+        description: "Release to compare against (PyPI version, e.g. 0.10.0). Empty: the latest v* tag."
+        required: false
+        default: ""
+      repos:
+        description: "benchmarks/configs/repos.toml entries, space-separated"
+        required: false
+        default: "markupsafe pyjwt"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verdict-diff-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  diff:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The latest release tag is the default base.
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: verdict-diff
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Build the candidate
+        run: cargo build --release --locked
+      - name: Install the base release
+        env:
+          BASE: ${{ inputs.base }}
+        run: |
+          if [ -z "$BASE" ]; then
+            BASE=$(git tag --list 'v*' --sort=-v:refname | head -n1)
+            BASE=${BASE#v}
+          fi
+          echo "base: fermut $BASE"
+          python -m venv "$RUNNER_TEMP/base"
+          "$RUNNER_TEMP/base/bin/pip" install --quiet "fermut==$BASE"
+      - name: Compare verdicts
+        env:
+          REPOS: ${{ inputs.repos || 'markupsafe pyjwt' }}
+        run: |
+          args=()
+          for r in $REPOS; do args+=(--repo "$r"); done
+          python benchmarks/verdict-diff/verdict_diff.py \
+            --base "$RUNNER_TEMP/base/bin/fermut" \
+            --cand target/release/fermut \
+            --work "$RUNNER_TEMP/vd" \
+            --out "$RUNNER_TEMP/verdict-diff.json" \
+            "${args[@]}"
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: verdict-diff
+          path: |
+            ${{ runner.temp }}/verdict-diff.json
+            ${{ runner.temp }}/vd/*/*.json
+          if-no-files-found: ignore

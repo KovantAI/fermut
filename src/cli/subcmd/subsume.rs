@@ -6,6 +6,7 @@
 //! the dominator score. Offline: runs no tests. The analysis lives in
 //! [`crate::subsume`].
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use anyhow::Result;
@@ -49,6 +50,9 @@ pub(crate) fn run(args: SubsumeArgs) -> Result<()> {
         coverage,
     } = args;
     let records = subsume::load_records(&kill_sets)?;
+    if let Some(w) = mostly_errors(&records) {
+        tracing::warn!("{w}");
+    }
     if tests {
         return run_tests(&records, coverage.as_deref(), format);
     }
@@ -88,9 +92,89 @@ fn run_tests(
     let rows = per_test::per_test(records, &lines);
     match format {
         Format::Json => println!("{}", serde_json::to_string_pretty(&rows)?),
-        Format::Human => print_tests_human(&rows, coverage.is_some()),
+        Format::Human => {
+            println!("{}", status_line(records));
+            print_tests_human(&rows, coverage.is_some());
+        }
     }
     Ok(())
+}
+
+fn count(records: &[subsume::Record], status: &str) -> usize {
+    records.iter().filter(|r| r.status == status).count()
+}
+
+/// `kill-sets: N mutants (k killed, s survived, e errored, t timed out)`.
+fn status_line(records: &[subsume::Record]) -> String {
+    format!(
+        "kill-sets: {} mutants ({} killed, {} survived, {} errored, {} timed out)",
+        records.len(),
+        count(records, "killed"),
+        count(records, "survived"),
+        count(records, "error"),
+        count(records, "timed_out"),
+    )
+}
+
+/// A warning when more than half the records errored: errored mutants carry
+/// no kill-set, so every verdict rests on the few kills left, and code only
+/// errored mutants touched drops out of the coverage scope.
+// ponytail: fixed 50% threshold; add a --max-errored flag if CI needs to fail on it.
+fn mostly_errors(records: &[subsume::Record]) -> Option<String> {
+    let errored = count(records, "error");
+    (errored * 2 > records.len()).then(|| {
+        format!(
+            "{errored}/{} records errored; verdicts rest on {} kills \
+             (fix the errors and re-record for a trustworthy result)",
+            records.len(),
+            count(records, "killed"),
+        )
+    })
+}
+
+/// Split `file::func[case]` into `(file::func, [case])`; `None` when not
+/// parametrized.
+fn split_case(test: &str) -> Option<(&str, &str)> {
+    let open = test.find('[')?;
+    test.ends_with(']').then(|| test.split_at(open))
+}
+
+/// Report lines for the tests outside the cover. Parametrized cases are
+/// grouped under their function: pytest's `argname<index>` ids renumber once
+/// an earlier case is deleted, so a function's cases must go in one pass.
+fn droppable_lines(rows: &[per_test::TestRow]) -> Vec<String> {
+    let line = |name: &str, r: &per_test::TestRow| match r.verdict {
+        Verdict::NoKills => format!("no kills   {name}"),
+        _ => format!("redundant  {name} ({} kills, all shared)", r.kills),
+    };
+    let mut cases: BTreeMap<&str, usize> = BTreeMap::new();
+    for (func, _) in rows.iter().filter_map(|r| split_case(&r.test)) {
+        *cases.entry(func).or_default() += 1;
+    }
+    let mut out = Vec::new();
+    let mut groups: BTreeMap<&str, Vec<String>> = BTreeMap::new();
+    for r in rows.iter().filter(|r| !r.keep) {
+        match split_case(&r.test) {
+            Some((func, case)) => groups.entry(func).or_default().push(line(case, r)),
+            None => out.push(format!("  {}", line(&r.test, r))),
+        }
+    }
+    for (func, lines) in &groups {
+        out.push(format!(
+            "  {func}: {}/{} cases can go",
+            lines.len(),
+            cases[func]
+        ));
+        out.extend(lines.iter().map(|l| format!("    {l}")));
+    }
+    if !groups.is_empty() {
+        out.push(
+            "  (delete each function's cases in one pass: index-based ids like `kind2` \
+             renumber after the first deletion)"
+                .to_string(),
+        );
+    }
+    out
 }
 
 fn print_tests_human(rows: &[per_test::TestRow], with_coverage: bool) {
@@ -112,11 +196,8 @@ fn print_tests_human(rows: &[per_test::TestRow], with_coverage: bool) {
         },
         rows.len() - kept
     );
-    for r in rows.iter().filter(|r| !r.keep) {
-        match r.verdict {
-            Verdict::NoKills => println!("  no kills   {}", r.test),
-            _ => println!("  redundant  {} ({} kills, all shared)", r.test, r.kills),
-        }
+    for line in droppable_lines(rows) {
+        println!("{line}");
     }
     let kept_redundant = rows
         .iter()
@@ -171,6 +252,68 @@ fn print_human(s: &Stats, output: &std::path::Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn recs(statuses: &[&str]) -> Vec<subsume::Record> {
+        statuses
+            .iter()
+            .map(|s| subsume::Record {
+                mutant_id: "a.py@1:x:a->b".into(),
+                status: s.to_string(),
+                kill_set: Vec::new(),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn mostly_errors_warns_only_above_half() {
+        assert_eq!(mostly_errors(&recs(&["error", "killed"])), None);
+        assert_eq!(
+            mostly_errors(&recs(&["error", "error", "killed"])).unwrap(),
+            "2/3 records errored; verdicts rest on 1 kills \
+             (fix the errors and re-record for a trustworthy result)"
+        );
+        assert_eq!(mostly_errors(&[]), None);
+    }
+
+    #[test]
+    fn droppable_lines_group_parametrized_cases_per_function() {
+        let row = |test: &str, verdict, keep| per_test::TestRow {
+            test: test.into(),
+            kills: if verdict == Verdict::NoKills { 0 } else { 2 },
+            sole_kills: 0,
+            verdict,
+            keep,
+        };
+        let rows = [
+            row("t.py::test_plain", Verdict::NoKills, false),
+            row("t.py::test_p[kind2]", Verdict::NoKills, false),
+            row("t.py::test_p[kind0]", Verdict::Redundant, false),
+            row("t.py::test_p[kind1]", Verdict::SoleKiller, true),
+            row("t.py::test_q[a-b]", Verdict::SoleKiller, true),
+        ];
+        assert_eq!(
+            droppable_lines(&rows),
+            [
+                "  no kills   t.py::test_plain",
+                "  t.py::test_p: 2/3 cases can go",
+                "    no kills   [kind2]",
+                "    redundant  [kind0] (2 kills, all shared)",
+                "  (delete each function's cases in one pass: index-based ids like `kind2` \
+                 renumber after the first deletion)",
+            ]
+        );
+        assert_eq!(split_case("t.py::f[x[1]]"), Some(("t.py::f", "[x[1]]")));
+        assert_eq!(split_case("t.py::f"), None);
+    }
+
+    #[test]
+    fn status_line_counts_each_status() {
+        let r = recs(&["killed", "survived", "error", "error", "timed_out"]);
+        assert_eq!(
+            status_line(&r),
+            "kill-sets: 5 mutants (1 killed, 1 survived, 2 errored, 1 timed out)"
+        );
+    }
 
     fn write_kill_sets(dir: &std::path::Path) -> PathBuf {
         let src = dir.join("a.py");

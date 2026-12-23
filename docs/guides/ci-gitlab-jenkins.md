@@ -40,10 +40,31 @@ placeholder `100.0`, and a run where every mutant errored must still fail
 
 ## GitLab CI
 
+### Quick start
+
+```sh
+fermut init --profile pr-gate --ci gitlab
+```
+
+writes `fermut.toml` and `.gitlab/fermut.yml`, a merge request gate job
+(the same file as
+[`examples/gitlab-ci/mr-gate.yml`](https://github.com/KovantAI/fermut/blob/main/examples/gitlab-ci/mr-gate.yml)).
+Your `.gitlab-ci.yml` is left alone; include the job from it:
+
+```yaml
+include:
+  - local: .gitlab/fermut.yml
+```
+
+The job fails on a survivor (exit `1`) or a broken run (exit `3`).
+Uncomment its `allow_failure: exit_codes: [1]` to roll out with the gate
+warning only. It reads paths from `fermut.toml`, so commit both files.
+
 ### Merge request gate
 
-Scores the lines a merge request changed and posts the Markdown report
-as an MR note.
+The hand-written version of that job, with the gate in its own step.
+Scores the lines a merge request changed, shows survivors in the MR
+widget and posts the Markdown report as an MR note.
 
 ```yaml
 fermut:
@@ -64,6 +85,7 @@ fermut:
         --diff-only "origin/$CI_MERGE_REQUEST_TARGET_BRANCH_NAME"
         --no-verify-baseline --no-fail
         --json report.json --markdown report.md --junit report.xml
+        --codequality gl-code-quality.json
     - python ci/fermut_gate.py report.json     # the gate script above
   after_script:
     - >
@@ -78,6 +100,7 @@ fermut:
     paths: [report.json, report.md]
     reports:
       junit: report.xml                  # survivors show in the MR test widget
+      codequality: gl-code-quality.json  # ...and in the Code Quality widget
 ```
 
 - **`--no-verify-baseline`** is safe here because `fermut coverage` ran the
@@ -86,6 +109,12 @@ fermut:
   Skipping it also drops the [timeout budget](../reference/cli/run.md#timeout-budgets):
   for a suite under about 8 s with hanging mutants, keeping it is usually
   faster; for a longer suite it saves nothing.
+- **Code Quality** (`--codequality`) lists each survived (`major`) and
+  errored (`minor`) mutant. The MR widget shows it on every GitLab tier;
+  GitLab marks issues new or resolved against the target branch's last
+  report, so they only resolve once the default branch runs fermut too.
+  The pipeline's Code Quality tab needs Premium, the inline diff markers
+  Ultimate.
 - **The MR note** needs a project or group access token with the `api`
   scope in a masked variable (`FERMUT_NOTE_TOKEN` here). Without it the
   step is skipped and the report stays an artifact. Each pipeline adds a
@@ -152,6 +181,14 @@ to build it once and share it, see [Coverage in CI](ci-coverage.md).
 
 ## Jenkins
 
+`fermut init --profile pr-gate --ci jenkins` writes `fermut.toml` and
+`Jenkinsfile.fermut` (the same file as
+[`examples/jenkins/Jenkinsfile`](https://github.com/KovantAI/fermut/blob/main/examples/jenkins/Jenkinsfile)):
+point a multibranch job's *Script Path* at it, or copy its stages into
+your `Jenkinsfile`. It installs into a project `.venv` (Docker agents
+don't run as root) and gates on `fermut run`'s exit code. The pipeline
+below is the hand-written version, with the gate in its own stage.
+
 A declarative pipeline for a multibranch job. `CHANGE_TARGET` is set on
 pull/merge-request builds, so the same `Jenkinsfile` gates PRs and runs a
 full sweep on branch builds.
@@ -175,20 +212,20 @@ pipeline {
     }
     stage('Mutation') {
       steps {
-        script {
-          def scope = env.CHANGE_TARGET
-            ? "--diff-only origin/${env.CHANGE_TARGET}"
-            : '--no-diff-only'   // full sweep even under a pr-gate fermut.toml
-          if (env.CHANGE_TARGET) {
-            sh "git fetch origin ${env.CHANGE_TARGET}:refs/remotes/origin/${env.CHANGE_TARGET}"
-          }
-          // non-zero here = the run broke, not the gate
-          sh """
-            fermut run src/ --tests tests/ ${scope} \\
-              --no-verify-baseline --no-fail \\
-              --json report.json --markdown report.md --junit report.xml
-          """
-        }
+        // Single-quoted so the shell expands CHANGE_TARGET as quoted data: a
+        // branch name can hold `;` or `$(`. --no-diff-only: full sweep even
+        // under a pr-gate fermut.toml. Non-zero here = the run broke, not the gate.
+        sh '''
+          if [ -n "$CHANGE_TARGET" ]; then
+            git fetch origin "$CHANGE_TARGET:refs/remotes/origin/$CHANGE_TARGET"
+            set -- --diff-only "origin/$CHANGE_TARGET"
+          else
+            set -- --no-diff-only
+          fi
+          fermut run src/ --tests tests/ "$@" \\
+            --no-verify-baseline --no-fail \\
+            --json report.json --markdown report.md --junit report.xml
+        '''
       }
     }
     stage('Gate') {

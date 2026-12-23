@@ -441,6 +441,7 @@ fn args(path: &Path) -> InitArgs {
         path: path.to_path_buf(),
         pyproject: false,
         force: false,
+        ci: None,
         with_gha: false,
         with_coverage: false,
         profile: None,
@@ -450,14 +451,74 @@ fn args(path: &Path) -> InitArgs {
 }
 
 #[test]
-fn gha_template_pins_this_fermut_version() {
-    // The workflow holds GH_TOKEN, so it installs an exact fermut; a
-    // version bump must move this pin too.
-    let pin = format!("uv tool install fermut=={}", env!("CARGO_PKG_VERSION"));
-    assert!(
-        GHA_PR_GATE.contains(&pin),
-        "pr-gate.yml must contain `{pin}`"
-    );
+fn ci_templates_pin_this_fermut_version() {
+    // CI files hold tokens, so they install an exact fermut; a version bump
+    // must move these pins too.
+    let pin = format!("fermut=={}", env!("CARGO_PKG_VERSION"));
+    for ci in [Ci::Github, Ci::Gitlab, Ci::Jenkins] {
+        assert!(
+            ci.body().contains(&pin),
+            "{ci:?} template must contain `{pin}`"
+        );
+    }
+}
+
+#[test]
+fn ci_gitlab_and_jenkins_write_side_files_then_refuse_without_force() {
+    for (ci, path, body) in [
+        (Ci::Gitlab, ".gitlab/fermut.yml", GITLAB_MR_GATE),
+        (Ci::Jenkins, "Jenkinsfile.fermut", JENKINS_GATE),
+    ] {
+        let tmp = tempdir().unwrap();
+        fs::write(tmp.path().join("pyproject.toml"), "").unwrap();
+        // The pipeline's own file is never touched.
+        fs::write(tmp.path().join(".gitlab-ci.yml"), "own").unwrap();
+        fs::write(tmp.path().join("Jenkinsfile"), "own").unwrap();
+
+        let mut dry = args(tmp.path());
+        dry.ci = Some(ci);
+        dry.dry_run = true;
+        run(dry).unwrap();
+        assert!(!tmp.path().join(path).exists());
+
+        let mut a = args(tmp.path());
+        a.ci = Some(ci);
+        run(a).unwrap();
+        assert_eq!(fs::read_to_string(tmp.path().join(path)).unwrap(), body);
+        assert_eq!(
+            fs::read_to_string(tmp.path().join(".gitlab-ci.yml")).unwrap(),
+            "own"
+        );
+        assert_eq!(
+            fs::read_to_string(tmp.path().join("Jenkinsfile")).unwrap(),
+            "own"
+        );
+
+        let mut again = args(tmp.path());
+        again.ci = Some(ci);
+        assert!(run(again)
+            .unwrap_err()
+            .to_string()
+            .contains("already exists"));
+        let mut forced = args(tmp.path());
+        forced.ci = Some(ci);
+        forced.force = true;
+        run(forced).unwrap();
+    }
+}
+
+#[test]
+fn ci_flag_parses_and_conflicts_with_with_gha() {
+    use clap::Parser;
+    #[derive(Parser)]
+    struct Cli {
+        #[command(flatten)]
+        init: InitArgs,
+    }
+    let a = Cli::try_parse_from(["x", "--ci", "gitlab"]).unwrap().init;
+    assert_eq!(a.ci, Some(Ci::Gitlab));
+    assert!(Cli::try_parse_from(["x", "--ci", "circleci"]).is_err());
+    assert!(Cli::try_parse_from(["x", "--ci", "github", "--with-gha"]).is_err());
 }
 
 #[test]
@@ -481,8 +542,8 @@ fn run_writes_config_and_gha_then_refuses_rerun_without_force() {
     assert_eq!(fs::read_to_string(&gha).unwrap(), GHA_PR_GATE);
 
     // GHA alone already exists → refused without --force.
-    assert!(write_gha(&gha, false).is_err());
-    write_gha(&gha, true).unwrap();
+    assert!(write_ci(&gha, GHA_PR_GATE, false).is_err());
+    write_ci(&gha, GHA_PR_GATE, true).unwrap();
 
     let mut again = args(tmp.path());
     again.profile = Some("nightly".into());
@@ -638,6 +699,7 @@ fn init_args(path: &Path) -> InitArgs {
         path: path.to_path_buf(),
         pyproject: false,
         force: false,
+        ci: None,
         with_gha: false,
         with_coverage: false,
         profile: None,
@@ -701,9 +763,9 @@ fn run_writes_config_and_gha_then_refuses_without_force() {
     let mut a = init_args(tmp.path());
     a.with_gha = true;
     assert!(run(a).unwrap_err().to_string().contains("already exists"));
-    // write_gha guards independently of the config writer.
-    assert!(write_gha(&gha, false).is_err());
-    write_gha(&gha, true).unwrap();
+    // write_ci guards independently of the config writer.
+    assert!(write_ci(&gha, GHA_PR_GATE, false).is_err());
+    write_ci(&gha, GHA_PR_GATE, true).unwrap();
 
     // --force overwrites both; no profile + with_coverage wires coverage.
     let mut a = init_args(tmp.path());
@@ -725,14 +787,14 @@ fn print_helpers_handle_missing_tests_ty_and_coverage() {
         path: PathBuf::from("/proj"),
         pyproject: false,
         force: false,
-        with_gha: false,
+        ci: Some(Ci::Gitlab),
         with_coverage: true,
         profile: Some(Profile::PrGate),
         dry_run: true,
     };
     print_detection_summary(&d, &opts, RepoSize::Small);
-    print_next_steps(&d, true);
-    print_next_steps(&d, false);
+    print_next_steps(&d, true, None);
+    print_next_steps(&d, false, Some(Ci::Jenkins));
 }
 
 #[test]

@@ -3,7 +3,7 @@
 //! Detects project layout (source/tests dirs), available tools (pytest,
 //! unittest, ty, ruff), and repo size, then writes a `fermut.toml` (or
 //! `[tool.fermut]` block in `pyproject.toml`) with sensible defaults.
-//! Optionally drops a PR-gate GitHub Actions workflow.
+//! Optionally drops a PR-gate CI file for GitHub Actions, GitLab CI or Jenkins.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -13,6 +13,52 @@ use anyhow::{anyhow, Context, Result};
 use crate::runner::resolve_tool;
 
 const GHA_PR_GATE: &str = include_str!("../../../examples/github-actions/pr-gate.yml");
+const GITLAB_MR_GATE: &str = include_str!("../../../examples/gitlab-ci/mr-gate.yml");
+const JENKINS_GATE: &str = include_str!("../../../examples/jenkins/Jenkinsfile");
+
+/// CI system `--ci` writes a PR-gate file for. Each file is the matching
+/// `examples/` template, verbatim.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum Ci {
+    Github,
+    Gitlab,
+    Jenkins,
+}
+
+impl Ci {
+    /// Where the file goes, relative to the project root. GitLab and Jenkins
+    /// get a side file: the repo's own `.gitlab-ci.yml` / `Jenkinsfile`
+    /// usually exists, and `--force` must not clobber the whole pipeline.
+    fn path(self) -> &'static str {
+        match self {
+            Self::Github => ".github/workflows/fermut.yml",
+            Self::Gitlab => ".gitlab/fermut.yml",
+            Self::Jenkins => "Jenkinsfile.fermut",
+        }
+    }
+
+    fn body(self) -> &'static str {
+        match self {
+            Self::Github => GHA_PR_GATE,
+            Self::Gitlab => GITLAB_MR_GATE,
+            Self::Jenkins => JENKINS_GATE,
+        }
+    }
+
+    /// How to hook the side file into the pipeline; `None` when the CI picks
+    /// it up on its own.
+    fn hook_up(self) -> Option<&'static str> {
+        match self {
+            Self::Github => None,
+            Self::Gitlab => Some(
+                "add to .gitlab-ci.yml:\n      include:\n        - local: .gitlab/fermut.yml",
+            ),
+            Self::Jenkins => Some(
+                "point a multibranch job's Script Path at Jenkinsfile.fermut,\n    or copy its stages into your Jenkinsfile",
+            ),
+        }
+    }
+}
 
 /// All the inputs `fermut init` needs. Kept in a struct so the dispatch
 /// site in `cli/mod.rs` can build it from clap and we can test the writer
@@ -22,7 +68,7 @@ pub struct InitOpts {
     pub path: PathBuf,
     pub pyproject: bool,
     pub force: bool,
-    pub with_gha: bool,
+    pub ci: Option<Ci>,
     pub with_coverage: bool,
     pub profile: Option<Profile>,
     pub dry_run: bool,
@@ -176,7 +222,7 @@ pub fn init(opts: InitOpts) -> Result<()> {
 
     print_detection_summary(&detection, &opts, size);
     write_outputs(&detection, &toml_body, &opts)?;
-    print_next_steps(&detection, wire_coverage);
+    print_next_steps(&detection, wire_coverage, opts.ci);
 
     Ok(())
 }
@@ -224,7 +270,7 @@ fn print_detection_summary(detection: &Detection, opts: &InitOpts, size: RepoSiz
 }
 
 /// Write the rendered config (fermut.toml or pyproject) and, when requested,
-/// the GHA workflow — or, under `--dry-run`, just print what would be written.
+/// the `--ci` file — or, under `--dry-run`, just print what would be written.
 fn write_outputs(detection: &Detection, toml_body: &str, opts: &InitOpts) -> Result<()> {
     let target = if opts.pyproject {
         detection.project_root.join("pyproject.toml")
@@ -240,16 +286,13 @@ fn write_outputs(detection: &Detection, toml_body: &str, opts: &InitOpts) -> Res
         println!("wrote {}", target.display());
     }
 
-    if opts.with_gha {
-        let gha_path = detection.project_root.join(".github/workflows/fermut.yml");
+    if let Some(ci) = opts.ci {
+        let ci_path = detection.project_root.join(ci.path());
         if opts.dry_run {
-            println!(
-                "--dry-run: would write GHA workflow to {}",
-                gha_path.display()
-            );
+            println!("--dry-run: would write CI file to {}", ci_path.display());
         } else {
-            write_gha(&gha_path, opts.force)?;
-            println!("wrote {}", gha_path.display());
+            write_ci(&ci_path, ci.body(), opts.force)?;
+            println!("wrote {}", ci_path.display());
         }
     }
 
@@ -258,7 +301,7 @@ fn write_outputs(detection: &Detection, toml_body: &str, opts: &InitOpts) -> Res
 
 /// Print the actionable "next steps:" tail — missing tests/ty warnings, the
 /// coverage-generation recipe, and the smoke-test / first-run commands.
-fn print_next_steps(detection: &Detection, wire_coverage: bool) {
+fn print_next_steps(detection: &Detection, wire_coverage: bool, ci: Option<Ci>) {
     println!();
     println!("next steps:");
     if detection.tests.is_none() {
@@ -291,6 +334,9 @@ fn print_next_steps(detection: &Detection, wire_coverage: bool) {
         "  - first run :  fermut run {}",
         rel(&detection.source_root, &detection.project_root)
     );
+    if let Some(hint) = ci.and_then(Ci::hook_up) {
+        println!("  - CI: {hint}");
+    }
 }
 
 fn detect(start: &Path) -> Result<Detection> {
@@ -720,7 +766,7 @@ fn is_toml_table_header(line: &str) -> bool {
     false
 }
 
-fn write_gha(target: &Path, force: bool) -> Result<()> {
+fn write_ci(target: &Path, body: &str, force: bool) -> Result<()> {
     if target.exists() && !force {
         return Err(anyhow!(
             "{} already exists; pass --force to overwrite",
@@ -730,7 +776,7 @@ fn write_gha(target: &Path, force: bool) -> Result<()> {
     if let Some(parent) = target.parent() {
         fs::create_dir_all(parent).with_context(|| format!("mkdir {}", parent.display()))?;
     }
-    fs::write(target, GHA_PR_GATE).with_context(|| format!("writing {}", target.display()))
+    fs::write(target, body).with_context(|| format!("writing {}", target.display()))
 }
 
 #[cfg(test)]
@@ -751,8 +797,14 @@ pub(crate) struct InitArgs {
     #[arg(long)]
     pub(crate) force: bool,
 
-    /// Also drop a PR-gate workflow at `.github/workflows/fermut.yml`.
-    #[arg(long)]
+    /// Also write a PR-gate CI file: `github` → `.github/workflows/fermut.yml`,
+    /// `gitlab` → `.gitlab/fermut.yml` (include it from `.gitlab-ci.yml`),
+    /// `jenkins` → `Jenkinsfile.fermut`.
+    #[arg(long, value_enum, value_name = "SYSTEM")]
+    pub(crate) ci: Option<Ci>,
+
+    /// Same as `--ci github`; kept for existing scripts.
+    #[arg(long, hide = true, conflicts_with = "ci")]
     pub(crate) with_gha: bool,
 
     /// Wire `coverage = ".coverage"` into the config even when no
@@ -787,6 +839,7 @@ pub(crate) fn run(args: InitArgs) -> Result<()> {
         path,
         pyproject,
         force,
+        ci,
         with_gha,
         with_coverage,
         profile,
@@ -812,7 +865,7 @@ pub(crate) fn run(args: InitArgs) -> Result<()> {
         path,
         pyproject,
         force,
-        with_gha,
+        ci: ci.or(with_gha.then_some(Ci::Github)),
         with_coverage,
         profile,
         dry_run,

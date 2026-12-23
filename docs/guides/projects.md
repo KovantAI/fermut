@@ -68,7 +68,7 @@ optimize for different starting points:
     changed lines without flagging pre-existing tech debt.
 
     ```sh
-    fermut init --profile pr-gate --with-gha --force
+    fermut init --profile pr-gate --ci github --force
     ```
 
     Defaults: diff-restricted to the merge base, per-test coverage

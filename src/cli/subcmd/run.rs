@@ -82,6 +82,11 @@ pub(crate) struct RunArgs {
     #[arg(long, value_name = "PATH")]
     pub(crate) stryker: Option<PathBuf>,
 
+    /// Also write a GitLab Code Quality JSON report: survived and errored
+    /// mutants as issues for `artifacts:reports:codequality`.
+    #[arg(long, value_name = "PATH")]
+    pub(crate) codequality: Option<PathBuf>,
+
     /// Include a compact trend block (sparkline + delta vs previous
     /// run) at the top of the Markdown report. Reads prior entries
     /// from the history log; no-op when there's no prior history or
@@ -182,6 +187,7 @@ impl From<RunArgs> for RunOpts {
             html,
             markdown,
             stryker,
+            codequality,
             trend,
             trend_branch,
             fail_on_regression,
@@ -203,6 +209,7 @@ impl From<RunArgs> for RunOpts {
                 html,
                 markdown,
                 stryker,
+                codequality,
             },
             trend,
             trend_branch,
@@ -284,6 +291,9 @@ pub fn run(opts: RunOpts) -> Result<()> {
         }
         if let Some(p) = &sinks.stryker {
             report.write_stryker(p, &project_root, cfg.stryker_thresholds)?;
+        }
+        if let Some(p) = &sinks.codequality {
+            report.write_codequality(p, &project_root)?;
         }
         if let Some(p) = &sinks.markdown {
             if trend {
@@ -940,6 +950,7 @@ mod tests {
                 html: Some(root.join("out/r.html")),
                 markdown: Some(root.join("out/r.md")),
                 stryker: Some(root.join("out/r.stryker.json")),
+                codequality: Some(root.join("out/r.cq.json")),
             },
             trend: true,
             trend_branch: Some("main".into()),

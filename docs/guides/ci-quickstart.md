@@ -69,12 +69,12 @@ when.
 Prefer a workflow file you own end to end? `fermut init` can write one:
 
 ```sh
-fermut init --profile pr-gate --with-gha
+fermut init --profile pr-gate --ci github
 git add fermut.toml .github/workflows/fermut.yml
 git commit -m "ci: add fermut mutation gate"
 ```
 
-## What `fermut init --with-gha` writes
+## What `fermut init --ci github` writes
 
 Two files:
 
@@ -131,7 +131,7 @@ produce one of four outcomes:
   red instead. Run `fermut explain` locally on one for the full context,
   then fix it or add a `# fermut: ignore[<op>]` marker.
 
-The `--with-gha` workflow differs: its `paths:` filter doesn't trigger at
+The `--ci github` workflow differs: its `paths:` filter doesn't trigger at
 all on a PR without `.py`, `pyproject.toml` or `fermut.toml` changes, and
 a failing gate is always red.
 
@@ -142,7 +142,7 @@ tree. See [troubleshooting / errored outcomes](../reference/troubleshooting/erro
 ## Onboarding without a gate first
 
 The TL;DR starts with `blocking: "false"`, so a failing gate only warns.
-The `--with-gha` workflow blocks merges from the first run; to soften it,
+The `--ci github` workflow blocks merges from the first run; to soften it,
 add `continue-on-error: true` to its job, which also hides setup
 failures. Codebases that haven't run mutation testing before should start
 non-blocking — see [Rolling out to a team](projects.md).

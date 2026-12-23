@@ -42,6 +42,7 @@ fermut run [PATH] [flags...]
 | `--html <p>`                | none                             | Also write self-contained HTML report.                                |
 | `--markdown <p>`            | none                             | Also write Markdown summary (for PR comments).                        |
 | `--stryker <p>`             | none                             | Also write a Stryker [`mutation-testing-elements`](https://github.com/stryker-mutator/mutation-testing-elements) JSON report (schema 2) for its viewers. Embeds the full source of each mutated file. Lists only mutants this run considered: `coverage` skips as `NoCoverage`, `ruff`/`ty`/`tce` rejects as `CompileError`, `time-budget` as `Pending`, equivalent as `Ignored`; scoping skips (`shard`, `sample`, `operator`, …) are left out. Score colour bands: `stryker_thresholds` in [configuration](../configuration.md). |
+| `--codequality <p>`         | none                             | Also write a GitLab [Code Quality](https://docs.gitlab.com/ci/testing/code_quality/) JSON report for `artifacts:reports:codequality`: one issue per survived (`major`) or errored (`minor`) mutant, paths relative to the git repository top. The fingerprint hashes the mutant's [`key`](../json.md#mutant), so a survivor inside a `def` or `class` stays the same issue when code above it moves (module-level mutants are keyed by byte offset, so they don't). |
 | `--trend`                   | off                              | Include a compact trend block at the top of the Markdown report.      |
 | `--experimental`            | off                              | Include experimental operators.                                       |
 | `--mutate-migrations`       | off                              | Mutate Django `migrations/0001_*.py` and Alembic `versions/*.py` too. Skipped by default, shown as `migrations` in the summary. Also `mutate_migrations`. |
@@ -391,7 +392,7 @@ What changes in a selected run:
   verdict replaces the old one. When the last report scored a different
   universe (other ops, profile or scope), or there is none, it holds only
   the re-run mutants and fermut says so.
-- `--json`, `--junit`, `--html`, `--markdown` and `--stryker` get this run's report: the
+- `--json`, `--junit`, `--html`, `--markdown`, `--stryker` and `--codequality` get this run's report: the
   selection only.
 - The human output lists each selected mutant with its verdict, and the
   previous one when it changed: `… [arith-op-swap] `*` → `+`  survived → killed`.

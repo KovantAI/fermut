@@ -5,6 +5,7 @@
 //! declare it in `mod {…}` below, and add an `impl Report` block — no
 //! changes to `report::mod` or the engine.
 
+pub mod codequality;
 pub mod html;
 mod human;
 pub mod json;
@@ -29,6 +30,8 @@ pub struct ReportSinks {
     pub markdown: Option<PathBuf>,
     /// Stryker `mutation-testing-elements` JSON (embeds source; opt-in).
     pub stryker: Option<PathBuf>,
+    /// GitLab Code Quality JSON (survivors and errors as MR widget issues).
+    pub codequality: Option<PathBuf>,
 }
 
 impl ReportSinks {
@@ -39,12 +42,14 @@ impl ReportSinks {
             || self.html.is_some()
             || self.markdown.is_some()
             || self.stryker.is_some()
+            || self.codequality.is_some()
     }
 
     /// Write every configured format with its default renderer. `fermut merge`
     /// uses this directly; `fermut run` writes markdown itself so it can layer
     /// in the trend history block, but writes the rest the same way.
-    /// `root` makes the Stryker report's file keys relative.
+    /// `root` makes the Stryker report's file keys relative, and anchors the
+    /// Code Quality report's repository lookup.
     pub fn write_all(
         &self,
         report: &Report,
@@ -65,6 +70,9 @@ impl ReportSinks {
         }
         if let Some(p) = &self.stryker {
             report.write_stryker(p, root, thresholds)?;
+        }
+        if let Some(p) = &self.codequality {
+            report.write_codequality(p, root)?;
         }
         Ok(())
     }
@@ -105,6 +113,7 @@ mod tests {
             html: p("r.html"),
             markdown: p("r.md"),
             stryker: p("r.stryker.json"),
+            codequality: p("r.cq.json"),
         };
         assert!(sinks.any());
         assert!(!ReportSinks::default().any());
@@ -114,7 +123,14 @@ mod tests {
         sinks
             .write_all(&report, tmp.path(), Default::default())
             .unwrap();
-        for n in ["r.json", "r.xml", "r.html", "r.md", "r.stryker.json"] {
+        for n in [
+            "r.json",
+            "r.xml",
+            "r.html",
+            "r.md",
+            "r.stryker.json",
+            "r.cq.json",
+        ] {
             let body = std::fs::read_to_string(tmp.path().join(n)).unwrap();
             assert!(!body.is_empty(), "{n} empty");
         }

@@ -1,0 +1,4 @@
+# Verdict flips the gate accepts: `<repo> <root-relative mutant id>  # reason`.
+# Add one only with the reason the verdict changed on purpose (a fixed false
+# kill, a new timeout rule). Remove entries once the release that caused them
+# is the base.

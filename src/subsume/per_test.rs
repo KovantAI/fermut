@@ -115,9 +115,9 @@ fn cover(mut open: Vec<Vec<String>>) -> BTreeSet<String> {
     keep
 }
 
-/// For each line of a file the recording scored (killed or survived mutants)
-/// that some test runs, the sorted pytest node ids running it; identical sets
-/// collapse into one. Files outside the recording are left out, so a test of
+/// For each line (and, under branch coverage, each arc) of a file the
+/// recording scored (killed or survived mutants) that some test runs, the
+/// sorted pytest node ids running it; identical sets collapse into one. Files outside the recording are left out, so a test of
 /// unrecorded code isn't reported as killing nothing.
 pub fn coverage_lines(coverage: &Path, records: &[Record]) -> Result<Vec<Vec<String>>> {
     let files: BTreeSet<String> = records
@@ -126,25 +126,53 @@ pub fn coverage_lines(coverage: &Path, records: &[Record]) -> Result<Vec<Vec<Str
         .filter_map(|r| id_file(&r.mutant_id))
         .map(|f| f.replace('\\', "/"))
         .collect();
-    let per_file = crate::filter::coverage::db::executed_lines(coverage)
-        .with_context(|| format!("reading test contexts from {}", coverage.display()))?;
+    let read = || format!("reading test contexts from {}", coverage.display());
+    let lines = crate::filter::coverage::db::executed_lines(coverage).with_context(read)?;
+    // Branch coverage: an arc whose lines other tests also run is lost
+    // unless the arc itself is a cover set.
+    let arcs = crate::filter::coverage::db::executed_arcs(coverage).with_context(read)?;
+    let per_file = lines
+        .into_iter()
+        .map(|(f, by_line)| (f, by_line.into_values().collect::<Vec<_>>()))
+        .chain(
+            arcs.into_iter()
+                .map(|(f, by_arc)| (f, by_arc.into_values().collect())),
+        );
     let mut out: BTreeSet<Vec<String>> = BTreeSet::new();
-    for (stored, lines) in per_file {
+    let mut matched = false;
+    for (stored, sets) in per_file {
         let stored = stored.replace('\\', "/");
-        if !files
-            .iter()
-            .any(|f| stored == *f || stored.ends_with(&format!("/{f}")))
-        {
+        if !files.iter().any(|f| same_file(&stored, f)) {
             continue;
         }
-        for contexts in lines.into_values() {
+        matched = true;
+        for contexts in sets {
             let tests: BTreeSet<String> = contexts.iter().filter_map(|c| test_id(c)).collect();
             if !tests.is_empty() {
                 out.insert(tests.into_iter().collect());
             }
         }
     }
+    if !matched && !files.is_empty() {
+        tracing::warn!(
+            "no file in {} matches a recorded mutant's file (e.g. {}); \
+             the cover uses kill-sets only",
+            coverage.display(),
+            files.first().expect("non-empty")
+        );
+    }
     Ok(out.into_iter().collect())
+}
+
+/// One path names the other's file: equal, or one ends with the other on a
+/// `/` boundary. Mutant ids may be absolute while `.coverage` is relative,
+/// or the other way round.
+fn same_file(a: &str, b: &str) -> bool {
+    let tail = |long: &str, short: &str| {
+        long.strip_suffix(short)
+            .is_some_and(|head| head.ends_with('/'))
+    };
+    a == b || tail(a, b) || tail(b, a)
 }
 
 /// `<nodeid>|<phase>` → `<nodeid>`; `""` and `<file>|collect` aren't tests.
@@ -272,6 +300,70 @@ mod tests {
                 vec!["tests/t.py::b".to_string()],
             ]
         );
+    }
+
+    /// Mutant ids absolute, `.coverage` relative: the file still matches.
+    #[test]
+    fn coverage_lines_matches_absolute_ids_to_relative_paths() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db = tmp.path().join(".coverage");
+        let conn = rusqlite::Connection::open(&db).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE context (id integer primary key, context text);
+             CREATE TABLE file (id integer primary key, path text);
+             CREATE TABLE line_bits (file_id integer, context_id integer, numbits blob);
+             INSERT INTO context VALUES (1,'tests/t.py::a|run');
+             INSERT INTO file VALUES (10,'src/pkg/a.py');
+             INSERT INTO line_bits VALUES (10,1,x'02');",
+        )
+        .unwrap();
+        drop(conn);
+        let records = [rec(
+            "/home/u/proj/src/pkg/a.py@1:x:a->b",
+            "killed",
+            &["t::a"],
+        )];
+        let got = coverage_lines(&db, &records).unwrap();
+        assert_eq!(got, vec![vec!["tests/t.py::a".to_string()]]);
+    }
+
+    /// Lines 1 and 2 run by both tests; only `b` takes the 1->-1 early exit.
+    /// Lines alone would let `b` go; the arc keeps it.
+    #[test]
+    fn coverage_lines_adds_one_set_per_branch_arc() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db = tmp.path().join(".coverage");
+        let conn = rusqlite::Connection::open(&db).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE context (id integer primary key, context text);
+             CREATE TABLE file (id integer primary key, path text);
+             CREATE TABLE line_bits (file_id integer, context_id integer, numbits blob);
+             CREATE TABLE arc (file_id integer, context_id integer, fromno integer, tono integer);
+             INSERT INTO context VALUES (1,'t.py::a|run'),(2,'t.py::b|run');
+             INSERT INTO file VALUES (10,'a.py');
+             INSERT INTO arc VALUES (10,1,-1,1),(10,1,1,2),(10,1,2,-1),
+                 (10,2,-1,1),(10,2,1,-1),(10,2,2,-1),(10,2,1,2);",
+        )
+        .unwrap();
+        drop(conn);
+        let records = [rec("a.py@1:x:a->b", "killed", &["t.py::a"])];
+        let got = coverage_lines(&db, &records).unwrap();
+        assert!(got.contains(&vec!["t.py::b".to_string()]), "{got:?}");
+        let kept: Vec<String> = per_test(&records, &got)
+            .into_iter()
+            .filter(|r| r.keep)
+            .map(|r| r.test)
+            .collect();
+        assert_eq!(kept, ["t.py::b", "t.py::a"]);
+    }
+
+    #[test]
+    fn same_file_matches_on_a_slash_boundary_either_way() {
+        assert!(same_file("src/a.py", "src/a.py"));
+        assert!(same_file("/abs/src/a.py", "src/a.py"));
+        assert!(same_file("src/a.py", "/abs/src/a.py"));
+        assert!(!same_file("/abs/src/xa.py", "a.py"));
+        assert!(!same_file("a.py", "/abs/src/xa.py"));
     }
 
     #[test]

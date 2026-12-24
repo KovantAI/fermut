@@ -101,6 +101,7 @@ fermut subsume kill-sets.jsonl --tests --coverage .coverage
 ```
 
 ```text
+kill-sets: 9 mutants (6 killed, 2 survived, 0 errored, 1 timed out)
 tests: 5 (2 sole killers, 2 redundant, 1 no kills)
 cover: keep 3 to keep every kill and covered line; the other 2 can go together:
   no kills   tests/test_calc.py::test_label_smoke
@@ -126,9 +127,24 @@ blind to test run time.
 Kills alone can drop coverage: a test may be the only one running a line
 whose mutants all survived, or a line no operator mutates. With
 `--coverage`, every line of a recorded file that some test runs joins the
-cover, so the tests outside it go without losing a kill *or* a line.
+cover, so the tests outside it go without losing a kill *or* a line. Under
+branch coverage (`--cov-branch`) every branch arc joins it too, so a test
+that is the only one taking a branch stays even when others run its lines.
 Lines only import time runs are left out: no test owns them. Without
-`--coverage` the cover guards kills only.
+`--coverage` the cover guards kills only. Mutant paths and `.coverage` paths
+match whether either is absolute or relative; if no recorded file matches,
+fermut warns that the cover uses kills only.
+
+Errored mutants carry no kill-set. When more than half the records errored,
+fermut warns: the verdicts rest on the few kills left, and code only errored
+mutants touched drops out of the coverage scope. Fix the errors and
+re-record.
+
+Parametrized cases outside the cover are grouped under their test function
+(`tests/t.py::test_parse: 3/7 cases can go`, counted over the cases the
+report saw). Delete a function's cases in one pass: pytest's generated ids
+(`argname` + index, e.g. `kind2`) renumber once an earlier case is gone, so
+the list stops matching after the first edit.
 
 `--format json` prints one object per test: `test`, `kills`, `sole_kills`,
 `verdict` (`sole-killer`, `redundant`, `no-kills`), `keep` (in the cover),

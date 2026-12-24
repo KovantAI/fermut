@@ -122,7 +122,10 @@ jobs:
       - name: Assert merged outputs
         env:
           SCORED: ${{ steps.fermut.outputs.scored }}
-        run: test "$SCORED" -gt 0
+        run: |
+          test "$SCORED" -gt 0
+          # Both shards' verdicts pooled into one cache.
+          test "$(jq '.entries | length' .fermut-verdicts/root/cache.json)" -ge "$SCORED"
 
   budget-shard:
     # Shard 1 runs out of time before testing anything, the way a slow runner
@@ -183,6 +186,68 @@ jobs:
           test "$RECORDED" = true
           jq -e '[.outcomes[] | select(.filter == "time-budget" or .filter == "shard")] | length == 0' "$JSON"
 
+  timeout-shard:
+    # A shard SIGKILLed mid-run, as `timeout-minutes` does on a runner slower
+    # than its `--max-time` assumed. Every test sleeps, so the 39 mutants need
+    # longer than fermut gets; the verdicts reached so far exist only in
+    # cache.journal. A fresh cache prefix per run keeps it cold. The kill
+    # comes from a background watcher, not `timeout-minutes`: a job that
+    # times out ends `cancelled`, which `continue-on-error` doesn't cover,
+    # so the PR check would go red.
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - *bin
+      - *path
+      - id: sweep
+        uses: ./sweep
+        continue-on-error: true
+        with:
+          shard: 1/1
+          working-directory: ${{ env.SAMPLE }}
+          fermut-version: project
+          install-command: ${{ env.INSTALL }}
+          post-install-command: |
+            printf 'import time\n\ndef pytest_runtest_call(item):\n    time.sleep(3)\n' > tests/conftest.py
+            setsid nohup bash -c 'until pgrep -f "[f]ermut run --no-history" >/dev/null; do sleep 1; done; sleep 75; pkill -KILL -f "[f]ermut run --no-history"' >/dev/null 2>&1 &
+          artifact-name: selftest-timeout
+          cache-key-prefix: selftest-timeout-${{ github.run_id }}
+          args: --jobs 1
+      - name: Assert fermut was killed before finishing
+        env:
+          SWEEP: ${{ steps.sweep.outcome }}
+        run: test "$SWEEP" = failure
+
+  timeout-pool:
+    # The killed shard's verdicts still reach the pool: its always() upload
+    # ran, and a merge job with `if: always()` folds the journal in, though
+    # it refuses the score for the missing report.
+    needs: [build, timeout-shard]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - *bin
+      - *path
+      - id: fermut
+        uses: ./merge
+        continue-on-error: true
+        with:
+          fermut-version: project
+          artifact-name: selftest-timeout
+          cache-key-prefix: selftest-timeout-${{ github.run_id }}
+      - name: Assert the shard was killed and its verdicts pooled
+        env:
+          MERGE: ${{ steps.fermut.outcome }}
+        run: |
+          # A shard that finished would have uploaded its report.
+          test "$MERGE" = failure
+          n="$(jq '.entries | length' .fermut-verdicts/root/cache.json)"
+          echo "pooled $n of 39 verdicts from the killed shard"
+          test "$n" -gt 0
+
   project:
     # Monorepo aggregation: pkg_a sharded, pkg_b whole, pooled by merge.
     needs: build
@@ -230,6 +295,9 @@ jobs:
           jq -e '.projects | length == 2' "$JSON"
           jq -e '(.projects | map(.killed + .timed_out + .survived) | add) == .summary.scored' "$JSON"
           jq -e '.outcomes | all(.mutant.file | startswith("examples/monorepo_sample/packages/"))' "$JSON"
+          # One pooled verdict cache per project.
+          ls .fermut-verdicts/proj-examples--monorepo_sample--packages--pkg_a/cache.json \
+             .fermut-verdicts/proj-examples--monorepo_sample--packages--pkg_b/cache.json
 
   trend:
     needs: [build, shard]

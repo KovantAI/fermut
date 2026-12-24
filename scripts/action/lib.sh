@@ -44,3 +44,14 @@ project_slug() {
   local d="${1%/}"
   echo "${d//\//--}"
 }
+
+# download-artifact extracts a pattern's lone match into DIR itself, not into
+# DIR/<name>/ as it does for two or more. sweep puts each artifact's name in
+# its `artifact-name` file, so a lone match goes back where the globs look.
+unflatten() {
+  local d="$1" name
+  [ -f "$d/artifact-name" ] || return 0
+  name="$(<"$d/artifact-name")"
+  mkdir "$d/$name"
+  find "$d" -mindepth 1 -maxdepth 1 ! -name "$name" -exec mv {} "$d/$name/" \;
+}

@@ -15,6 +15,10 @@
 #      ARTIFACT     report artifact name
 #      BRANCH       default branch, when the action needs one (trend/ only)
 # out: out, out_abs, artifact, wd, scope
+#      pooled             "true" for a shard, project or leftover run: its
+#                         verdicts are pooled by merge/trend (verdicts.sh)
+#      pool               that pool's name: "proj-<slug>", else "root"
+#      verdicts_artifact  `<ARTIFACT>-verdicts<suffix>`, suffix as `artifact`
 source "$(dirname "$0")/lib.sh"
 
 for var in $(compgen -v BOOL_ || true); do
@@ -69,6 +73,12 @@ mkdir -p "$GITHUB_WORKSPACE/$dir"
 out out "$dir"
 out out_abs "$GITHUB_WORKSPACE/$dir"
 out artifact "$artifact"
+# Uploaded with the report, for lib.sh's unflatten.
+echo "$artifact" > "$GITHUB_WORKSPACE/$dir/artifact-name"
 out wd "$wd"
 # Cache-key scope, so projects of one repo don't share a coverage DB.
 out scope "${scope:+$scope-}"
+suffix="${artifact#"$ARTIFACT"}"
+out pooled "$([ -n "$suffix" ] && echo true || echo false)"
+out pool "${scope:-root}"
+out verdicts_artifact "$ARTIFACT-verdicts$suffix"

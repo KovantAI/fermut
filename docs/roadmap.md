@@ -60,9 +60,11 @@ return is highest today.
   line — to better predict the killer when no history exists.
 - **Time-boxed runs (`--max-time`) — shipped.** See
   [the run reference](reference/cli/run.md#time-boxed-runs-max-time).
-- **Cross-run mutant cache.** Shareable cache across machines /
-  CI runners. Cache server + content-addressed entries. Today's
-  cache is local-only.
+- **Cross-run mutant cache — shipped (snapshots).** Share `.fermut/`
+  across machines and CI runners with each CI's own cache or artifacts, or an
+  object store; `fermut cache merge` pools sharded runs. See
+  [Sharing the cache](guides/shared-cache.md). A built-in remote store
+  (`--remote-cache URL`) is open, pending demand.
 - **Incremental mode.** Persistent daemon that watches the source
   tree and re-evaluates only affected mutants on each change. The
   inner-loop sibling of `--watch`.

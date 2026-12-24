@@ -10,12 +10,14 @@ changed". See [Caching](../../concepts/caching.md) for what the key holds.
 fermut cache stats [PATH] [RUN FLAGS] [--format human|json]
 fermut cache why <SELECTOR> [PATH] [RUN FLAGS] [--format human|json]
 fermut cache prune [PATH] [RUN FLAGS] [--dry-run]
+fermut cache merge -o <OUTPUT> <INPUT>...
 ```
 
 | Subcommand | Effect |
 |------------|--------|
 | `stats`    | Cache size, entries by status, orphan count, and how the next run would serve each mutant: `hit`, `killer_hit`, `survivor_delta`, `miss` (with a count per cause) or `filtered`. |
 | `why`      | One line per matching mutant: its lookup, the stored entry's status, and the cause. `<SELECTOR>` is a key, id, glob or substring, as in `run --mutant`. |
+| `merge`    | Combine cache files, say one per CI shard, into `<OUTPUT>`. Takes no run flags. See [Merging caches](#merging-caches). |
 | `prune`    | Drop orphan entries: keys no current mutant has because their file was deleted, or the file no longer yields that mutant. Entries for files this run doesn't mutate (other packages, `exclude`d) are kept. `--dry-run` only lists them. |
 
 Miss causes:
@@ -35,4 +37,28 @@ Miss causes:
 $ fermut cache why boundary-shift
 pkg/__init__.py::lt@27:boundary-shift:<-><=
   survivor_delta (cached survived): re-runs 1 of 2 covering tests: tests/test_m.py::test_lt
+```
+
+## Merging caches
+
+`fermut cache merge -o OUT IN...` writes one cache holding every input's
+entries. A key found in several inputs keeps the **last** input's entry,
+so list them oldest first. Each input's `cache.journal` is folded in, so
+the verdicts of a run that was killed before it saved come along. With
+[`FERMUT_CACHE_KEY`](../environment-variables.md) set, an entry that fails
+verification is dropped and counted; the rest keep their signatures.
+A missing input is skipped with a warning. `OUT` may also be an input:
+`fermut cache merge -o .fermut/cache.json .fermut/cache.json` folds a
+journal into its cache.
+
+The smart-ordering history (`kill-order.json`) and flaky-test record
+(`flaky.json`) beside each input are merged beside `OUT` too: kill counts
+keep the larger per test, flaky tests their latest sighting.
+
+The [sharded sweep](../../guides/github-action.md#sharded-full-sweep) uses
+it to pool its shards' caches into one that every shard restores next run.
+
+```console
+$ fermut cache merge -o .fermut/cache.json shard-1/cache.json shard-2/cache.json
+merged 2 cache files into .fermut/cache.json: 12526 entries
 ```

@@ -23,13 +23,10 @@ fn open(path: &Path) -> Result<Connection> {
     Connection::open(path).with_context(|| format!("opening coverage database {}", path.display()))
 }
 
-/// Per file path as stored, each executed line and the raw contexts (pytest
-/// node id plus `|run`/`|setup`/... phase) that ran it. Inverts the
-/// per-(file, context) `numbits` bitmaps (or branch `arc`s) into the
-/// per-(file, line) shape the filter wants.
-pub(crate) fn executed_lines(path: &Path) -> Result<HashMap<String, HashMap<u32, Vec<String>>>> {
-    let conn = open_read_only(path)?;
+/// `context.id -> context` and `file.id -> path` (paths as stored).
+type Ids = (HashMap<i64, String>, HashMap<i64, String>);
 
+fn load_ids(conn: &Connection) -> Result<Ids> {
     // context id -> nodeid string (with the `|run|setup|teardown` phase
     // suffix still attached; clean_test_ids strips it later).
     let mut ctx_by_id: HashMap<i64, String> = HashMap::new();
@@ -60,6 +57,59 @@ pub(crate) fn executed_lines(path: &Path) -> Result<HashMap<String, HashMap<u32,
             path_by_file.insert(id, p);
         }
     }
+
+    Ok((ctx_by_id, path_by_file))
+}
+
+/// Branch arc `(from, to)` → raw contexts that took it.
+pub(crate) type ArcContexts = HashMap<(i64, i64), Vec<String>>;
+
+/// Per file path as stored, each branch arc `(from, to)` and the raw
+/// contexts that took it. Empty without branch coverage (no `arc` table).
+/// Negative endpoints (code-object entry/exit) are kept: an early return is
+/// an arc of its own.
+pub(crate) fn executed_arcs(path: &Path) -> Result<HashMap<String, ArcContexts>> {
+    let conn = open_read_only(path)?;
+    let mut per_file: HashMap<String, ArcContexts> = HashMap::new();
+    if !has_table(&conn, "arc")? {
+        return Ok(per_file);
+    }
+    let (ctx_by_id, path_by_file) = load_ids(&conn)?;
+    let mut stmt = conn
+        .prepare("SELECT file_id, context_id, fromno, tono FROM arc")
+        .context("preparing arc query")?;
+    let rows = stmt
+        .query_map([], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, i64>(1)?,
+                r.get::<_, i64>(2)?,
+                r.get::<_, i64>(3)?,
+            ))
+        })
+        .context("querying arc table")?;
+    for row in rows {
+        let (fid, cid, from, to) = row.context("reading arc row")?;
+        let (Some(file), Some(ctx)) = (path_by_file.get(&fid), ctx_by_id.get(&cid)) else {
+            continue;
+        };
+        per_file
+            .entry(file.clone())
+            .or_default()
+            .entry((from, to))
+            .or_default()
+            .push(ctx.clone());
+    }
+    Ok(per_file)
+}
+
+/// Per file path as stored, each executed line and the raw contexts (pytest
+/// node id plus `|run`/`|setup`/... phase) that ran it. Inverts the
+/// per-(file, context) `numbits` bitmaps (or branch `arc`s) into the
+/// per-(file, line) shape the filter wants.
+pub(crate) fn executed_lines(path: &Path) -> Result<HashMap<String, HashMap<u32, Vec<String>>>> {
+    let conn = open_read_only(path)?;
+    let (ctx_by_id, path_by_file) = load_ids(&conn)?;
 
     // Invert line_bits (and, under branch coverage, arc) into
     // file_key -> line -> raw nodeids.

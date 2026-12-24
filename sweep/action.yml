@@ -244,10 +244,9 @@ runs:
         POST_INSTALL_COMMAND: ${{ inputs.post-install-command }}
       run: eval "$POST_INSTALL_COMMAND"
 
-    # Each shard keeps its own verdict file: shards test disjoint mutants, and
-    # a shared key would let the first shard to finish win the save.
+    # A standalone run keeps its own verdict cache.
     - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
-      if: inputs.cache == 'true' && (inputs.leftovers != 'true' || steps.leftovers.outputs.count != '0')
+      if: inputs.cache == 'true' && steps.setup.outputs.pooled != 'true'
       with:
         path: |
           ${{ steps.setup.outputs.wd }}/.fermut/cache.json
@@ -257,6 +256,25 @@ runs:
         restore-keys: |
           ${{ inputs.cache-key-prefix }}-verdicts-${{ steps.setup.outputs.artifact }}-${{ runner.os }}-
           ${{ inputs.cache-key-prefix }}-verdicts-
+
+    # Shards, projects and the leftover wave share one pooled verdict cache
+    # instead: each slice of the mutants is in it whatever the shard count.
+    # merge/trend saves it (scripts/action/verdicts.sh); here it is only read.
+    - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+      if: inputs.cache == 'true' && steps.setup.outputs.pooled == 'true' && (inputs.leftovers != 'true' || steps.leftovers.outputs.count != '0')
+      with:
+        path: .fermut-verdicts
+        key: ${{ inputs.cache-key-prefix }}-verdicts-pooled-${{ runner.os }}-${{ github.run_id }}
+        restore-keys: |
+          ${{ inputs.cache-key-prefix }}-verdicts-pooled-${{ runner.os }}-
+
+    - name: Restore pooled verdicts
+      if: inputs.cache == 'true' && steps.setup.outputs.pooled == 'true' && (inputs.leftovers != 'true' || steps.leftovers.outputs.count != '0')
+      shell: bash
+      env:
+        POOL: ${{ steps.setup.outputs.pool }}
+        WD: ${{ steps.setup.outputs.wd }}
+      run: bash "$GITHUB_ACTION_PATH/../scripts/action/verdicts.sh" restore
 
     - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
       if: inputs.cache == 'true' && (inputs.leftovers != 'true' || steps.leftovers.outputs.count != '0')
@@ -314,7 +332,28 @@ runs:
         path: |
           ${{ steps.setup.outputs.out }}/report.json
           ${{ steps.setup.outputs.out }}/report.md
+          ${{ steps.setup.outputs.out }}/artifact-name
         if-no-files-found: error
+
+    # Even after a failure, a timeout or a cancel: an unfinished run's
+    # verdicts are in cache.journal, and merge/trend folds them in.
+    - name: Stage verdicts
+      if: always() && inputs.cache == 'true' && steps.setup.outputs.pooled == 'true' && steps.run.outcome != 'skipped'
+      shell: bash
+      env:
+        WD: ${{ steps.setup.outputs.wd }}
+        OUT: ${{ steps.setup.outputs.out_abs }}
+        NAME: ${{ steps.setup.outputs.verdicts_artifact }}
+      run: bash "$GITHUB_ACTION_PATH/../scripts/action/verdicts.sh" stage
+
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+      if: always() && inputs.cache == 'true' && steps.setup.outputs.pooled == 'true' && steps.run.outcome != 'skipped'
+      with:
+        name: ${{ steps.setup.outputs.verdicts_artifact }}
+        path: ${{ steps.setup.outputs.out }}/verdicts/
+        if-no-files-found: ignore
+        include-hidden-files: true
+        retention-days: 1
 
     - name: Enforce gate
       if: ${{ !cancelled() && steps.stats.outcome == 'success' && inputs.shard == '' && inputs.project == '' && inputs.leftovers != 'true' }}

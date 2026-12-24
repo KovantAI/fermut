@@ -57,6 +57,21 @@ impl KillOrder {
         crate::cache::atomic_write(path, raw)
     }
 
+    /// Fold in another store, keeping the larger count per test. Shards start
+    /// from the same history, so summing would count it once per shard.
+    pub fn absorb(&mut self, other: KillOrder) {
+        for (file, ops) in other.0 {
+            let mine = self.0.entry(file).or_default();
+            for (op, tests) in ops {
+                let mine = mine.entry(op).or_default();
+                for (test, n) in tests {
+                    let c = mine.entry(test).or_insert(0);
+                    *c = (*c).max(n);
+                }
+            }
+        }
+    }
+
     /// Increment the kill count for `(file, operator, nodeid)`.
     pub fn record(&mut self, file: &str, operator: &str, nodeid: &str) {
         *self

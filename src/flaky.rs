@@ -73,6 +73,23 @@ impl Flaky {
     }
 }
 
+/// Union the flake records at `inputs` into `output`, keeping each test's
+/// latest sighting. Writes nothing when none of them holds any.
+pub fn merge_files<'a>(output: &Path, inputs: impl IntoIterator<Item = &'a Path>) -> Result<()> {
+    let mut all = BTreeMap::new();
+    for path in inputs {
+        for (id, at) in read(path) {
+            let t: &mut u64 = all.entry(id).or_default();
+            *t = (*t).max(at);
+        }
+    }
+    if all.is_empty() {
+        return Ok(());
+    }
+    let raw = serde_json::to_string_pretty(&all).context("serializing flaky tests")?;
+    crate::cache::atomic_write(output, raw)
+}
+
 fn read(path: &Path) -> BTreeMap<String, u64> {
     std::fs::read_to_string(path)
         .ok()

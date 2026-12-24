@@ -8,6 +8,7 @@
 source "$(dirname "$0")/lib.sh"
 
 shopt -s nullglob
+unflatten "$OUT/shards"
 reports=("$OUT"/shards/*/report.json)
 [ "${#reports[@]}" != 0 ] \
   || die "No shard reports found in artifacts named $ARTIFACT-shard-*. Run the leftovers job after the shard matrix, with the same artifact-name."

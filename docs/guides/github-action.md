@@ -159,7 +159,22 @@ Shards never gate. Each one uploads its report as
 applies the gate. It needs no checkout. `fermut merge` fails if a shard
 is missing, so a crashed shard cannot inflate the combined score.
 
-To sweep without sharding, leave `shard` empty. That run gates directly.
+Shards also share one verdict cache. Each shard uploads its verdicts as
+`fermut-report-verdicts-shard-<i>-of-<n>`, even when it fails or is
+cancelled; the merge (or trend) job folds them into one cache with
+[`fermut cache merge`](../reference/cli/cache.md) and saves it, even when
+the merge itself fails. Next run, every shard restores that pooled cache,
+so it holds each shard's mutants whatever the shard count. The merge job
+needs the shards' `cache-key-prefix`, and must run on their OS.
+
+A shard killed by the job's `timeout-minutes` uploads no report, and by
+default the jobs that `needs:` it are skipped, its verdicts with them. Give
+the merge (or trend) job `if: ${{ always() }}`: it still refuses the score
+for the missing shard, but pools what every shard reached. Better still,
+cap shards with `--max-time` (below) so they stop before the limit.
+
+To sweep without sharding, leave `shard` empty. That run gates directly
+and keeps its own cache.
 
 `merge` reads no `fermut.toml` (it needs no checkout), so an empty
 `fail-under` there fails on any survivor. Set it explicitly.
@@ -286,8 +301,8 @@ upload.
 | `config-hash` | — | Override for the entry's `config_hash`. Empty uses the one the shards agree on (their config with `--shard` ignored) |
 | `limit` | `20` | Trend rows in the job summary |
 
-`trend` also takes `working-directory`, `artifact-name`, `blocking` and
-`fermut-version`, and `projects` (see [Monorepo](#monorepo)). It outputs `score`, `scored`, `killed`, `survived`,
+`trend` also takes `working-directory`, `artifact-name`, `blocking`,
+`cache-key-prefix` and `fermut-version`, and `projects` (see [Monorepo](#monorepo)). It outputs `score`, `scored`, `killed`, `survived`,
 `errored` and `report-json` (no `report-markdown`), plus `delta`
 (points vs the previous comparable run, empty when there is
 none), `recorded`, and `history` (the history file path).
@@ -389,7 +404,8 @@ package warm, run the `warm-only` push job per package with the same
 ## Inputs
 
 Inputs shared by `KovantAI/fermut` and `sweep` (`merge` takes only
-`fail-under`, `blocking`, `artifact-name`, `projects` and `fermut-version`):
+`fail-under`, `blocking`, `artifact-name`, `projects`, `cache-key-prefix`
+and `fermut-version`):
 
 | Input | Default | Purpose |
 |---|---|---|

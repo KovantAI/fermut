@@ -14,6 +14,13 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
   re-runs only the mutants they affect. A change made while a pass is running
   cancels it and starts a new one; verdicts already reached stay cached. Saves
   that leave a file's content unchanged no longer trigger a re-run.
+- `fermut cache merge -o OUT IN...` combines result caches, say one per CI
+  shard, into one: interrupted runs' journals are folded in, entries that fail
+  `FERMUT_CACHE_KEY` verification are dropped, and the `kill-order.json` and
+  `flaky.json` beside each input are merged too.
+- A [Sharing the cache](docs/guides/shared-cache.md) guide: start PR runs from
+  `main`'s verdicts on GitLab CI, Jenkins, CircleCI, Azure Pipelines or any
+  object store, including sharded runs and runs that time out.
 - `fermut subsume --tests` reports per-test effectiveness from recorded
   kill-sets: kills, sole kills, and which tests are redundant for mutation.
   With `--coverage .coverage` it also lists tests that cover recorded code but
@@ -37,6 +44,13 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
   Code Quality reports. `--with-gha` still works and means `--ci github`.
 
 ### Changed
+- The sharded sweep action shares one verdict cache across its shards. Each
+  shard uploads its verdicts, even when it fails or is cancelled; `merge` and
+  `trend` pool them with `fermut cache merge` and save the result, and every
+  shard restores it next run. Before, each shard restored its own cache, or
+  another shard's when its own was missing, so a sharded sweep rarely hit the
+  cache and a shard-count change emptied it. `merge` and `trend` take a
+  `cache-key-prefix` input, which must match the shards'.
 - In `coverage` cache mode a cached kill is reused across source edits its
   killing test never runs, not only across test edits. A one-line edit in a
   helper used by 225 of pyjwt's tests now serves 369 kills from the cache
@@ -55,6 +69,11 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
   working logger, so these mutants always survived and nothing could kill them.
 
 ### Fixed
+- The `merge` and `trend` actions, and `sweep` with `leftovers: true`, failed
+  with "No shard reports found" when only one sweep artifact existed (a single
+  shard or project): download-artifact unpacks a lone match without its
+  artifact-name directory. Sweep artifacts now carry their name, and the
+  actions put a lone match back under it.
 - A run could hang for good with every process idle: the embedded ty filter's
   own parallel work ran on fermut's worker pool, and a waiting worker could
   pick up another mutant's type check and block on a lock it already held.

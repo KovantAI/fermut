@@ -1,5 +1,6 @@
-//! `fermut cache stats|prune|why`: inspect and trim the result cache
-//! (`.fermut/cache.json`) without running tests. Every verdict comes from
+//! `fermut cache stats|prune|why|merge`: inspect, trim and combine the result
+//! cache (`.fermut/cache.json`) without running tests. `merge` only reads and
+//! writes files; for the rest, every verdict comes from
 //! [`crate::engine::probe`], which decides each lookup as a run would, so the
 //! run-shaping flags (`--tests`, `--timeout`, `--coverage`, ...) must match
 //! the run whose cache is inspected.
@@ -10,10 +11,12 @@ use std::path::{Path, PathBuf};
 
 use anyhow::Result;
 
+use crate::cache::Cache;
 use crate::cli::build_config::build_config;
 use crate::cli::{Format, RunConfigArgs};
 use crate::config::{Config, Selection};
 use crate::engine::probe::{self, CacheProbe, Lookup};
+use crate::kill_order::KillOrder;
 
 #[derive(clap::Args, Debug)]
 pub(crate) struct CacheArgs {
@@ -42,6 +45,20 @@ enum CacheCmd {
         selector: String,
         #[command(flatten)]
         target: Target,
+    },
+    /// Combine cache files (say, one per CI shard) into one. Each input's
+    /// `cache.journal` is folded in, and with `FERMUT_CACHE_KEY` set,
+    /// entries that fail verification are dropped. A key in several inputs
+    /// keeps the last one's entry, so list them oldest first. Missing
+    /// inputs are skipped.
+    Merge {
+        /// Cache file to write. May also be an input: merging a file into
+        /// itself folds its journal.
+        #[arg(short, long)]
+        output: PathBuf,
+        /// Cache files to combine.
+        #[arg(required = true)]
+        inputs: Vec<PathBuf>,
     },
 }
 
@@ -96,7 +113,77 @@ fn run_to(args: CacheArgs, out: &mut impl Write) -> Result<()> {
             };
             why(&probe::probe(&cfg, Some(&sel))?, format, out)
         }
+        CacheCmd::Merge { output, inputs } => {
+            merge(
+                &output,
+                inputs.iter().map(|p| (p.as_path(), Cache::load_inspect(p))),
+                out,
+            )?;
+            merge_sidecars(&output, &inputs)
+        }
     }
+}
+
+/// Merge the smart-ordering history (`kill-order.json`) and flake record
+/// (`flaky.json`) found beside each input into the same files beside `output`.
+fn merge_sidecars(output: &Path, inputs: &[PathBuf]) -> Result<()> {
+    let kill_order = |p: &Path| p.with_file_name("kill-order.json");
+    let found: Vec<PathBuf> = inputs
+        .iter()
+        .map(|p| kill_order(p))
+        .filter(|p| p.exists())
+        .collect();
+    if !found.is_empty() {
+        let mut merged = KillOrder::default();
+        for p in &found {
+            merged.absorb(KillOrder::load(p));
+        }
+        merged.save(&kill_order(output))?;
+    }
+    let flaky: Vec<PathBuf> = inputs
+        .iter()
+        .map(|p| crate::flaky::path_beside(&kill_order(p)))
+        .collect();
+    crate::flaky::merge_files(
+        &crate::flaky::path_beside(&kill_order(output)),
+        flaky.iter().map(PathBuf::as_path),
+    )
+}
+
+/// Fold `inputs` (path, loaded cache) into one and write it to `output`.
+fn merge<'a>(
+    output: &Path,
+    inputs: impl Iterator<Item = (&'a Path, Cache)>,
+    out: &mut impl Write,
+) -> Result<()> {
+    let mut merged = Cache::default();
+    let mut read = 0;
+    for (path, cache) in inputs {
+        if !path.exists() && !crate::cache::journal_path(path).exists() {
+            tracing::warn!(path = %path.display(), "cache merge: input not found; skipped");
+            continue;
+        }
+        read += 1;
+        merged.absorb(cache);
+    }
+    if let Some(dir) = output.parent().filter(|d| !d.as_os_str().is_empty()) {
+        std::fs::create_dir_all(dir)?;
+    }
+    merged.save(output)?;
+    let dropped = merged.dropped_on_load();
+    writeln!(
+        out,
+        "merged {read} cache file{} into {}: {} entries{}",
+        if read == 1 { "" } else { "s" },
+        output.display(),
+        merged.len(),
+        if dropped > 0 {
+            format!(", {dropped} dropped (failed HMAC verification)")
+        } else {
+            String::new()
+        }
+    )?;
+    Ok(())
 }
 
 fn why(p: &CacheProbe, format: Format, out: &mut impl Write) -> Result<()> {
@@ -521,5 +608,174 @@ mod tests {
         let argv = ["fermut", "cache", "prune"].into_iter().chain(common);
         Cli::try_parse_from(argv).unwrap().run().unwrap();
         assert_eq!(Cache::load_with_key(&cache_path, None).len(), 0);
+    }
+
+    fn status(c: &Cache, id: &str) -> &'static str {
+        c.get(id).unwrap().outcome.status_label()
+    }
+
+    /// Shard caches combine; a key in both keeps the later input's entry;
+    /// verdicts left only in an interrupted run's journal come along; a
+    /// missing input is skipped.
+    #[test]
+    fn merge_unions_inputs_later_wins_and_folds_journals() {
+        let tmp = tempfile::tempdir().unwrap();
+        let m = mutant(tmp.path());
+        let (a, b) = (
+            tmp.path().join("a/cache.json"),
+            tmp.path().join("b/cache.json"),
+        );
+        std::fs::create_dir_all(a.parent().unwrap()).unwrap();
+        std::fs::create_dir_all(b.parent().unwrap()).unwrap();
+
+        let mut ca = Cache::default();
+        ca.insert(
+            "x".into(),
+            "h".into(),
+            "s".into(),
+            MutantOutcome::survived(m.clone()),
+        );
+        ca.insert(
+            "y".into(),
+            "h".into(),
+            "s".into(),
+            MutantOutcome::killed(m.clone()),
+        );
+        ca.save(&a).unwrap();
+        // Shard b never saved (timed out): its verdicts are journal-only.
+        let mut cb = Cache::load_with_key(&b, None);
+        cb.open_journal(&b);
+        cb.insert(
+            "x".into(),
+            "h".into(),
+            "s".into(),
+            MutantOutcome::killed(m.clone()),
+        );
+        cb.insert(
+            "z".into(),
+            "h".into(),
+            "s".into(),
+            MutantOutcome::survived(m.clone()),
+        );
+        drop(cb);
+        assert!(!b.exists());
+
+        let out_path = tmp.path().join("out/cache.json");
+        let missing = tmp.path().join("missing/cache.json");
+        let argv = [
+            "merge",
+            "-o",
+            out_path.to_str().unwrap(),
+            a.to_str().unwrap(),
+            missing.to_str().unwrap(),
+            b.to_str().unwrap(),
+        ];
+        let out = text(|o| run_to(args(&argv), o));
+        assert!(out.starts_with("merged 2 cache files into "), "{out}");
+        assert!(out.ends_with(": 3 entries\n"), "{out}");
+
+        let merged = Cache::load_with_key(&out_path, None);
+        assert_eq!(merged.len(), 3);
+        assert_eq!(status(&merged, "x"), "killed");
+        assert_eq!(status(&merged, "y"), "killed");
+        assert_eq!(status(&merged, "z"), "survived");
+        assert!(!crate::cache::journal_path(&out_path).exists());
+    }
+
+    /// Kill-order counts keep the larger per test (shards share a base);
+    /// flake records union with the latest sighting; nothing is written
+    /// beside the output when no input has a sidecar.
+    #[test]
+    fn merge_combines_kill_order_and_flaky_beside_inputs() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (a, b) = (tmp.path().join("a"), tmp.path().join("b"));
+        std::fs::create_dir_all(&a).unwrap();
+        std::fs::create_dir_all(&b).unwrap();
+        std::fs::write(
+            a.join("kill-order.json"),
+            r#"{"f.py":{"op":{"t1":3,"t2":1}}}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            b.join("kill-order.json"),
+            r#"{"f.py":{"op":{"t1":2,"t3":5}},"g.py":{"op":{"t4":1}}}"#,
+        )
+        .unwrap();
+        std::fs::write(a.join("flaky.json"), r#"{"t1":10,"t2":30}"#).unwrap();
+        std::fs::write(b.join("flaky.json"), r#"{"t1":20}"#).unwrap();
+
+        let out = tmp.path().join("out");
+        let inputs = [a.join("cache.json"), b.join("cache.json")];
+        merge_sidecars(&out.join("cache.json"), &inputs).unwrap();
+        let ko: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(out.join("kill-order.json")).unwrap())
+                .unwrap();
+        assert_eq!(
+            ko,
+            serde_json::json!({"f.py":{"op":{"t1":3,"t2":1,"t3":5}},"g.py":{"op":{"t4":1}}})
+        );
+        let flaky: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(out.join("flaky.json")).unwrap())
+                .unwrap();
+        assert_eq!(flaky, serde_json::json!({"t1":20,"t2":30}));
+
+        let bare = tmp.path().join("bare");
+        merge_sidecars(
+            &bare.join("cache.json"),
+            &[tmp.path().join("none/cache.json")],
+        )
+        .unwrap();
+        assert!(!bare.exists());
+    }
+
+    /// Merging a file into itself folds its journal and empties it.
+    #[test]
+    fn merge_into_itself_folds_the_journal() {
+        let tmp = tempfile::tempdir().unwrap();
+        let m = mutant(tmp.path());
+        let path = tmp.path().join("cache.json");
+        let mut c = Cache::load_with_key(&path, None);
+        c.open_journal(&path);
+        c.insert("x".into(), "h".into(), "s".into(), MutantOutcome::killed(m));
+        drop(c);
+
+        let loaded = Cache::load_with_key(&path, None);
+        text(|o| merge(&path, std::iter::once((path.as_path(), loaded)), o));
+        assert!(!crate::cache::journal_path(&path).exists());
+        assert_eq!(Cache::load_with_key(&path, None).len(), 1);
+    }
+
+    /// With a key, a tampered entry is dropped and counted; signed ones keep
+    /// their MAC and verify in the output.
+    #[test]
+    fn merge_drops_tampered_entries_and_keeps_macs() {
+        let key = b"merge-key".to_vec();
+        let tmp = tempfile::tempdir().unwrap();
+        let m = mutant(tmp.path());
+        let path = tmp.path().join("in.json");
+        let mut c = Cache::load_with_key(&path, Some(key.clone()));
+        c.insert(
+            "x".into(),
+            "h".into(),
+            "s".into(),
+            MutantOutcome::survived(m.clone()),
+        );
+        c.insert("y".into(), "h".into(), "s".into(), MutantOutcome::killed(m));
+        c.save(&path).unwrap();
+        let raw = std::fs::read_to_string(&path).unwrap();
+        let tampered = raw.replace("\"status\": \"survived\"", "\"status\": \"killed\"");
+        assert_ne!(raw, tampered);
+        std::fs::write(&path, tampered).unwrap();
+
+        let out_path = tmp.path().join("out.json");
+        let loaded = Cache::load_with_key(&path, Some(key.clone()));
+        let out = text(|o| merge(&out_path, std::iter::once((path.as_path(), loaded)), o));
+        assert!(
+            out.ends_with(": 1 entries, 1 dropped (failed HMAC verification)\n"),
+            "{out}"
+        );
+        let merged = Cache::load_with_key(&out_path, Some(key));
+        assert_eq!(merged.dropped_on_load(), 0);
+        assert_eq!(status(&merged, "y"), "killed");
     }
 }

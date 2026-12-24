@@ -14,6 +14,7 @@
 source "$(dirname "$0")/lib.sh"
 
 shopt -s nullglob
+unflatten "$OUT/shards"
 reports=("$OUT"/shards/*/report.json)
 if [ "${#reports[@]}" = 0 ]; then
   if [ -n "${PROJECTS:-}" ]; then

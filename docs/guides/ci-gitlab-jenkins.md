@@ -120,7 +120,9 @@ fermut:
   step is skipped and the report stays an artifact. Each pipeline adds a
   new note; it doesn't edit the previous one.
 - **The cache** is keyed per branch with a fallback to the default
-  branch, so an MR starts from `main`'s verdicts. To sign the cache, set
+  branch, so an MR starts from `main`'s verdicts. For runners that don't
+  share caches, and for sharded sweeps, see
+  [Sharing the cache](shared-cache.md#gitlab-ci). To sign the cache, set
   [`FERMUT_CACHE_KEY`](../reference/environment-variables.md) as a masked
   CI/CD variable.
 - **Onboarding:** start with `allow_failure: true` on the job, then remove
@@ -245,9 +247,8 @@ pipeline {
 - **Reports:** `--junit` feeds the JUnit plugin, so survivors show as
   failed test cases; `report.md` is archived for people. Posting it to the
   PR is up to your SCM plugin.
-- **Caching:** Jenkins agents are often ephemeral. To reuse verdicts across
-  builds, persist `.fermut/` the way you persist other build caches (a
-  shared workspace, or stash/copy it to object storage between builds).
+- **Caching:** Jenkins agents are often ephemeral. To start PR builds from
+  `main`'s verdicts, see [Sharing the cache](shared-cache.md#jenkins).
   An uncached run is still correct, just slower.
 
 ## Where next

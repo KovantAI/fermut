@@ -766,6 +766,22 @@ fn project_uses_hypothesis(base: &Path) -> bool {
     false
 }
 
+#[derive(clap::Args, Debug)]
+pub(crate) struct DoctorArgs {
+    /// Where to start the project-root walk. Defaults to cwd.
+    #[arg(default_value = ".")]
+    pub(crate) path: std::path::PathBuf,
+
+    /// Treat warnings as failures (exit non-zero on any warn).
+    #[arg(long)]
+    pub(crate) strict: bool,
+
+    /// `json`: the checks as one JSON object (as the MCP `fermut_doctor`
+    /// tool returns them). Exit code as for `human`.
+    #[arg(long, value_enum, default_value = "human")]
+    pub(crate) format: crate::cli::Format,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1234,20 +1250,4 @@ mod tests {
         std::fs::write(tmp.path().join("uv.lock"), "name = \"hypothesis\"\n").unwrap();
         assert!(project_uses_hypothesis(tmp.path()));
     }
-}
-
-#[derive(clap::Args, Debug)]
-pub(crate) struct DoctorArgs {
-    /// Where to start the project-root walk. Defaults to cwd.
-    #[arg(default_value = ".")]
-    pub(crate) path: std::path::PathBuf,
-
-    /// Treat warnings as failures (exit non-zero on any warn).
-    #[arg(long)]
-    pub(crate) strict: bool,
-
-    /// `json`: the checks as one JSON object (as the MCP `fermut_doctor`
-    /// tool returns them). Exit code as for `human`.
-    #[arg(long, value_enum, default_value = "human")]
-    pub(crate) format: crate::cli::Format,
 }

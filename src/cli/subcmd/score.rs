@@ -319,6 +319,40 @@ fn print_human(r: &ScoreReport) {
     }
 }
 
+#[derive(clap::Args, Debug)]
+pub(crate) struct ScoreArgs {
+    /// Where to start the project-root walk. Defaults to cwd.
+    #[arg(default_value = ".")]
+    pub(crate) path: std::path::PathBuf,
+
+    /// Custom path to the history log. Defaults to `.fermut/history.jsonl`
+    /// under the project root (nearest ancestor of `<path>` with
+    /// a project marker such as `pyproject.toml`, `setup.py` or `.git`).
+    #[arg(long)]
+    pub(crate) history_path: Option<std::path::PathBuf>,
+
+    /// Compare against the entry this many branch-comparable runs back.
+    /// `1` (default) is the immediately prior run.
+    #[arg(long, default_value_t = 1, value_name = "N")]
+    pub(crate) baseline: usize,
+
+    /// Restrict current/baseline selection to this git branch. Pin to
+    /// `main` in CI where the cache restores main-branch history into a
+    /// PR build.
+    #[arg(long)]
+    pub(crate) branch: Option<String>,
+
+    /// Exit non-zero if the score dropped more than this many points vs
+    /// the baseline. Agent rollback / CI gate.
+    #[arg(long, value_name = "PTS")]
+    pub(crate) fail_on_regression: Option<f64>,
+
+    /// Output format. `json` (default) emits the reward signal for
+    /// machine consumers; `human` prints a short summary.
+    #[arg(long, value_enum, default_value_t = crate::cli::Format::Json)]
+    pub(crate) format: crate::cli::Format,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -654,38 +688,4 @@ mod tests {
         let (_d4, scoreless) = write_history(&[empty]);
         assert!(score(human(scoreless)).is_ok());
     }
-}
-
-#[derive(clap::Args, Debug)]
-pub(crate) struct ScoreArgs {
-    /// Where to start the project-root walk. Defaults to cwd.
-    #[arg(default_value = ".")]
-    pub(crate) path: std::path::PathBuf,
-
-    /// Custom path to the history log. Defaults to `.fermut/history.jsonl`
-    /// under the project root (nearest ancestor of `<path>` with
-    /// a project marker such as `pyproject.toml`, `setup.py` or `.git`).
-    #[arg(long)]
-    pub(crate) history_path: Option<std::path::PathBuf>,
-
-    /// Compare against the entry this many branch-comparable runs back.
-    /// `1` (default) is the immediately prior run.
-    #[arg(long, default_value_t = 1, value_name = "N")]
-    pub(crate) baseline: usize,
-
-    /// Restrict current/baseline selection to this git branch. Pin to
-    /// `main` in CI where the cache restores main-branch history into a
-    /// PR build.
-    #[arg(long)]
-    pub(crate) branch: Option<String>,
-
-    /// Exit non-zero if the score dropped more than this many points vs
-    /// the baseline. Agent rollback / CI gate.
-    #[arg(long, value_name = "PTS")]
-    pub(crate) fail_on_regression: Option<f64>,
-
-    /// Output format. `json` (default) emits the reward signal for
-    /// machine consumers; `human` prints a short summary.
-    #[arg(long, value_enum, default_value_t = crate::cli::Format::Json)]
-    pub(crate) format: crate::cli::Format,
 }

@@ -1,10 +1,18 @@
-//! Watch loop. After an initial run, re-runs the full mutation suite each
-//! time a `.py` file changes anywhere under the source root. Debounces rapid
-//! event bursts (saves, formatter on-save, batched git operations).
+//! Watch loop. Re-runs the mutation suite each time a `.py` file changes
+//! under the source root or the tests dir. Debounces rapid event bursts
+//! (saves, formatter on-save, batched git operations).
+//!
+//! Each re-run rebuilds the config, so an auto-managed `.coverage` is
+//! refreshed for the tests that changed; the verdict cache then re-runs only
+//! the mutants whose source or selected tests moved. A change that lands
+//! while a run is in flight cancels it and starts over.
 //!
 //! Exit with Ctrl+C.
 
-use std::path::Path;
+use std::collections::HashMap;
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
@@ -18,62 +26,197 @@ use crate::history::{self, HistoryEntry};
 use crate::report::Report;
 
 const DEBOUNCE: Duration = Duration::from_millis(500);
+/// How often a running pass checks for a change that makes it stale.
+const POLL: Duration = Duration::from_millis(100);
+
+type Events = Receiver<notify::Result<notify::Event>>;
+
+/// The watcher's events, filtered down to real content changes.
+///
+/// FSEvents (macOS) re-reports a file as modified when its content didn't
+/// change — seen: a test file, over and over while pytest runs it — which
+/// would cancel and restart every pass forever. So an event only counts
+/// when a `.py` file's content differs from the last time it was seen.
+// ponytail: no snapshot at start, so a file's first event always counts;
+// at most one spurious pass per file.
+struct Changes {
+    rx: Events,
+    seen: HashMap<PathBuf, Option<u64>>,
+}
+
+impl Changes {
+    fn new(rx: Events) -> Self {
+        Self {
+            rx,
+            seen: HashMap::new(),
+        }
+    }
+
+    /// Whether `event` changed a watched `.py` file (recording what it saw).
+    fn is_change(&mut self, event: &notify::Event) -> bool {
+        if !is_interesting(event) {
+            return false;
+        }
+        let mut changed = false;
+        for p in event.paths.iter().filter(|p| is_python_path(p)) {
+            let now = std::fs::read(p).ok().map(|bytes| {
+                let mut h = DefaultHasher::new();
+                bytes.hash(&mut h);
+                h.finish()
+            });
+            changed |= self.seen.insert(p.clone(), now) != Some(now);
+        }
+        changed
+    }
+
+    /// The next event within `timeout`: `Ok(true)` when it is a change.
+    fn poll(&mut self, timeout: Duration) -> Result<bool, RecvTimeoutError> {
+        match self.rx.recv_timeout(timeout)? {
+            Ok(e) => Ok(self.is_change(&e)),
+            Err(e) => {
+                tracing::warn!(error = %e, "watcher event error");
+                Ok(false)
+            }
+        }
+    }
+
+    /// Block until a change arrives.
+    fn wait(&mut self) -> Result<()> {
+        loop {
+            match self.poll(Duration::MAX) {
+                Ok(true) => return Ok(()),
+                Ok(false) | Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => anyhow::bail!("watcher channel closed"),
+            }
+        }
+    }
+
+    /// Swallow the rest of a burst (still recording what changed).
+    fn drain_debounce(&mut self) {
+        let deadline = Instant::now() + DEBOUNCE;
+        while let Some(remaining) = deadline.checked_duration_since(Instant::now()) {
+            if remaining.is_zero() || self.poll(remaining).is_err() {
+                break;
+            }
+        }
+    }
+}
 
 /// Run once, then loop forever re-running on `.py` changes.
 ///
-/// The callback receives the `Report` plus a snapshot of the history
-/// file taken *before* this iteration's `engine::run` — that snapshot
-/// is the trend block's "every earlier run" window, and capturing it
-/// per-tick keeps watch mode honest if an external writer (a CI shard,
-/// another developer) appended between ticks.
-pub fn watch_loop<F>(cfg: &Config, on_report: F) -> Result<()>
+/// `rebuild` makes the config for each re-run (so coverage refreshes after
+/// test edits). The callback receives the `Report` plus a snapshot of the
+/// history file taken *before* that pass's `engine::run` — the trend block's
+/// "every earlier run" window, captured per pass in case an external writer
+/// appended in between.
+pub fn watch_loop<B, F>(cfg: &Config, rebuild: B, on_report: F) -> Result<()>
 where
+    B: Fn() -> Result<Config>,
     F: Fn(&Report, &[HistoryEntry]) -> Result<()>,
 {
-    let prior = load_prior(cfg);
-    let (initial, _entry) = engine::run(cfg)?;
-    on_report(&initial, &prior)?;
-
     let (tx, rx) = channel();
     let mut watcher = recommended_watcher(move |res| {
         let _ = tx.send(res);
     })
     .context("creating file watcher")?;
-    watcher
-        .watch(&cfg.source_root, RecursiveMode::Recursive)
-        .with_context(|| format!("watching {}", cfg.source_root.display()))?;
-
-    info!(path = %cfg.source_root.display(), "watching for .py changes");
-    eprintln!("watching {} — Ctrl+C to exit", cfg.source_root.display());
-
-    pump(cfg, &rx, on_report)
+    // Watch before the first run, so an edit made during it isn't lost.
+    for root in watch_roots(cfg) {
+        watcher
+            .watch(&root, RecursiveMode::Recursive)
+            .with_context(|| format!("watching {}", root.display()))?;
+        info!(path = %root.display(), "watching for .py changes");
+        eprintln!("watching {} — Ctrl+C to exit", root.display());
+    }
+    serve(cfg, Changes::new(rx), &rebuild, on_report)
 }
 
-/// Re-run on each interesting event until the channel closes.
-fn pump<F>(cfg: &Config, rx: &Receiver<notify::Result<notify::Event>>, on_report: F) -> Result<()>
+/// The first pass, then `pump`. The first pass fails loudly: a broken setup
+/// must not loop forever.
+fn serve<B, F>(cfg: &Config, mut changes: Changes, rebuild: &B, on_report: F) -> Result<()>
 where
+    B: Fn() -> Result<Config>,
+    F: Fn(&Report, &[HistoryEntry]) -> Result<()>,
+{
+    let prior = load_prior(cfg);
+    let stale = match run_until_change(cfg, &mut changes)? {
+        Some(report) => {
+            on_report(&report, &prior)?;
+            false
+        }
+        None => true,
+    };
+    pump(rebuild, &mut changes, on_report, stale)
+}
+
+/// The source root plus the tests dir, unless the source root holds it.
+fn watch_roots(cfg: &Config) -> Vec<PathBuf> {
+    let tests = cfg
+        .tests
+        .clone()
+        .unwrap_or_else(|| crate::config::default_tests_dir(&cfg.source_root));
+    let mut roots = vec![cfg.source_root.clone()];
+    if tests.is_dir() && !tests.starts_with(&cfg.source_root) {
+        roots.push(tests);
+    }
+    roots
+}
+
+/// Re-run after each change until the channel closes. `stale`: the previous
+/// pass was cancelled by a change, so re-run without waiting.
+fn pump<B, F>(rebuild: &B, changes: &mut Changes, on_report: F, mut stale: bool) -> Result<()>
+where
+    B: Fn() -> Result<Config>,
     F: Fn(&Report, &[HistoryEntry]) -> Result<()>,
 {
     loop {
-        let event = rx.recv().context("watcher channel closed")?;
-        let event = match event {
-            Ok(e) => e,
+        if !stale {
+            changes.wait()?;
+        }
+        changes.drain_debounce();
+        eprintln!("change detected — re-running");
+        stale = false;
+        let cfg = match rebuild() {
+            Ok(c) => c,
             Err(e) => {
-                tracing::warn!(error = %e, "watcher event error");
+                tracing::warn!(error = %format!("{e:#}"), "re-run failed");
                 continue;
             }
         };
-        if !is_interesting(&event) {
-            continue;
-        }
-        drain_debounce(rx);
-
-        eprintln!("change detected — re-running");
-        let prior = load_prior(cfg);
-        if let Err(e) = engine::run(cfg).and_then(|(report, _)| on_report(&report, &prior)) {
-            tracing::warn!(error = %e, "re-run failed");
+        let prior = load_prior(&cfg);
+        match run_until_change(&cfg, changes) {
+            Ok(Some(report)) => {
+                if let Err(e) = on_report(&report, &prior) {
+                    tracing::warn!(error = %e, "re-run failed");
+                }
+            }
+            Ok(None) => stale = true,
+            Err(e) => tracing::warn!(error = %format!("{e:#}"), "re-run failed"),
         }
     }
+}
+
+/// Run `cfg` on a worker thread while watching for changes. `Ok(None)`: a
+/// change arrived mid-run, so the run was cancelled (its finished verdicts
+/// stay cached) and its result is stale.
+fn run_until_change(cfg: &Config, changes: &mut Changes) -> Result<Option<Report>> {
+    let cancel = AtomicBool::new(false);
+    std::thread::scope(|s| {
+        let run = s.spawn(|| engine::run_cancellable(cfg, Some(&cancel)));
+        while !run.is_finished() {
+            match changes.poll(POLL) {
+                Ok(true) => cancel.store(true, Ordering::Relaxed),
+                Ok(false) | Err(RecvTimeoutError::Timeout) => {}
+                // No more events can come: let the run finish undisturbed.
+                Err(RecvTimeoutError::Disconnected) => break,
+            }
+        }
+        let res = run.join().unwrap_or_else(|p| std::panic::resume_unwind(p));
+        if cancel.load(Ordering::Relaxed) {
+            eprintln!("changed during the run — restarting");
+            return Ok(None);
+        }
+        res.map(|(report, _)| Some(report))
+    })
 }
 
 fn load_prior(cfg: &Config) -> Vec<HistoryEntry> {
@@ -103,21 +246,6 @@ fn is_python_path(p: &Path) -> bool {
 fn path_contains_segment(p: &Path, needle: &str) -> bool {
     p.components()
         .any(|c| c.as_os_str().to_string_lossy() == needle)
-}
-
-fn drain_debounce(rx: &Receiver<notify::Result<notify::Event>>) {
-    let deadline = Instant::now() + DEBOUNCE;
-    loop {
-        let remaining = deadline.saturating_duration_since(Instant::now());
-        if remaining.is_zero() {
-            break;
-        }
-        match rx.recv_timeout(remaining) {
-            Ok(_) => continue,
-            Err(RecvTimeoutError::Timeout) => break,
-            Err(RecvTimeoutError::Disconnected) => break,
-        }
-    }
 }
 
 #[cfg(test)]
@@ -203,8 +331,25 @@ mod tests {
             .unwrap();
         drop(tx);
         let start = Instant::now();
-        drain_debounce(&rx);
+        Changes::new(rx).drain_debounce();
         assert!(start.elapsed() < DEBOUNCE, "must not block for full window");
+    }
+
+    #[test]
+    fn only_content_changes_count() {
+        // FSEvents re-reports unchanged files; same bytes must not re-run.
+        let tmp = tempfile::tempdir().unwrap();
+        let f = tmp.path().join("m.py");
+        std::fs::write(&f, "x = 1\n").unwrap();
+        let ev = event(EventKind::Modify(ModifyKind::Any), &[f.to_str().unwrap()]);
+        let mut changes = Changes::new(channel().1);
+        assert!(changes.is_change(&ev), "first sighting counts");
+        assert!(!changes.is_change(&ev), "same content again");
+        std::fs::write(&f, "x = 2\n").unwrap();
+        assert!(changes.is_change(&ev), "new content");
+        std::fs::remove_file(&f).unwrap();
+        assert!(changes.is_change(&ev), "deleted");
+        assert!(!changes.is_change(&ev), "still deleted");
     }
 
     fn tiny_project(root: &Path) {
@@ -255,60 +400,80 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         tiny_project(tmp.path());
         let cfg = config(tmp.path(), Some(tmp.path().join("no-such-python")), true);
-        let called = std::cell::Cell::new(false);
-        let res = watch_loop(&cfg, |_, _| {
-            called.set(true);
-            Ok(())
-        });
-        assert!(res.is_err());
-        assert!(!called.get());
+        // FSEvents (macOS) can replay the files `tiny_project` just wrote,
+        // cancelling the pass; `pump` then rebuilds. Panic there to get out
+        // of the endless loop. Either way the handler never runs.
+        let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            watch_loop(&cfg, || panic!("replayed"), |_, _| unreachable!())
+        }));
+        match res {
+            Ok(r) => assert!(r.is_err()),
+            Err(p) => assert_eq!(p.downcast_ref::<&str>(), Some(&"replayed")),
+        }
     }
 
     #[test]
-    fn watch_loop_reports_initial_run_then_fails_if_root_vanishes() {
-        // The initial report is delivered with the pre-run history snapshot;
-        // if the source root is gone by the time the watcher attaches, the
-        // loop returns an error rather than spinning on a dead watch.
-        let out = std::process::Command::new("python3")
-            .args(["-c", "import sys, pytest; print(sys.executable)"])
-            .stderr(std::process::Stdio::null())
-            .output();
-        let Some(py) = out
-            .ok()
-            .filter(|o| o.status.success())
-            .map(|o| PathBuf::from(String::from_utf8_lossy(&o.stdout).trim()))
-        else {
-            eprintln!("skipping: python3 with pytest not available");
-            return;
-        };
+    fn watch_loop_fails_when_source_root_is_missing() {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path().join("proj");
         std::fs::create_dir(&root).unwrap();
         tiny_project(&root);
-        let cfg = config(&root, Some(py), true);
-        let calls = std::cell::Cell::new(0);
-        let res = watch_loop(&cfg, |report, prior| {
-            calls.set(calls.get() + 1);
-            assert!(!report.outcomes.is_empty());
-            assert!(prior.is_empty(), "history disabled → empty snapshot");
-            std::fs::remove_dir_all(&cfg.source_root).unwrap();
-            Ok(())
-        });
-        assert_eq!(calls.get(), 1);
-        let err = format!("{:#}", res.unwrap_err());
-        assert!(err.contains("watching"), "got: {err}");
+        let cfg = config(&root, None, true);
+        std::fs::remove_dir_all(&root).unwrap();
+        let err = watch_loop(&cfg, || unreachable!(), |_, _| unreachable!()).unwrap_err();
+        assert!(format!("{err:#}").contains("watching"), "got: {err:#}");
+    }
+
+    #[test]
+    fn watch_roots_add_tests_dir_only_outside_source_root() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        tiny_project(root);
+        std::fs::create_dir(root.join("src")).unwrap();
+        // Source root `src/`, tests at `tests/`: both watched.
+        let mut cfg = config(root, None, true);
+        cfg.source_root = root.join("src");
+        assert_eq!(
+            watch_roots(&cfg),
+            vec![root.join("src"), root.join("tests")]
+        );
+        // Source root is the project: `tests/` is already under it.
+        cfg.source_root = root.to_path_buf();
+        assert_eq!(watch_roots(&cfg), vec![root.to_path_buf()]);
+    }
+
+    #[test]
+    #[ignore = "requires pytest on PATH"]
+    fn change_during_run_cancels_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        tiny_project(tmp.path());
+        let cfg = config(tmp.path(), None, true);
+        // The change is already queued: the first poll sees it while the
+        // baseline is still running, so the run must come back cancelled.
+        let (tx, rx) = channel();
+        tx.send(Ok(event(EventKind::Modify(ModifyKind::Any), &["calc.py"])))
+            .unwrap();
+        let mut changes = Changes::new(rx);
+        assert!(run_until_change(&cfg, &mut changes).unwrap().is_none());
+        // Uninteresting events don't cancel: the report comes back.
+        tx.send(Ok(event(EventKind::Modify(ModifyKind::Any), &["a.txt"])))
+            .unwrap();
+        let report = run_until_change(&cfg, &mut changes)
+            .unwrap()
+            .expect("not cancelled");
+        assert!(!report.outcomes.is_empty());
     }
 
     /// Queue: a watcher error, an uninteresting event, then a `.py` change;
     /// the sender is dropped so `pump` exits after one re-run.
-    fn one_change() -> Receiver<notify::Result<notify::Event>> {
+    fn one_change() -> Changes {
         let (tx, rx) = channel();
         tx.send(Err(notify::Error::generic("boom"))).unwrap();
         tx.send(Ok(event(EventKind::Modify(ModifyKind::Any), &["a.txt"])))
             .unwrap();
         tx.send(Ok(event(EventKind::Modify(ModifyKind::Any), &["a.py"])))
             .unwrap();
-        rx
+        Changes::new(rx)
     }
 
     #[test]
@@ -317,7 +482,25 @@ mod tests {
         tiny_project(tmp.path());
         let cfg = config(tmp.path(), Some(tmp.path().join("no-such-python")), true);
         // A failed run must not reach the handler.
-        let err = pump(&cfg, &one_change(), |_, _| unreachable!()).unwrap_err();
+        let rebuild = || Ok(cfg.clone());
+        let err = pump(&rebuild, &mut one_change(), |_, _| unreachable!(), false).unwrap_err();
+        assert!(
+            err.to_string().contains("watcher channel closed"),
+            "got: {err}"
+        );
+    }
+
+    #[test]
+    fn pump_survives_failed_rebuild() {
+        // A config that no longer builds (bad edit to fermut.toml) warns and
+        // waits for the next change instead of ending the watch.
+        let err = pump(
+            &|| anyhow::bail!("bad config"),
+            &mut one_change(),
+            |_, _| unreachable!(),
+            false,
+        )
+        .unwrap_err();
         assert!(
             err.to_string().contains("watcher channel closed"),
             "got: {err}"
@@ -331,11 +514,17 @@ mod tests {
         tiny_project(tmp.path());
         let cfg = config(tmp.path(), None, true);
         let calls = std::cell::Cell::new(0);
-        let err = pump(&cfg, &one_change(), |report, _| {
-            calls.set(calls.get() + 1);
-            assert!(!report.outcomes.is_empty());
-            anyhow::bail!("handler failed")
-        })
+        let rebuild = || Ok(cfg.clone());
+        let err = pump(
+            &rebuild,
+            &mut one_change(),
+            |report, _| {
+                calls.set(calls.get() + 1);
+                assert!(!report.outcomes.is_empty());
+                anyhow::bail!("handler failed")
+            },
+            false,
+        )
         .unwrap_err();
         assert_eq!(calls.get(), 1, "exactly one re-run for one .py change");
         assert!(
@@ -345,10 +534,36 @@ mod tests {
     }
 
     #[test]
+    fn serve_reruns_at_once_when_first_pass_is_cancelled() {
+        // A change queued before the first pass cancels it; `serve` must then
+        // re-run without waiting for another change. The rebuild fails, so
+        // `pump` waits, finds the channel closed and returns.
+        let tmp = tempfile::tempdir().unwrap();
+        tiny_project(tmp.path());
+        let cfg = config(tmp.path(), Some(tmp.path().join("no-such-python")), true);
+        let (tx, rx) = channel();
+        tx.send(Ok(event(EventKind::Modify(ModifyKind::Any), &["a.py"])))
+            .unwrap();
+        drop(tx);
+        let rebuilds = std::cell::Cell::new(0);
+        let rebuild = || {
+            rebuilds.set(rebuilds.get() + 1);
+            anyhow::bail!("bad config")
+        };
+        let err = serve(&cfg, Changes::new(rx), &rebuild, |_, _| unreachable!()).unwrap_err();
+        assert!(
+            err.to_string().contains("watcher channel closed"),
+            "got: {err}"
+        );
+        assert_eq!(rebuilds.get(), 1, "re-ran once without a new change");
+    }
+
+    #[test]
     #[ignore = "requires pytest on PATH"]
-    fn watch_loop_propagates_initial_report_error() {
-        // The initial run's handler error aborts before the (endless) watch
-        // loop starts, so this exercises setup without a file watcher.
+    fn serve_reports_first_pass_then_waits_for_a_change() {
+        // The first pass reaches the handler, then `pump` waits for a change.
+        // A closed channel instead of a real watcher (so the wait ends):
+        // FSEvents can replay the files written just above and cancel the pass.
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path();
         std::fs::write(root.join("pyproject.toml"), "[project]\nname = \"w\"\n").unwrap();
@@ -368,12 +583,50 @@ mod tests {
         let cfg =
             crate::cli::build_config::build_config(root.join("src"), Default::default()).unwrap();
         let seen = std::cell::Cell::new(0usize);
-        let err = watch_loop(&cfg, |report: &Report, _prior: &[HistoryEntry]| {
-            seen.set(report.outcomes.len());
-            anyhow::bail!("stop after initial run")
-        })
+        // Bound and dropped: a `channel().1` temporary would keep the sender
+        // alive for the whole statement, and `pump` would wait forever.
+        let (tx, rx) = channel();
+        drop(tx);
+        let err = serve(
+            &cfg,
+            Changes::new(rx),
+            &|| unreachable!(),
+            |report: &Report, _prior: &[HistoryEntry]| {
+                seen.set(report.outcomes.len());
+                Ok(())
+            },
+        )
         .unwrap_err();
-        assert!(err.to_string().contains("stop after initial run"));
+        assert!(
+            err.to_string().contains("watcher channel closed"),
+            "got: {err}"
+        );
         assert!(seen.get() > 0, "initial run produced outcomes");
+    }
+
+    #[test]
+    #[ignore = "requires pytest on PATH"]
+    fn pump_reruns_at_once_when_a_pass_is_cancelled() {
+        // The first rebuild queues a change and drops the sender, so that
+        // pass is cancelled; `pump` must re-run without waiting. The second
+        // rebuild fails, so `pump` waits, finds the channel closed and returns.
+        let tmp = tempfile::tempdir().unwrap();
+        tiny_project(tmp.path());
+        let cfg = config(tmp.path(), None, true);
+        let (tx, rx) = channel();
+        let tx = std::cell::RefCell::new(Some(tx));
+        let rebuilds = std::cell::Cell::new(0);
+        let rebuild = || {
+            rebuilds.set(rebuilds.get() + 1);
+            let tx = tx.borrow_mut().take().context("second rebuild")?;
+            tx.send(Ok(event(EventKind::Modify(ModifyKind::Any), &["a.py"])))?;
+            Ok(cfg.clone())
+        };
+        let err = pump(&rebuild, &mut Changes::new(rx), |_, _| unreachable!(), true).unwrap_err();
+        assert!(
+            err.to_string().contains("watcher channel closed"),
+            "got: {err}"
+        );
+        assert_eq!(rebuilds.get(), 2);
     }
 }

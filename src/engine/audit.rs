@@ -483,6 +483,7 @@ mod tests {
         let empty_maps = HashMap::new();
         let empty_sources = HashMap::new();
         let ctx = EvalCtx {
+            cancel: None,
             cfg,
             filters,
             runner,
@@ -705,6 +706,7 @@ mod tests {
                 ..CacheStats::default()
             };
             let ctx = EvalCtx {
+                cancel: None,
                 cfg: &cfg,
                 filters: &[],
                 runner: &PanicRunner,

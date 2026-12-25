@@ -10,7 +10,7 @@ plus `fermut list` as the cheap dry-run companion.
 ## The dev-loop one-liner
 
 ```sh
-fermut run src/ --tests tests/ --coverage .coverage --diff-only main --watch
+fermut coverage && fermut run src/ --tests tests/ --diff-only main --watch
 ```
 
 What each flag does:
@@ -20,14 +20,19 @@ What each flag does:
   branch. Massive scope reduction; most branches mutate a handful
   of lines instead of thousands.
 - **`--watch`** — re-runs on every `.py` change under the source root
-  (`src/` here) until Ctrl+C. Test files outside it aren't watched, so
-  after editing a test, save a source file or restart the command to
-  re-run. Pair with your editor's save-on-blur for continuous feedback.
-- **`--coverage .coverage`** — keeps per-mutant test selection
-  on. Same database [First steps step 2](../getting-started/first-steps.md#2-get-an-honest-baseline)
-  generates via `fermut coverage`. Per-mutant cost stays low. If the
-  `.coverage` sits at the project root, fermut auto-discovers it and
-  you can drop the flag; pass it explicitly to be unambiguous.
+  (`src/` here) and the tests dir until Ctrl+C. Each pass refreshes
+  the coverage for the tests you changed, and the verdict cache
+  re-runs only the mutants whose code or covering tests moved. A save
+  that lands while a pass is running cancels it and starts over;
+  verdicts it already reached stay cached. Pair with your editor's
+  save-on-blur for continuous feedback.
+- **`fermut coverage`** — builds the `.coverage` database at the
+  project root that keeps per-mutant test selection on (same as
+  [First steps step 2](../getting-started/first-steps.md#2-get-an-honest-baseline)).
+  `fermut run` finds it on its own and refreshes it when tests or
+  sources change. Passing `--coverage <path>` makes the database
+  yours: fermut then warns when it goes stale instead of refreshing
+  it, so leave the flag off with `--watch`.
 
 Together: feedback in seconds on whether the test you just wrote
 actually kills the mutant you intended.

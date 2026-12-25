@@ -310,11 +310,11 @@ Once you can read survivors, the next thing to optimize is cycle
 time. The dev-loop one-liner:
 
 ```sh
-fermut run src/ --tests tests/ --coverage .coverage --diff-only main --watch
+fermut coverage && fermut run src/ --tests tests/ --diff-only main --watch
 ```
 
 `--diff-only main` scopes mutation to your branch's changes;
-`--watch` re-runs on every save. Full walkthrough including
+`--watch` re-runs on every save to a source or test file. Full walkthrough including
 coverage regeneration, `fermut list` dry-runs, and "when the loop
 is still too slow" levers lives in
 **[Tightening the inner loop](../guides/inner-loop.md)**.

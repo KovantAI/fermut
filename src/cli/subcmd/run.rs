@@ -51,8 +51,9 @@ pub(crate) struct RunArgs {
     #[arg(long)]
     pub(crate) annotate: bool,
 
-    /// Watch the source root and re-run on every `.py` change. Loops
-    /// until interrupted with Ctrl+C.
+    /// Watch the source root and the tests dir; re-run on every `.py`
+    /// change, cancelling a pass a newer change made stale. Loops until
+    /// interrupted with Ctrl+C.
     #[arg(long)]
     pub(crate) watch: bool,
 
@@ -223,6 +224,18 @@ impl From<RunArgs> for RunOpts {
     }
 }
 
+/// A `--watch` pass's config: rebuilt so coverage refreshes after edits, but
+/// testing the same mutants as the first pass.
+fn rebuild(
+    path: &Option<PathBuf>,
+    args: &RunConfigArgs,
+    select: &Option<Selection>,
+) -> Result<Config> {
+    let mut c = build_config(path.clone(), args.clone())?;
+    c.select.clone_from(select);
+    Ok(c)
+}
+
 pub fn run(opts: RunOpts) -> Result<()> {
     let RunOpts {
         path,
@@ -240,6 +253,8 @@ pub fn run(opts: RunOpts) -> Result<()> {
         repeat,
         keep_mirror,
     } = opts;
+    // `--watch` rebuilds the config per pass, so coverage refreshes after edits.
+    let rebuild_args = watch.then(|| (path.clone(), cfg_args.clone()));
     let mut cfg = build_config(path, cfg_args)?;
     let want_annotations = annotate || std::env::var("GITHUB_ACTIONS").as_deref() == Ok("true");
     let fmt = format.into();
@@ -312,8 +327,9 @@ pub fn run(opts: RunOpts) -> Result<()> {
         }
         Ok(())
     };
-    if watch {
-        crate::cli::watch::watch_loop(&cfg, on_report)
+    if let Some((path, args)) = rebuild_args {
+        let select = cfg.select.clone();
+        crate::cli::watch::watch_loop(&cfg, || rebuild(&path, &args, &select), on_report)
     } else {
         let prior_snapshot = if cfg.sidecars.history {
             crate::history::load(&cfg.sidecars.history_path).unwrap_or_default()
@@ -916,27 +932,13 @@ mod tests {
         assert!(load_prior_excluding(&tmp.path().join("nope.jsonl"), &current).is_empty());
     }
 
-    /// Absolute path of a `python3` on PATH with pytest importable; tests
-    /// needing a real suite skip without it (same gate as the MCP tests).
-    fn python_with_pytest() -> Option<PathBuf> {
-        let out = std::process::Command::new("python3")
-            .args(["-c", "import sys, pytest; print(sys.executable)"])
-            .stderr(std::process::Stdio::null())
-            .output()
-            .ok()?;
-        out.status
-            .success()
-            .then(|| PathBuf::from(String::from_utf8_lossy(&out.stdout).trim()))
-    }
-
-    fn run_opts(root: &Path, py: &Path, no_history: bool) -> RunOpts {
+    fn run_opts(root: &Path, no_history: bool) -> RunOpts {
         RunOpts {
             path: Some(root.to_path_buf()),
             cfg_args: RunConfigArgs {
                 tests: Some(root.join("tests")),
                 jobs: Some(1),
                 timeout: Some(30),
-                python: Some(py.to_path_buf()),
                 history_path: Some(root.join("history.jsonl")),
                 no_history,
                 ..Default::default()
@@ -964,17 +966,10 @@ mod tests {
         }
     }
 
-    #[test]
-    fn run_writes_every_sink_and_evaluates_regression_gate() {
-        let Some(py) = python_with_pytest() else {
-            eprintln!("skipping: python3 with pytest not available");
-            return;
-        };
-        let tmp = tempfile::tempdir().unwrap();
-        let root = tmp.path();
+    /// `adult` is tested; `double` is not, so a run has survivors and a
+    /// score below 100.
+    fn calc_project(root: &Path) {
         std::fs::write(root.join("fermut.toml"), "").unwrap();
-        // `adult` is tested; `double` is not, so the run has survivors and a
-        // score below 100.
         std::fs::write(
             root.join("calc.py"),
             "def adult(x):\n    return x >= 18\n\ndef double(x):\n    return x * 2\n",
@@ -986,8 +981,37 @@ mod tests {
             "from calc import adult\n\ndef test_adult():\n    assert adult(18)\n    assert not adult(17)\n",
         )
         .unwrap();
+    }
 
-        run(run_opts(root, &py, false)).unwrap();
+    #[test]
+    #[ignore = "requires pytest on PATH"]
+    fn repeat_in_human_format_survives_unwritable_last_report() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        calc_project(root);
+        // A directory where `.fermut/last.json` goes: that write is
+        // best-effort, so the run must still succeed and write its sinks.
+        std::fs::create_dir_all(root.join(".fermut/last.json")).unwrap();
+        let mut opts = run_opts(root, true);
+        opts.format = Format::Human;
+        opts.repeat = Some(2);
+        opts.fail_on_regression = None;
+        run(opts).unwrap();
+        assert!(root.join(".fermut/last.json").is_dir());
+        let report = crate::report::load(&root.join("out/r.json")).unwrap();
+        // Both verdicts agree across repeats: no flake turned into an error.
+        assert_eq!(report.counts().errored, 0);
+        assert!(report.counts().killed > 0 && report.counts().survived > 0);
+    }
+
+    #[test]
+    #[ignore = "requires pytest on PATH"]
+    fn run_writes_every_sink_and_evaluates_regression_gate() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        calc_project(root);
+
+        run(run_opts(root, false)).unwrap();
         for f in ["r.json", "r.xml", "r.html", "r.md"] {
             assert!(root.join("out").join(f).is_file(), "{f} written");
         }
@@ -1008,7 +1032,7 @@ mod tests {
         )
         .unwrap();
         // Plain markdown (no trend block) on this run.
-        let mut opts = run_opts(root, &py, false);
+        let mut opts = run_opts(root, false);
         opts.trend = false;
         opts.trend_branch = None;
         run(opts).unwrap();
@@ -1019,10 +1043,46 @@ mod tests {
         // --no-history: the regression gate can't evaluate and nothing is
         // appended.
         // Trend block over all branches this time.
-        let mut opts = run_opts(root, &py, true);
+        let mut opts = run_opts(root, true);
         opts.trend_branch = None;
         run(opts).unwrap();
         assert_eq!(crate::history::load(&hist).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn watch_rebuild_keeps_first_pass_selection() {
+        let tmp = tempfile::tempdir().unwrap();
+        calc_project(tmp.path());
+        let args = run_opts(tmp.path(), true).cfg_args;
+        let path = Some(tmp.path().to_path_buf());
+        let select = Some(Selection {
+            selectors: vec!["calc.py*".into()],
+            ..Default::default()
+        });
+        let cfg = rebuild(&path, &args, &select).unwrap();
+        assert_eq!(cfg.select.unwrap().selectors, ["calc.py*"]);
+        assert!(rebuild(&path, &args, &None).unwrap().select.is_none());
+        // A config that no longer builds is an error, not a stale config.
+        std::fs::write(tmp.path().join("fermut.toml"), "jobs = \"x\"").unwrap();
+        assert!(rebuild(&path, &args, &select).is_err());
+    }
+
+    /// Linux only: inotify doesn't replay the just-written project (FSEvents
+    /// can), which would cancel the first pass and loop forever.
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "requires pytest on PATH"]
+    fn watch_returns_first_pass_handler_error() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        calc_project(root);
+        let mut opts = run_opts(root, true);
+        opts.watch = true;
+        // The JSON sink is a directory: writing it fails the first pass's
+        // handler, which ends the watch instead of looping.
+        std::fs::create_dir_all(root.join("out/r.json")).unwrap();
+        let err = run(opts).unwrap_err();
+        assert!(format!("{err:#}").contains("r.json"), "got: {err:#}");
     }
 
     fn entry(ts: &str, score: f64) -> HistoryEntry {

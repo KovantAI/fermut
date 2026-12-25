@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
@@ -49,6 +49,9 @@ pub(super) struct EvalCtx<'a> {
     /// Testing-phase wall-clock ceiling. Identical for every mutant in the
     /// run; a mutant reaching `evaluate` past it is a cheap `time-budget` skip.
     pub(super) deadline: Option<Instant>,
+    /// Set when the run went stale (`--watch` saw a newer change): every
+    /// mutant not yet started is a cheap skip, like past the deadline.
+    pub(super) cancel: Option<&'a AtomicBool>,
     pub(super) stats: &'a CacheStats,
     /// Killer hits served this run, for [`audit_killer_hits`].
     pub(super) killer_hits: &'a Mutex<Vec<KillerHit>>,
@@ -71,7 +74,8 @@ pub(super) fn precheck(ctx: &EvalCtx, mutant: &Arc<Mutant>) -> Option<MutantOutc
     // it as untested work for a leftover wave. The costly ones (ty, the
     // dominant per-mutant cost) are what the budget skips. In-flight mutants
     // that passed this check already run to completion.
-    let out_of_time = ctx.deadline.is_some_and(|d| Instant::now() >= d);
+    let out_of_time = ctx.deadline.is_some_and(|d| Instant::now() >= d)
+        || ctx.cancel.is_some_and(|c| c.load(Ordering::Relaxed));
     let budget_skip = || Some(MutantOutcome::skipped(mutant.clone(), TIME_BUDGET_FILTER));
 
     // Filter chain first — skip decisions depend on current filter config,

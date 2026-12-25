@@ -11,7 +11,7 @@ use rayon::prelude::*;
 use std::collections::HashMap;
 use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tracing::{debug, info, warn};
@@ -99,6 +99,17 @@ fn order_by_value(mutants: &mut [Arc<Mutant>], cfg: &Config) {
 /// in the exact CI environments (read-only FS, full disk) where
 /// `--fail-on-regression` is most likely the hard gate.
 pub fn run(cfg: &Config) -> Result<(Report, Option<HistoryEntry>)> {
+    run_cancellable(cfg, None)
+}
+
+/// [`run`] that stops early once `cancel` is set (`--watch`: a newer change
+/// made this run stale). Mutants already running finish and their verdicts
+/// stay in the cache journal; the rest are never started, and the run
+/// returns an error instead of a partial report.
+pub fn run_cancellable(
+    cfg: &Config,
+    cancel: Option<&AtomicBool>,
+) -> Result<(Report, Option<HistoryEntry>)> {
     let started = Instant::now();
     info!(path = %cfg.source_root.display(), "collecting mutations");
     // Wrap each mutant in an `Arc` once, here, so the per-mutant testing loop
@@ -158,6 +169,7 @@ pub fn run(cfg: &Config) -> Result<(Report, Option<HistoryEntry>)> {
         equiv: state.equiv.as_ref(),
         file_sources: &state.files.sources,
         deadline: state.deadline,
+        cancel,
         stats: &state.stats,
         killer_hits: &state.killer_hits,
         flaky: &state.flaky,
@@ -167,6 +179,9 @@ pub fn run(cfg: &Config) -> Result<(Report, Option<HistoryEntry>)> {
     } else {
         (evaluate_all(cfg, &ctx, &mutants)?, Vec::new())
     };
+    if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
+        anyhow::bail!("run cancelled");
+    }
     audit_killer_hits(cfg, &ctx, &mutants, &mut outcomes)?;
     let audit_failures = audit_inferred(cfg, &ctx, &mutants, &mut outcomes, inferred)?;
     save_flakes(cfg, &ctx);

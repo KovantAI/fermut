@@ -400,28 +400,16 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         tiny_project(tmp.path());
         let cfg = config(tmp.path(), Some(tmp.path().join("no-such-python")), true);
-        let called = std::cell::Cell::new(false);
-        let res = watch_loop(
-            &cfg,
-            || unreachable!(),
-            |_, _| {
-                called.set(true);
-                Ok(())
-            },
-        );
-        assert!(res.is_err());
-        assert!(!called.get());
-    }
-
-    /// `python3` with pytest, or `None` (the test then skips).
-    fn pytest_python() -> Option<PathBuf> {
-        let out = std::process::Command::new("python3")
-            .args(["-c", "import sys, pytest; print(sys.executable)"])
-            .stderr(std::process::Stdio::null())
-            .output()
-            .ok()
-            .filter(|o| o.status.success())?;
-        Some(PathBuf::from(String::from_utf8_lossy(&out.stdout).trim()))
+        // FSEvents (macOS) can replay the files `tiny_project` just wrote,
+        // cancelling the pass; `pump` then rebuilds. Panic there to get out
+        // of the endless loop. Either way the handler never runs.
+        let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            watch_loop(&cfg, || panic!("replayed"), |_, _| unreachable!())
+        }));
+        match res {
+            Ok(r) => assert!(r.is_err()),
+            Err(p) => assert_eq!(p.downcast_ref::<&str>(), Some(&"replayed")),
+        }
     }
 
     #[test]
@@ -455,14 +443,11 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "requires pytest on PATH"]
     fn change_during_run_cancels_it() {
-        let Some(py) = pytest_python() else {
-            eprintln!("skipping: python3 with pytest not available");
-            return;
-        };
         let tmp = tempfile::tempdir().unwrap();
         tiny_project(tmp.path());
-        let cfg = config(tmp.path(), Some(py), true);
+        let cfg = config(tmp.path(), None, true);
         // The change is already queued: the first poll sees it while the
         // baseline is still running, so the run must come back cancelled.
         let (tx, rx) = channel();
@@ -575,10 +560,10 @@ mod tests {
 
     #[test]
     #[ignore = "requires pytest on PATH"]
-    fn serve_propagates_initial_report_error() {
-        // The initial run's handler error aborts before the (endless) watch
-        // loop starts. A closed channel instead of a real watcher: FSEvents
-        // can replay the files written just above and cancel the pass.
+    fn serve_reports_first_pass_then_waits_for_a_change() {
+        // The first pass reaches the handler, then `pump` waits for a change.
+        // A closed channel instead of a real watcher (so the wait ends):
+        // FSEvents can replay the files written just above and cancel the pass.
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path();
         std::fs::write(root.join("pyproject.toml"), "[project]\nname = \"w\"\n").unwrap();
@@ -598,17 +583,50 @@ mod tests {
         let cfg =
             crate::cli::build_config::build_config(root.join("src"), Default::default()).unwrap();
         let seen = std::cell::Cell::new(0usize);
+        // Bound and dropped: a `channel().1` temporary would keep the sender
+        // alive for the whole statement, and `pump` would wait forever.
+        let (tx, rx) = channel();
+        drop(tx);
         let err = serve(
             &cfg,
-            Changes::new(channel().1),
+            Changes::new(rx),
             &|| unreachable!(),
             |report: &Report, _prior: &[HistoryEntry]| {
                 seen.set(report.outcomes.len());
-                anyhow::bail!("stop after initial run")
+                Ok(())
             },
         )
         .unwrap_err();
-        assert!(err.to_string().contains("stop after initial run"));
+        assert!(
+            err.to_string().contains("watcher channel closed"),
+            "got: {err}"
+        );
         assert!(seen.get() > 0, "initial run produced outcomes");
+    }
+
+    #[test]
+    #[ignore = "requires pytest on PATH"]
+    fn pump_reruns_at_once_when_a_pass_is_cancelled() {
+        // The first rebuild queues a change and drops the sender, so that
+        // pass is cancelled; `pump` must re-run without waiting. The second
+        // rebuild fails, so `pump` waits, finds the channel closed and returns.
+        let tmp = tempfile::tempdir().unwrap();
+        tiny_project(tmp.path());
+        let cfg = config(tmp.path(), None, true);
+        let (tx, rx) = channel();
+        let tx = std::cell::RefCell::new(Some(tx));
+        let rebuilds = std::cell::Cell::new(0);
+        let rebuild = || {
+            rebuilds.set(rebuilds.get() + 1);
+            let tx = tx.borrow_mut().take().context("second rebuild")?;
+            tx.send(Ok(event(EventKind::Modify(ModifyKind::Any), &["a.py"])))?;
+            Ok(cfg.clone())
+        };
+        let err = pump(&rebuild, &mut Changes::new(rx), |_, _| unreachable!(), true).unwrap_err();
+        assert!(
+            err.to_string().contains("watcher channel closed"),
+            "got: {err}"
+        );
+        assert_eq!(rebuilds.get(), 2);
     }
 }

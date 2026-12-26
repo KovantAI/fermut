@@ -45,6 +45,30 @@ updates:
       - rust
       - dependencies
 
+  # fuzz/ is its own workspace with its own lockfile. Nearly everything there
+  # is transitive, which dependabot skips unless allowed explicitly.
+  - package-ecosystem: cargo
+    directory: "/fuzz"
+    schedule:
+      interval: weekly
+      day: monday
+      time: "09:00"
+      timezone: Etc/UTC
+    commit-message:
+      prefix: deps
+    allow:
+      - dependency-type: all
+    ignore:
+      # Tag must match the main crate; bumped by hand with it.
+      - dependency-name: "ruff_*"
+    groups:
+      fuzz-lock:
+        patterns:
+          - "*"
+    labels:
+      - rust
+      - dependencies
+
   # The docs toolchain pinned for Read the Docs and CI (zensical and the
   # Markdown extensions it constrains). One grouped PR keeps the pins
   # mutually compatible; CI's docs job (zensical build --strict) gates it.

@@ -331,7 +331,7 @@ fn real_verdicts_survive_shard_placeholders_regardless_of_order() {
 }
 
 fn budget_skip(id: &str) -> MutantOutcome {
-    MutantOutcome::skipped(mutant(id), crate::engine::TIME_BUDGET_FILTER)
+    MutantOutcome::skipped(mutant(id), crate::filter::select::TIME_BUDGET_FILTER)
 }
 
 fn filter_of(o: &MutantOutcome) -> Option<&str> {
@@ -353,7 +353,7 @@ fn a_budget_skip_beats_placeholders_and_loses_to_a_leftover_verdict() {
     let merged = combine_outcomes(wave1.clone().into_iter().map(Ok)).unwrap();
     assert_eq!(
         filter_of(&merged[0]),
-        Some(crate::engine::TIME_BUDGET_FILTER)
+        Some(crate::filter::select::TIME_BUDGET_FILTER)
     );
 
     // The leftover wave (--mutants-from): a verdict for a, placeholder for b.
@@ -387,7 +387,7 @@ fn a_slow_shards_budget_skip_never_conflicts_with_another_shards_verdict() {
         assert_eq!(
             merged.iter().map(filter_of).collect::<Vec<_>>(),
             vec![
-                Some(crate::engine::TIME_BUDGET_FILTER),
+                Some(crate::filter::select::TIME_BUDGET_FILTER),
                 None,
                 Some("profile")
             ]

@@ -63,7 +63,6 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use hmac::{Hmac, KeyInit, Mac};
-use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use sha2::Sha256;
 use subtle::ConstantTimeEq;
@@ -71,6 +70,7 @@ use tracing::warn;
 
 use crate::report::MutantOutcome;
 use crate::runner::Deselection;
+use crate::util::file::{atomic_write, load_or_quarantine};
 
 /// Env var that activates HMAC-signed cache entries. When set, every cache
 /// entry is signed on insert and verified on load; entries that fail to
@@ -90,85 +90,6 @@ fn hmac_sha256(key: &[u8], msg: &[u8]) -> Result<[u8; 32]> {
     let mut mac = HmacSha256::new_from_slice(key).context("hmac key init")?;
     mac.update(msg);
     Ok(mac.finalize().into_bytes().into())
-}
-
-/// Atomically write `bytes` to `path`: create the parent dir, write to a
-/// sibling tmp file, then rename onto `path`.
-///
-/// A crash between write and rename leaves the previous file intact — a bare
-/// `std::fs::write` truncates first, so an interrupted save can leave a
-/// half-written / empty file that the next `load` parses as "no entries",
-/// silently discarding a warm cache and re-doing all the work it held. The
-/// rename is atomic on the same filesystem; the tmp lives next to the target
-/// (not `$TMPDIR`, where a cross-mount rename fails with `EXDEV`). The tmp
-/// name includes the PID so concurrent `fermut` processes racing on the same
-/// file don't clobber each other's in-flight writes.
-pub(crate) fn atomic_write(path: &Path, bytes: impl AsRef<[u8]>) -> Result<()> {
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)
-            .with_context(|| format!("creating {}", parent.display()))?;
-    }
-    let tmp = tmp_sibling(path);
-    std::fs::write(&tmp, bytes).with_context(|| format!("writing {}", tmp.display()))?;
-    if let Err(e) = std::fs::rename(&tmp, path) {
-        // Best-effort cleanup so a failed rename doesn't leave debris.
-        let _ = std::fs::remove_file(&tmp);
-        return Err(e).with_context(|| format!("renaming {} -> {}", tmp.display(), path.display()));
-    }
-    Ok(())
-}
-
-/// Tmp path next to `path`, PID-suffixed. Kept a sibling so the follow-up
-/// rename stays on one filesystem.
-fn tmp_sibling(path: &Path) -> PathBuf {
-    let mut name = path
-        .file_name()
-        .map(|n| n.to_os_string())
-        .unwrap_or_else(|| std::ffi::OsString::from("cache"));
-    name.push(format!(".tmp.{}", std::process::id()));
-    match path.parent() {
-        Some(p) if !p.as_os_str().is_empty() => p.join(name),
-        _ => PathBuf::from(name),
-    }
-}
-
-/// Load a JSON cache file, returning `T::default()` on any failure.
-///
-/// Unlike a bare `unwrap_or_default()`, this:
-///
-/// - emits a `warn!` so corruption is visible in logs instead of silently
-///   wiping the cache (which the user then attributes to "cache invalidation"
-///   when really their file is broken);
-/// - quarantines the corrupt file as `<path>.corrupt-<pid>` so the user can
-///   inspect what was actually on disk rather than have it overwritten by the
-///   next `save`.
-///
-/// Missing file is the normal cold-start path — silent. Anything else
-/// (permissions, partial reads, malformed JSON, schema drift) warns.
-pub(crate) fn load_or_quarantine<T: Default + DeserializeOwned>(path: &Path) -> T {
-    let raw = match std::fs::read_to_string(path) {
-        Ok(s) => s,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return T::default(),
-        Err(e) => {
-            warn!(path = %path.display(), error = %e, "cache: read failed; starting from empty");
-            return T::default();
-        }
-    };
-    match serde_json::from_str::<T>(&raw) {
-        Ok(v) => v,
-        Err(e) => {
-            let quarantine = path.with_extension(format!("corrupt-{}", std::process::id()));
-            let moved = std::fs::rename(path, &quarantine).is_ok();
-            warn!(
-                path = %path.display(),
-                error = %e,
-                quarantined = moved,
-                quarantine_path = %quarantine.display(),
-                "cache: parse failed; starting from empty"
-            );
-            T::default()
-        }
-    }
 }
 
 #[derive(Default, Debug, Serialize, Deserialize)]

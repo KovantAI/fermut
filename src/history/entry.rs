@@ -138,7 +138,7 @@ impl HistoryEntry {
         // no time-budget skips and is a full, comparable run.
         let partial = report.outcomes.iter().any(|o| {
             matches!(o, MutantOutcome::Skipped { filter, .. }
-                if filter == crate::engine::TIME_BUDGET_FILTER)
+                if filter == crate::filter::select::TIME_BUDGET_FILTER)
         });
         Self {
             schema_version: CURRENT_SCHEMA_V,
@@ -355,7 +355,7 @@ mod tests {
         // so the regression gate/trend excludes it.
         let report = Report::new(vec![
             MutantOutcome::killed(mutant("k")),
-            MutantOutcome::skipped(mutant("s"), crate::engine::TIME_BUDGET_FILTER),
+            MutantOutcome::skipped(mutant("s"), crate::filter::select::TIME_BUDGET_FILTER),
         ]);
         let e = HistoryEntry::from_report(&report, Path::new("."), None, None);
         assert!(e.partial, "time-budget skip must flag the entry partial");

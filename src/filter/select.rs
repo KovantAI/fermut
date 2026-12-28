@@ -17,6 +17,11 @@ use crate::mutator::Mutant;
 /// Filter name on every mutant a selected run didn't choose.
 pub const UNSELECTED_FILTER: &str = "unselected";
 
+/// Filter name recorded on mutants left untested when `--max-time` runs out.
+/// Callers (the PR gate, `skipped_by_filter`) match on this to tell a
+/// budget-truncated run apart from a coverage/shard skip.
+pub const TIME_BUDGET_FILTER: &str = "time-budget";
+
 /// One mutant generated this run, in every form a selector may name it.
 pub struct Candidate {
     /// `mutant.id` (absolute file part).

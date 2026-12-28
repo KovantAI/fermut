@@ -463,6 +463,17 @@ impl PytestRunner {
         });
     }
 
+    /// Turn the kill just recorded for mutant `id` into an `error`: its tests
+    /// fail with no mutant applied, and `fermut subsume` would credit them
+    /// with a kill and call the real killers redundant.
+    fn reject_kill_set(&self, id: &str) {
+        let mut sink = lock_recover(&self.kill_set_sink);
+        if let Some(r) = sink.iter_mut().rev().find(|r| r.mutant_id == id) {
+            r.status = "error";
+            r.kill_set.clear();
+        }
+    }
+
     /// Re-run the mutant's exact selection with `--collect-only`, capturing
     /// stdout and stderr together, and report whether a selected module failed
     /// to collect ([`is_collection_failure`]) or project code raised while
@@ -730,6 +741,7 @@ impl PytestRunner {
         match (killed_by, outcome) {
             // The kill's failure text is what the error is about.
             (Some(ids), MutantOutcome::Killed { killer_output, .. }) if !self.confirms(&ids) => {
+                self.reject_kill_set(&mutant.id);
                 Ok(MutantOutcome::error(
                     mutant.clone(),
                     format!(

@@ -988,12 +988,14 @@ impl Runner for PytestRunner {
 /// spawn answers `true`: keep the flag and let the pytest run report the real
 /// interpreter problem.
 pub(crate) fn importable(python: Option<&Path>, module: &str) -> bool {
-    Command::new(super::python::interpreter(python))
-        .args(["-c", &format!("import {module}")])
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .map_or(true, |s| s.success())
+    crate::util::retry_etxtbsy(|| {
+        Command::new(super::python::interpreter(python))
+            .args(["-c", &format!("import {module}")])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+    })
+    .map_or(true, |s| s.success())
 }
 
 /// Base command that launches the framework. With a configured interpreter

@@ -11,6 +11,7 @@ mod human;
 pub mod json;
 pub mod junit;
 pub mod markdown;
+pub mod sarif;
 pub mod stryker;
 
 use std::path::{Path, PathBuf};
@@ -32,6 +33,8 @@ pub struct ReportSinks {
     pub stryker: Option<PathBuf>,
     /// GitLab Code Quality JSON (survivors and errors as MR widget issues).
     pub codequality: Option<PathBuf>,
+    /// SARIF 2.1.0 (survivors and errors, for code scanning and IDE viewers).
+    pub sarif: Option<PathBuf>,
 }
 
 impl ReportSinks {
@@ -43,13 +46,14 @@ impl ReportSinks {
             || self.markdown.is_some()
             || self.stryker.is_some()
             || self.codequality.is_some()
+            || self.sarif.is_some()
     }
 
     /// Write every configured format with its default renderer. `fermut merge`
     /// uses this directly; `fermut run` writes markdown itself so it can layer
     /// in the trend history block, but writes the rest the same way.
     /// `root` makes the Stryker report's file keys relative, and anchors the
-    /// Code Quality report's repository lookup.
+    /// Code Quality and SARIF reports' repository lookup.
     pub fn write_all(
         &self,
         report: &Report,
@@ -73,6 +77,9 @@ impl ReportSinks {
         }
         if let Some(p) = &self.codequality {
             report.write_codequality(p, root)?;
+        }
+        if let Some(p) = &self.sarif {
+            report.write_sarif(p, root)?;
         }
         Ok(())
     }
@@ -114,6 +121,7 @@ mod tests {
             markdown: p("r.md"),
             stryker: p("r.stryker.json"),
             codequality: p("r.cq.json"),
+            sarif: p("r.sarif"),
         };
         assert!(sinks.any());
         assert!(!ReportSinks::default().any());
@@ -130,6 +138,7 @@ mod tests {
             "r.md",
             "r.stryker.json",
             "r.cq.json",
+            "r.sarif",
         ] {
             let body = std::fs::read_to_string(tmp.path().join(n)).unwrap();
             assert!(!body.is_empty(), "{n} empty");

@@ -587,6 +587,11 @@ pub(crate) struct MergeArgs {
     #[arg(long, value_name = "PATH")]
     pub(crate) codequality: Option<std::path::PathBuf>,
 
+    /// Also write a SARIF 2.1.0 report: survived and errored mutants as
+    /// results, for GitHub code scanning and IDE SARIF viewers.
+    #[arg(long, value_name = "PATH")]
+    pub(crate) sarif: Option<std::path::PathBuf>,
+
     /// Write a single history entry built from the merged report to this
     /// path (overwriting). Git sha/branch are read from the merge checkout
     /// and the fermut version is stamped automatically; the counts are the
@@ -637,6 +642,7 @@ pub(crate) fn run(args: MergeArgs) -> Result<()> {
         markdown,
         stryker,
         codequality,
+        sarif,
         history,
         config_hash,
         project,
@@ -653,6 +659,7 @@ pub(crate) fn run(args: MergeArgs) -> Result<()> {
             markdown,
             stryker,
             codequality,
+            sarif,
         },
         history.as_ref(),
         config_hash,

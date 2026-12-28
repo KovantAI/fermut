@@ -967,8 +967,9 @@ fn purges_and_prunes_are_announced_when_there_were_any() {
 
 #[test]
 fn the_summary_names_what_a_refresh_did() {
-    let cwd = std::env::current_dir().unwrap();
-    let db = cwd.join("sub/.coverage");
+    // Canonical (`\\?\` on Windows), as the command resolves an existing DB.
+    let cwd = std::env::current_dir().unwrap().canonicalize().unwrap();
+    let db = cwd.join("sub").join(".coverage");
     let sub = Path::new("sub").join(".coverage").display().to_string();
     assert_eq!(done_notice(&db, &Done::Full), format!("Wrote {sub}."));
     let outside = cwd.parent().unwrap().join(".coverage");

@@ -43,6 +43,7 @@ fermut run [PATH] [flags...]
 | `--markdown <p>`            | none                             | Also write Markdown summary (for PR comments).                        |
 | `--stryker <p>`             | none                             | Also write a Stryker [`mutation-testing-elements`](https://github.com/stryker-mutator/mutation-testing-elements) JSON report (schema 2) for its viewers. Embeds the full source of each mutated file. Lists only mutants this run considered: `coverage` skips as `NoCoverage`, `ruff`/`ty`/`tce` rejects as `CompileError`, `time-budget` as `Pending`, equivalent as `Ignored`; scoping skips (`shard`, `sample`, `operator`, …) are left out. Score colour bands: `stryker_thresholds` in [configuration](../configuration.md). |
 | `--codequality <p>`         | none                             | Also write a GitLab [Code Quality](https://docs.gitlab.com/ci/testing/code_quality/) JSON report for `artifacts:reports:codequality`: one issue per survived (`major`) or errored (`minor`) mutant, paths relative to the git repository top. The fingerprint hashes the mutant's [`key`](../json.md#mutant), so a survivor inside a `def` or `class` stays the same issue when code above it moves (module-level mutants are keyed by byte offset, so they don't). |
+| `--sarif <p>`               | none                             | Also write a [SARIF](https://sarifweb.azurewebsites.net/) 2.1.0 report for [GitHub code scanning](../../guides/github-action.md#code-scanning) and IDE SARIF viewers: one result per survived (`warning`) or errored (`note`) mutant, one rule per operator. Same paths and fingerprints as `--codequality`. |
 | `--trend`                   | off                              | Include a compact trend block at the top of the Markdown report.      |
 | `--experimental`            | off                              | Include experimental operators.                                       |
 | `--mutate-migrations`       | off                              | Mutate Django `migrations/0001_*.py` and Alembic `versions/*.py` too. Skipped by default, shown as `migrations` in the summary. Also `mutate_migrations`. |
@@ -392,8 +393,8 @@ What changes in a selected run:
   verdict replaces the old one. When the last report scored a different
   universe (other ops, profile or scope), or there is none, it holds only
   the re-run mutants and fermut says so.
-- `--json`, `--junit`, `--html`, `--markdown`, `--stryker` and `--codequality` get this run's report: the
-  selection only.
+- `--json`, `--junit`, `--html`, `--markdown`, `--stryker`, `--codequality` and
+  `--sarif` get this run's report: the selection only.
 - The human output lists each selected mutant with its verdict, and the
   previous one when it changed: `… [arith-op-swap] `*` → `+`  survived → killed`.
 - With coverage, the baseline runs only the tests that cover the selected

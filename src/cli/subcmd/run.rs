@@ -88,6 +88,11 @@ pub(crate) struct RunArgs {
     #[arg(long, value_name = "PATH")]
     pub(crate) codequality: Option<PathBuf>,
 
+    /// Also write a SARIF 2.1.0 report: survived and errored mutants as
+    /// results, for GitHub code scanning and IDE SARIF viewers.
+    #[arg(long, value_name = "PATH")]
+    pub(crate) sarif: Option<PathBuf>,
+
     /// Include a compact trend block (sparkline + delta vs previous
     /// run) at the top of the Markdown report. Reads prior entries
     /// from the history log; no-op when there's no prior history or
@@ -189,6 +194,7 @@ impl From<RunArgs> for RunOpts {
             markdown,
             stryker,
             codequality,
+            sarif,
             trend,
             trend_branch,
             fail_on_regression,
@@ -211,6 +217,7 @@ impl From<RunArgs> for RunOpts {
                 markdown,
                 stryker,
                 codequality,
+                sarif,
             },
             trend,
             trend_branch,
@@ -309,6 +316,9 @@ pub fn run(opts: RunOpts) -> Result<()> {
         }
         if let Some(p) = &sinks.codequality {
             report.write_codequality(p, &project_root)?;
+        }
+        if let Some(p) = &sinks.sarif {
+            report.write_sarif(p, &project_root)?;
         }
         if let Some(p) = &sinks.markdown {
             if trend {
@@ -953,6 +963,7 @@ mod tests {
                 markdown: Some(root.join("out/r.md")),
                 stryker: Some(root.join("out/r.stryker.json")),
                 codequality: Some(root.join("out/r.cq.json")),
+                sarif: Some(root.join("out/r.sarif")),
             },
             trend: true,
             trend_branch: Some("main".into()),

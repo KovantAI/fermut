@@ -41,7 +41,7 @@ fn rstest_beside_finds_only_the_venv_binary() {
 
 #[test]
 fn rstest_coverage_launches_rstest_and_serial_pins_one_worker() {
-    let mut cmd = pytest_command(Path::new("."), Path::new(".coverage"), None, "rstest");
+    let mut cmd = crate::runner::pytest::framework_command(None, "rstest");
     serial(&mut cmd, None, "rstest");
     assert!(cmd.get_program().to_string_lossy().ends_with("rstest"));
     let args: Vec<_> = cmd

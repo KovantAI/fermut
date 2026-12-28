@@ -1,6 +1,7 @@
 //! The pytest and rstest commands `fermut coverage` runs: collecting ids,
 //! measuring, and combining what pytest-cov left uncombined.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -9,6 +10,213 @@ use anyhow::{bail, Context, Result};
 use super::shown;
 use crate::filter::coverage::fingerprints::fingerprints_path;
 use crate::util::rel_to;
+
+/// What one `fermut coverage` call measures, where and with what: shared by
+/// every pytest process it starts.
+pub(super) struct Session {
+    /// The project root, where pytest runs. Node ids and recorded paths are
+    /// relative to it.
+    pub(super) base_dir: PathBuf,
+    /// The source tree to measure.
+    pub(super) source: PathBuf,
+    pub(super) tests: PathBuf,
+    pub(super) db_path: PathBuf,
+    /// `None`: whatever is on PATH.
+    pub(super) python: Option<PathBuf>,
+    /// `pytest` or `rstest`.
+    pub(super) exe: &'static str,
+    /// The user's extra pytest arguments.
+    pub(super) extra: Vec<String>,
+    /// Measure the tests' child Python processes too.
+    pub(super) subprocess: bool,
+}
+
+impl Session {
+    /// `exe` (`pytest` or `rstest`) run from `base_dir` with its coverage data
+    /// going to `db_path`. With an interpreter, `<python> -m pytest` (or the
+    /// venv's `rstest --python <python>`), so coverage runs on that interpreter's
+    /// pytest-cov with no reliance on PATH; otherwise a bare console script. See
+    /// [`crate::runner::pytest::framework_command`].
+    fn command(&self, db_path: &Path) -> Command {
+        let mut cmd = crate::runner::pytest::framework_command(self.python.as_deref(), self.exe);
+        crate::runner::sanitize_python_env(&mut cmd);
+        cmd.current_dir(&self.base_dir);
+        cmd.env("COVERAGE_FILE", db_path);
+        cmd
+    }
+
+    /// The node ids `pytest --collect-only` finds under the tests now, run the way
+    /// [`run`](Self::run) runs the suite. `None` when collection didn't finish cleanly
+    /// (an error, or nothing collected): then nothing tells a dead id from a live
+    /// one. The reporter writes the ids, so `-q`/`-v` in `addopts` can't change
+    /// the format.
+    pub(super) fn collect_ids(&self) -> Result<Option<BTreeSet<String>>> {
+        let scratch = tempfile::tempdir().context("creating collection scratch dir")?;
+        let ids = scratch.path().join("collected.txt");
+        // A `--cov` in `addopts` must not erase the real DB: `--no-cov` turns it
+        // off, and the scratch `COVERAGE_FILE` catches anything left.
+        let mut cmd = self.command(&scratch.path().join(".coverage"));
+        inject_collect_context(&mut cmd, scratch.path(), &self.base_dir)?;
+        cmd.env("FERMUT_COLLECTED", &ids);
+        cmd.args(&self.extra);
+        cmd.args(["--collect-only", "--no-cov", "-p", "no:cacheprovider"]);
+        self.serial(&mut cmd);
+        cmd.arg(self.relative(&self.tests));
+        // Can't spawn is no worse than a failed collection: a refresh with nothing
+        // to re-run needs no pytest at all.
+        let ok = cmd
+            .stdout(std::process::Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success());
+        if !ok {
+            return Ok(None);
+        }
+        let raw = std::fs::read_to_string(&ids).unwrap_or_default();
+        let live: BTreeSet<String> = raw.lines().map(str::to_owned).collect();
+        Ok((!live.is_empty()).then_some(live))
+    }
+
+    /// Invoke `pytest <targets> --cov=<target> --cov-context=test [--cov-append]`
+    /// from `base_dir`, inheriting stdio so the user sees the live test run.
+    /// Coverage data goes to `db_path` (via `COVERAGE_FILE`), the same file every
+    /// purge, prune and sidecar step here operates on. Returns whether pytest
+    /// exited 0, so the caller can decide whether to advance the fingerprint
+    /// baseline.
+    pub(super) fn run(&self, targets: &[PathBuf], append: bool) -> Result<bool> {
+        let Self { db_path, exe, .. } = self;
+        // Without `COVERAGE_FILE` pytest-cov writes `<base_dir>/.coverage` (or the
+        // project's `[run] data_file`) whatever `--output` says, so the data and
+        // the file we purge, append to and fingerprint drift apart. coverage.py
+        // lets the env var override the config file's `data_file`.
+        let mut cmd = self.command(db_path);
+        set_coverage_core(&mut cmd, std::env::var_os("COVERAGE_CORE").as_deref());
+        // pytest-cov takes `--cov=<path-or-module>`; a path relative to the run
+        // dir keeps recorded file keys short and stable. Fall back to the
+        // absolute path when source lives outside the project root. An empty
+        // relative path (source IS the project root) must become `.` — pytest-cov
+        // treats `--cov=` with an empty value as "measure nothing".
+        let cov_target = match rel_to(&self.source, &self.base_dir) {
+            Some(p) if p.as_os_str().is_empty() => PathBuf::from("."),
+            Some(p) => p,
+            None => self.source.clone(),
+        };
+
+        cmd.arg(format!("--cov={}", cov_target.display()));
+        cmd.arg("--cov-context=test");
+        // fermut's reporter plugin records import-time coverage under
+        // `<test module>|collect` instead of the anonymous `""` context, so
+        // mutants in module-level code get a test module to run. Must outlive
+        // the pytest run.
+        let plugin_dir = tempfile::tempdir().context("creating reporter plugin dir")?;
+        inject_collect_context(&mut cmd, plugin_dir.path(), &self.base_dir)?;
+        if self.subprocess {
+            cmd.env("FERMUT_SUBPROCESS_COVERAGE", "1");
+        }
+        // Test outcomes, for when pytest's exit code can't say (see `combine`).
+        let result_file = plugin_dir.path().join("result.jsonl");
+        cmd.env(crate::runner::pytest_result::RESULT_ENV, &result_file);
+        if append {
+            cmd.arg("--cov-append");
+        }
+        cmd.args(&self.extra);
+        // rstest's pool keeps per-test contexts, but its parallel combine doesn't
+        // merge into an existing `.coverage`: an `--cov-append` refresh (a few
+        // test files) runs in one session, where pytest-cov appends itself.
+        if *exe != "rstest" || append {
+            self.serial(&mut cmd);
+        }
+        for t in targets {
+            // Pass targets relative to base_dir so recorded pytest node ids stay
+            // relative — matches the purge prefixes and the reader's rebasing.
+            cmd.arg(self.relative(t));
+        }
+        // Everything this command prints is progress, so pytest's output goes to
+        // stderr too: stdout carries `baseline --format json` and the MCP
+        // server's JSON-RPC stream, both of which run this in-process.
+        cmd.stdout(std::process::Stdio::from(std::io::stderr()));
+        let fragments_before = fragments(db_path);
+        let status = crate::util::retry_etxtbsy(|| cmd.status())
+            .with_context(|| format!("spawning {exe} (is {exe} + pytest-cov installed?)"))?;
+        // pytest exits non-zero when tests fail. Coverage data is still written for
+        // the tests that ran, so warn rather than abort — the user wants the
+        // `.coverage` either way. Returns whether it succeeded so the caller can
+        // decide whether to advance the fingerprint baseline (a failed run must not
+        // mark files as freshly measured).
+        // An incremental re-run that collects nothing (a re-run directory or an
+        // edited test file left with no tests) has nothing to re-measure: its stale
+        // contexts are already purged, so the DB is current.
+        if append && status.code() == Some(5) {
+            eprintln!("no tests collected from the re-run paths; nothing to re-measure.");
+            return Ok(true);
+        }
+        // 4: a target path doesn't exist; 5: nothing collected. Either way no
+        // test ran, so there is no coverage to keep, only a wrong path to fix.
+        if let Some(code @ (4 | 5)) = status.code() {
+            bail!(
+                "pytest exited {code} ({}) running from {} with {}; no coverage was \
+                 recorded. Check `--tests` / `tests`",
+                if code == 4 {
+                    "a test path wasn't found"
+                } else {
+                    "no tests were collected"
+                },
+                self.base_dir.display(),
+                targets
+                    .iter()
+                    .map(|t| t.display().to_string())
+                    .collect::<Vec<_>>()
+                    .join(" "),
+            );
+        }
+        // pytest-cov writes parallel fragments and combines them into `db_path`
+        // at session end. A combine that raised (INTERNALERROR, exit 3) leaves
+        // only fragments: `db_path` is missing or stale, and a run reading it
+        // would silently lose per-test selection.
+        let left: Vec<PathBuf> = fragments(db_path)
+            .difference(&fragments_before)
+            .cloned()
+            .collect();
+        if !left.is_empty() {
+            combine(
+                &left,
+                db_path,
+                &self.base_dir,
+                self.python.as_deref(),
+                plugin_dir.path(),
+            )?;
+            // Exit 3 is the combine's; the tests' own outcome is in the result.
+            let passed = std::fs::read_to_string(&result_file)
+                .ok()
+                .and_then(|t| crate::runner::pytest_result::RunResult::parse(&t))
+                .is_some_and(|r| {
+                    !r.began.is_empty()
+                        && r.unfinished.is_none()
+                        && r.failures.is_empty()
+                        && r.collect_errors.is_empty()
+                        && !r.conftest_error
+                        && r.config_error.is_none()
+                });
+            return Ok(warn_failed(
+                passed,
+                "tests failed; coverage was still recorded for the tests that ran.",
+            ));
+        }
+        Ok(warn_failed(
+            status.success(),
+            "pytest exited with a failure status; coverage was still \
+             recorded for the tests that ran.",
+        ))
+    }
+
+    fn serial(&self, cmd: &mut Command) {
+        serial(cmd, self.python.as_deref(), self.exe);
+    }
+
+    /// `path` as pytest gets it: relative to where it runs when under it.
+    fn relative(&self, path: &Path) -> PathBuf {
+        rel_to(path, &self.base_dir).unwrap_or_else(|| path.to_path_buf())
+    }
+}
 
 /// Pick a coverage.py core that records per-test contexts.
 ///
@@ -35,61 +243,6 @@ pub(super) fn set_coverage_core(cmd: &mut Command, current: Option<&std::ffi::Os
         ),
         Some(_) => {}
     }
-}
-
-/// `exe` (`pytest` or `rstest`) run from `base_dir` with its coverage data
-/// going to `db_path`. With an interpreter, `<python> -m pytest` (or the
-/// venv's `rstest --python <python>`), so coverage runs on that interpreter's
-/// pytest-cov with no reliance on PATH; otherwise a bare console script. See
-/// [`crate::runner::pytest::framework_command`].
-pub(super) fn pytest_command(
-    base_dir: &Path,
-    db_path: &Path,
-    python: Option<&Path>,
-    exe: &str,
-) -> Command {
-    let mut cmd = crate::runner::pytest::framework_command(python, exe);
-    crate::runner::sanitize_python_env(&mut cmd);
-    cmd.current_dir(base_dir);
-    cmd.env("COVERAGE_FILE", db_path);
-    cmd
-}
-
-/// The node ids `pytest --collect-only` finds under `tests` now, run the way
-/// [`run_pytest`] runs the suite. `None` when collection didn't finish cleanly
-/// (an error, or nothing collected): then nothing tells a dead id from a live
-/// one. The reporter writes the ids, so `-q`/`-v` in `addopts` can't change
-/// the format.
-pub(super) fn collect_ids(
-    base_dir: &Path,
-    tests: &Path,
-    extra: &[String],
-    python: Option<&Path>,
-    exe: &str,
-) -> Result<Option<std::collections::BTreeSet<String>>> {
-    let scratch = tempfile::tempdir().context("creating collection scratch dir")?;
-    let ids = scratch.path().join("collected.txt");
-    // A `--cov` in `addopts` must not erase the real DB: `--no-cov` turns it
-    // off, and the scratch `COVERAGE_FILE` catches anything left.
-    let mut cmd = pytest_command(base_dir, &scratch.path().join(".coverage"), python, exe);
-    inject_collect_context(&mut cmd, scratch.path(), base_dir)?;
-    cmd.env("FERMUT_COLLECTED", &ids);
-    cmd.args(extra);
-    cmd.args(["--collect-only", "--no-cov", "-p", "no:cacheprovider"]);
-    serial(&mut cmd, python, exe);
-    cmd.arg(rel_to(tests, base_dir).unwrap_or_else(|| tests.to_path_buf()));
-    // Can't spawn is no worse than a failed collection: a refresh with nothing
-    // to re-run needs no pytest at all.
-    let ok = cmd
-        .stdout(std::process::Stdio::null())
-        .status()
-        .is_ok_and(|s| s.success());
-    if !ok {
-        return Ok(None);
-    }
-    let raw = std::fs::read_to_string(&ids).unwrap_or_default();
-    let live: std::collections::BTreeSet<String> = raw.lines().map(str::to_owned).collect();
-    Ok((!live.is_empty()).then_some(live))
 }
 
 /// `--runner` / `coverage_runner` (CLI first) override the guess; `auto`
@@ -164,133 +317,6 @@ pub(super) fn serial(cmd: &mut Command, python: Option<&Path>, exe: &str) {
     }
 }
 
-/// Invoke `pytest <targets> --cov=<target> --cov-context=test [--cov-append]`
-/// from `base_dir`, inheriting stdio so the user sees the live test run.
-/// Coverage data goes to `db_path` (via `COVERAGE_FILE`), the same file every
-/// purge, prune and sidecar step here operates on. Returns whether pytest
-/// exited 0, so the caller can decide whether to advance the fingerprint
-/// baseline.
-#[allow(clippy::too_many_arguments)]
-pub(super) fn run_pytest(
-    base_dir: &Path,
-    cov_target: &Path,
-    db_path: &Path,
-    targets: &[PathBuf],
-    append: bool,
-    extra: &[String],
-    python: Option<&Path>,
-    exe: &str,
-    subprocess: bool,
-) -> Result<bool> {
-    // Without `COVERAGE_FILE` pytest-cov writes `<base_dir>/.coverage` (or the
-    // project's `[run] data_file`) whatever `--output` says, so the data and
-    // the file we purge, append to and fingerprint drift apart. coverage.py
-    // lets the env var override the config file's `data_file`.
-    let mut cmd = pytest_command(base_dir, db_path, python, exe);
-    set_coverage_core(&mut cmd, std::env::var_os("COVERAGE_CORE").as_deref());
-    cmd.arg(format!("--cov={}", cov_target.display()));
-    cmd.arg("--cov-context=test");
-    // fermut's reporter plugin records import-time coverage under
-    // `<test module>|collect` instead of the anonymous `""` context, so
-    // mutants in module-level code get a test module to run. Must outlive
-    // the pytest run.
-    let plugin_dir = tempfile::tempdir().context("creating reporter plugin dir")?;
-    inject_collect_context(&mut cmd, plugin_dir.path(), base_dir)?;
-    if subprocess {
-        cmd.env("FERMUT_SUBPROCESS_COVERAGE", "1");
-    }
-    // Test outcomes, for when pytest's exit code can't say (see `combine`).
-    let result_file = plugin_dir.path().join("result.jsonl");
-    cmd.env(crate::runner::pytest_result::RESULT_ENV, &result_file);
-    if append {
-        cmd.arg("--cov-append");
-    }
-    for arg in extra {
-        cmd.arg(arg);
-    }
-    // rstest's pool keeps per-test contexts, but its parallel combine doesn't
-    // merge into an existing `.coverage`: an `--cov-append` refresh (a few
-    // test files) runs in one session, where pytest-cov appends itself.
-    if exe != "rstest" || append {
-        serial(&mut cmd, python, exe);
-    }
-    for t in targets {
-        // Pass targets relative to base_dir so recorded pytest node ids stay
-        // relative — matches the purge prefixes and the reader's rebasing.
-        cmd.arg(rel_to(t, base_dir).unwrap_or_else(|| t.clone()));
-    }
-    // Everything this command prints is progress, so pytest's output goes to
-    // stderr too: stdout carries `baseline --format json` and the MCP
-    // server's JSON-RPC stream, both of which run this in-process.
-    cmd.stdout(std::process::Stdio::from(std::io::stderr()));
-    let fragments_before = fragments(db_path);
-    let status = crate::util::retry_etxtbsy(|| cmd.status())
-        .with_context(|| format!("spawning {exe} (is {exe} + pytest-cov installed?)"))?;
-    // pytest exits non-zero when tests fail. Coverage data is still written for
-    // the tests that ran, so warn rather than abort — the user wants the
-    // `.coverage` either way. Returns whether it succeeded so the caller can
-    // decide whether to advance the fingerprint baseline (a failed run must not
-    // mark files as freshly measured).
-    // An incremental re-run that collects nothing (a re-run directory or an
-    // edited test file left with no tests) has nothing to re-measure: its stale
-    // contexts are already purged, so the DB is current.
-    if append && status.code() == Some(5) {
-        eprintln!("no tests collected from the re-run paths; nothing to re-measure.");
-        return Ok(true);
-    }
-    // 4: a target path doesn't exist; 5: nothing collected. Either way no
-    // test ran, so there is no coverage to keep, only a wrong path to fix.
-    if let Some(code @ (4 | 5)) = status.code() {
-        bail!(
-            "pytest exited {code} ({}) running from {} with {}; no coverage was \
-             recorded. Check `--tests` / `tests`",
-            if code == 4 {
-                "a test path wasn't found"
-            } else {
-                "no tests were collected"
-            },
-            base_dir.display(),
-            targets
-                .iter()
-                .map(|t| t.display().to_string())
-                .collect::<Vec<_>>()
-                .join(" "),
-        );
-    }
-    // pytest-cov writes parallel fragments and combines them into `db_path`
-    // at session end. A combine that raised (INTERNALERROR, exit 3) leaves
-    // only fragments: `db_path` is missing or stale, and a run reading it
-    // would silently lose per-test selection.
-    let left: Vec<PathBuf> = fragments(db_path)
-        .difference(&fragments_before)
-        .cloned()
-        .collect();
-    if !left.is_empty() {
-        combine(&left, db_path, base_dir, python, plugin_dir.path())?;
-        // Exit 3 is the combine's; the tests' own outcome is in the result.
-        let passed = std::fs::read_to_string(&result_file)
-            .ok()
-            .and_then(|t| crate::runner::pytest_result::RunResult::parse(&t))
-            .is_some_and(|r| {
-                !r.began.is_empty()
-                    && r.unfinished.is_none()
-                    && r.failures.is_empty()
-                    && r.collect_errors.is_empty()
-                    && !r.conftest_error
-                    && r.config_error.is_none()
-            });
-        return Ok(warn_failed(
-            passed,
-            "tests failed; coverage was still recorded for the tests that ran.",
-        ));
-    }
-    Ok(warn_failed(
-        status.success(),
-        "pytest exited with a failure status; coverage was still \
-         recorded for the tests that ran.",
-    ))
-}
-
 /// `passed`, after printing `warning` when it's false.
 fn warn_failed(passed: bool, warning: &str) -> bool {
     if !passed {
@@ -348,7 +374,7 @@ fn combine(
 
 /// coverage.py's parallel data files beside `db_path` (`.coverage.<host>.<pid>.<rand>`),
 /// which a successful combine removes.
-pub(super) fn fragments(db_path: &Path) -> std::collections::BTreeSet<PathBuf> {
+pub(super) fn fragments(db_path: &Path) -> BTreeSet<PathBuf> {
     let (Some(dir), Some(name)) = (db_path.parent(), db_path.file_name()) else {
         return Default::default();
     };

@@ -54,7 +54,8 @@ so far: score 76.0% over 25 of 25 mutants (killed 19, survived 6, timed_out 0, e
 
 Only verdicts that still hold count (`hit` and `killer_hit`), with the
 [mutant ledger](ledger.md) applied. The rest are `pending`: never run, or
-stale since an edit. Read the score together with that count. An edit to
+stale since an edit. `pending` is an upper limit: type-checking rejects some of
+those mutants, but only when a run reaches them. Read the score together with that count. An edit to
 import-time code makes every verdict pending. `--format json` has the same
 numbers under `verdicts`; its `mutation_score` is `null` when nothing is
 scored.

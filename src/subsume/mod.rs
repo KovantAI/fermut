@@ -370,7 +370,7 @@ impl DominatorStore {
             }
         }
         let raw = serde_json::to_string_pretty(self).context("serializing dominator store")?;
-        crate::cache::atomic_write(path, raw)
+        crate::util::file::atomic_write(path, raw)
     }
 }
 

@@ -1,5 +1,6 @@
 //! Small, dependency-free utilities shared across subcommands.
 
+pub(crate) mod file;
 pub(crate) mod search;
 
 /// `path` relative to `base`, or `None` when it isn't a descendant.

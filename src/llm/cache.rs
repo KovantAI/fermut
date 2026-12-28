@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
-use crate::cache::load_or_quarantine;
+use crate::util::file::load_or_quarantine;
 
 #[derive(Default, Debug, Serialize, Deserialize)]
 pub struct LlmCache {
@@ -26,12 +26,12 @@ impl LlmCache {
         load_or_quarantine(path)
     }
 
-    /// Atomic save — see [`crate::cache::atomic_write`]. A crash mid-write
+    /// Atomic save — see [`crate::util::file::atomic_write`]. A crash mid-write
     /// leaves the previous cache intact instead of a truncated file that
     /// `load` reads as "no entries", silently re-billing every cached prompt.
     pub fn save(&self, path: &Path) -> Result<()> {
         let raw = serde_json::to_string_pretty(self).context("serializing llm cache")?;
-        crate::cache::atomic_write(path, raw)
+        crate::util::file::atomic_write(path, raw)
     }
 
     pub fn lookup(&self, key: &str) -> Option<&str> {

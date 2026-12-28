@@ -73,7 +73,7 @@ fn test_hashes_path(path: &Path) -> PathBuf {
 /// Write `hashes` (project-root-relative test file → sha256) beside `path`.
 pub(crate) fn save_test_hashes(path: &Path, hashes: &BTreeMap<String, String>) -> Result<()> {
     let raw = serde_json::to_string_pretty(hashes).context("serializing test hashes")?;
-    crate::cache::atomic_write(&test_hashes_path(path), raw)
+    crate::util::file::atomic_write(&test_hashes_path(path), raw)
 }
 
 /// Test files edited or deleted since `path` was recorded. Files added since

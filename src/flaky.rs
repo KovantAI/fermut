@@ -69,7 +69,7 @@ impl Flaky {
             all.insert(id, now);
         }
         let raw = serde_json::to_string_pretty(&all).context("serializing flaky tests")?;
-        crate::cache::atomic_write(path, raw)
+        crate::util::file::atomic_write(path, raw)
     }
 }
 
@@ -87,7 +87,7 @@ pub fn merge_files<'a>(output: &Path, inputs: impl IntoIterator<Item = &'a Path>
         return Ok(());
     }
     let raw = serde_json::to_string_pretty(&all).context("serializing flaky tests")?;
-    crate::cache::atomic_write(output, raw)
+    crate::util::file::atomic_write(output, raw)
 }
 
 fn read(path: &Path) -> BTreeMap<String, u64> {

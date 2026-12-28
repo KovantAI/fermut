@@ -114,6 +114,10 @@ struct HomResult {
     intersection: usize,
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "predates the limit; split it when next changing it"
+)]
 pub(crate) fn run(args: HomArgs) -> Result<()> {
     let HomArgs {
         path,

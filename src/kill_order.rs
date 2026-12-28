@@ -54,7 +54,7 @@ impl KillOrder {
 
     pub fn save(&self, path: &Path) -> Result<()> {
         let raw = serde_json::to_string_pretty(self).context("serializing kill-order")?;
-        crate::cache::atomic_write(path, raw)
+        crate::util::file::atomic_write(path, raw)
     }
 
     /// Fold in another store, keeping the larger count per test. Shards start

@@ -308,6 +308,7 @@ pub const CONTAINER_TYPE_SWAPS: &[(&str, &str)] = &[
     ("frozenset", "set"),
 ];
 
+#[expect(clippy::too_many_lines, reason = "one arm per operator")]
 pub(crate) fn operator_hint(op: Operator) -> &'static str {
     match op {
         Operator::BoundaryShift => {

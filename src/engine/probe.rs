@@ -463,6 +463,7 @@ mod tests {
     /// give it. `src/calc.py`: line 1 covered by test_a, line 2 by test_b,
     /// line 3 by nothing (filtered).
     #[test]
+    #[expect(clippy::too_many_lines, reason = "one table of cases")]
     fn probe_classifies_each_entry_shape_as_a_run_would() {
         use crate::config::RunnerKind;
         use crate::engine::tests::ScopeFixture;

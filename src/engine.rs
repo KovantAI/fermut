@@ -21,6 +21,7 @@ use crate::cache::Cache;
 use crate::config::{CacheScope, Config, CoverageConfig};
 use crate::cov_identity::CovIdentity;
 use crate::equiv::EquivPipeline;
+use crate::filter::select::TIME_BUDGET_FILTER;
 use crate::filter::{self, Filter};
 use crate::history::HistoryEntry;
 use crate::mutator::{self, Mutant};
@@ -42,11 +43,6 @@ use identity::{
     compute_killer_scope, compute_mutant_scope, compute_scope_prefix, deselection_key,
     mutant_identity_hash,
 };
-
-/// Filter name recorded on mutants left untested when `--max-time` runs out.
-/// Callers (the PR gate, `skipped_by_filter`) match on this to tell a
-/// budget-truncated run apart from a coverage/shard skip.
-pub const TIME_BUDGET_FILTER: &str = "time-budget";
 
 /// Reorder `mutants` in place, highest-value first, for a budgeted run.
 ///

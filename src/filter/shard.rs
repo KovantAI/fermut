@@ -13,8 +13,8 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 use sha2::{Digest, Sha256};
 
+use super::select::TIME_BUDGET_FILTER;
 use super::Filter;
-use crate::engine::TIME_BUDGET_FILTER;
 use crate::mutator::Mutant;
 use crate::report::MutantOutcome;
 

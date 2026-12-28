@@ -429,12 +429,12 @@ fn load_cache(path: &Path) -> TyCache {
     // Route through the shared loader so a corrupt cache is quarantined and
     // warned about, not silently reset to zero verdicts (a full ty re-run —
     // the most expensive filter — with no trace of why).
-    crate::cache::load_or_quarantine(path)
+    crate::util::file::load_or_quarantine(path)
 }
 
 fn save_cache(path: &Path, cache: &TyCache) -> Result<()> {
     let raw = serde_json::to_string_pretty(cache).context("serializing ty cache")?;
-    crate::cache::atomic_write(path, raw)
+    crate::util::file::atomic_write(path, raw)
 }
 
 /// True when the user has set `FERMUT_TY_EMBEDDED=0`. Any other value

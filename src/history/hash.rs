@@ -46,6 +46,7 @@ pub fn universe_hash(cfg: &Config) -> String {
     hash_with_shard(cfg, None, None)
 }
 
+#[expect(clippy::too_many_lines, reason = "one decision per `Config` field")]
 fn hash_with_shard(cfg: &Config, shard: Option<(u32, u32)>, mutants_from: Option<&Path>) -> String {
     // No `..`: a new field doesn't compile until it is fed below or ignored
     // here by name. Ignored fields don't change which mutants are scored or

@@ -15,12 +15,13 @@ use super::identity::{
     compute_killer_scope, compute_mutant_scope, mutant_identity_hash, survivor_basis,
     survivor_delta,
 };
-use super::{CacheStats, KillerHit, TIME_BUDGET_FILTER};
+use super::{CacheStats, KillerHit};
 use crate::ast_hash::ScopeMap;
 use crate::cache::Cache;
 use crate::config::Config;
 use crate::cov_identity::CovIdentity;
 use crate::equiv::{EquivPipeline, EquivVerdict};
+use crate::filter::select::TIME_BUDGET_FILTER;
 use crate::filter::Filter;
 use crate::mutator::Mutant;
 use crate::report::MutantOutcome;

@@ -146,7 +146,7 @@ fn reasons_durations_and_filter_statuses() {
         }),
         MutantOutcome::error(m("*"), "boom".into()),
         MutantOutcome::equivalent(m("/"), "same bytecode", "ledger"),
-        MutantOutcome::skipped(m("%"), crate::engine::TIME_BUDGET_FILTER),
+        MutantOutcome::skipped(m("%"), crate::filter::select::TIME_BUDGET_FILTER),
         MutantOutcome::skipped(m("|"), "ruff"),
         MutantOutcome::skipped(m("&"), "tce"),
     ]);
@@ -172,7 +172,10 @@ fn reasons_durations_and_filter_statuses() {
             Value::Null,
             json!("boom"),
             json!("same bytecode"),
-            json!(format!("skipped by {}", crate::engine::TIME_BUDGET_FILTER)),
+            json!(format!(
+                "skipped by {}",
+                crate::filter::select::TIME_BUDGET_FILTER
+            )),
             json!("skipped by ruff"),
             json!("skipped by tce"),
         ]

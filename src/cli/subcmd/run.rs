@@ -17,7 +17,7 @@ use anyhow::Result;
 use crate::cli::build_config::build_config;
 use crate::cli::{Format, RunConfigArgs};
 use crate::config::{Config, Selection};
-use crate::filter::select::UNSELECTED_FILTER;
+use crate::filter::select::{TIME_BUDGET_FILTER, UNSELECTED_FILTER};
 use crate::history::HistoryEntry;
 use crate::report::{MutantOutcome, Report, ReportSinks};
 
@@ -243,6 +243,10 @@ fn rebuild(
     Ok(c)
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "predates the limit; split it when next changing it"
+)]
 pub fn run(opts: RunOpts) -> Result<()> {
     let RunOpts {
         path,
@@ -667,7 +671,7 @@ fn scoreless_note(report: &Report, no_fail: bool) -> String {
     } else if let Some((_, n)) = report
         .skipped_by_filter()
         .into_iter()
-        .find(|(f, _)| f == crate::engine::TIME_BUDGET_FILTER)
+        .find(|(f, _)| f == TIME_BUDGET_FILTER)
     {
         // The budget expired before any mutant was scored — distinct from an
         // empty scope; say so rather than claiming "nothing to mutate".
@@ -748,8 +752,8 @@ mod tests {
         // skip, no errors. The note must name the budget, not "nothing to
         // mutate".
         let report = Report::new(vec![
-            MutantOutcome::skipped(scoreless_mutant("a"), crate::engine::TIME_BUDGET_FILTER),
-            MutantOutcome::skipped(scoreless_mutant("b"), crate::engine::TIME_BUDGET_FILTER),
+            MutantOutcome::skipped(scoreless_mutant("a"), TIME_BUDGET_FILTER),
+            MutantOutcome::skipped(scoreless_mutant("b"), TIME_BUDGET_FILTER),
         ]);
         let note = scoreless_note(&report, false);
         assert!(note.contains("--max-time budget expired"), "got: {note}");

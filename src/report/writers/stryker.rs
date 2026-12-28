@@ -90,7 +90,7 @@ fn status(o: &MutantOutcome) -> Option<&'static str> {
             "coverage" => "NoCoverage",
             // Rejected as invalid code before any test ran.
             "ruff" | "ty" | "tce" => "CompileError",
-            crate::engine::TIME_BUDGET_FILTER => "Pending",
+            crate::filter::select::TIME_BUDGET_FILTER => "Pending",
             _ => return None,
         },
     })

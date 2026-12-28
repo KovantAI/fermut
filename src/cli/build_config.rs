@@ -62,6 +62,10 @@ fn resolve_smart_order(cli_no: bool, cli_yes: bool, file: Option<bool>) -> bool 
 /// `cli_path` is `None` only when no path was given; then the config's
 /// `source_root` applies. Any explicit path — `.` included — is the mutation
 /// root, so `exclude` globs written relative to the project root match.
+#[expect(
+    clippy::too_many_lines,
+    reason = "predates the limit; split it when next changing it"
+)]
 pub(crate) fn build_config(
     cli_path: impl Into<Option<PathBuf>>,
     args: RunConfigArgs,

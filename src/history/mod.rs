@@ -11,7 +11,7 @@
 //!
 //! Split across focused submodules:
 //!   - [`entry`]:    the `HistoryEntry` record and its derived predicates
-//!   - [`hash`]:     stable hashing of the run-shape config
+//!   - [`hash`]:     the settings that feed `config_hash` and the cache scope
 //!   - [`paths`]:    locating the project's history log from a target path
 //!   - [`analytics`]: cross-entry diffs, streaks, ages, regressions
 //!   - [`render`]:   sparkline rendering
@@ -32,7 +32,7 @@ pub(crate) use entry::trend_step;
 pub use entry::HistoryEntry;
 #[cfg(test)]
 pub use entry::CURRENT_SCHEMA_V;
-pub(crate) use hash::rel_to;
+pub(crate) use hash::compute_scope_prefix;
 pub use hash::{config_hash, universe_hash};
 pub(crate) use io::iso8601_now;
 pub use io::{append, load, load_with_stats};

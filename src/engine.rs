@@ -23,7 +23,7 @@ use crate::cov_identity::CovIdentity;
 use crate::equiv::EquivPipeline;
 use crate::filter::select::TIME_BUDGET_FILTER;
 use crate::filter::{self, Filter};
-use crate::history::HistoryEntry;
+use crate::history::{compute_scope_prefix, HistoryEntry};
 use crate::mutator::{self, Mutant};
 use crate::report::{MutantOutcome, Report};
 use crate::runner::{self, Runner};
@@ -39,10 +39,7 @@ pub mod probe;
 use audit::{audit_inferred, audit_killer_hits};
 use budget::{budgeted_timeout_secs, compute_test_deadline, memory_cap_bytes, preflight_baseline};
 use evaluate::{evaluate, evaluate_admitted, precheck, EvalCtx};
-use identity::{
-    compute_killer_scope, compute_mutant_scope, compute_scope_prefix, deselection_key,
-    mutant_identity_hash,
-};
+use identity::{compute_killer_scope, compute_mutant_scope, deselection_key, mutant_identity_hash};
 
 /// Reorder `mutants` in place, highest-value first, for a budgeted run.
 ///

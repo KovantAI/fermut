@@ -1,5 +1,6 @@
-//! Cache keying: the run-shape prefix, per-mutant identity hash and test
-//! scopes, killer scopes, survivor bases and the survivor-delta re-check.
+//! Cache keying per mutant: identity hash and test scopes, killer scopes,
+//! survivor bases and the survivor-delta re-check. The run-wide part of the
+//! scope is [`crate::history::compute_scope_prefix`].
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -12,9 +13,7 @@ use tracing::warn;
 use super::evaluate::{record, remap_cached_outcome, EvalCtx};
 use crate::ast_hash::ScopeMap;
 use crate::cache::{SurvivorBasis, COV_KILLER_TAG};
-use crate::config::{
-    CacheScope, Config, CoverageConfig, ExecConfig, MemoryCap, RunnerKind, SidecarConfig,
-};
+use crate::config::{CacheScope, Config, RunnerKind};
 use crate::cov_identity::CovIdentity;
 use crate::mutator::Mutant;
 use crate::report::MutantOutcome;
@@ -243,199 +242,6 @@ pub(super) fn mutant_identity_hash(
     file_hashes.get(&mutant.file).cloned()
 }
 
-/// Hash run-wide settings that affect outcomes without changing source bytes.
-/// Mixed into every cached entry's scope so cache hits require the same shape.
-pub(super) fn compute_scope_prefix(cfg: &Config) -> String {
-    // No `..`: a new field doesn't compile until it is fed below or ignored
-    // here by name. Ignored fields can't change a cached mutant's verdict, or
-    // are keyed elsewhere.
-    let Config {
-        source_root,
-        tests: _, // per mutant: `compute_mutant_scope`
-        jobs: _,
-        exec,
-        // Which mutants are generated, kept or selected, not how one scores.
-        ty_filter: _,
-        ruff_filter: _,
-        tce: _,
-        experimental: _,
-        mutate_migrations: _,
-        parity: _,
-        operator_profile: _,
-        ops_allow: _,
-        ops_deny: _,
-        overrides: _,
-        diff_base: _,
-        since: _,
-        sample_ratio: _,
-        sample_seed: _,
-        shard: _,
-        mutants_from: _,
-        select: _,
-        exclude: _,
-        ignore_patterns: _,
-        only_dominators: _,
-        inferred_audit_rate: _,
-        coverage,
-        hypothesis_seed,
-        pytest_args,
-        sidecars,
-        smart_order: _,   // speed only
-        pytest_plugin: _, // verdict-neutral
-        unittest_pattern,
-        unittest_top_level,
-        unittest_cwd,
-        equiv_detect: _, // hits are remapped: `remap_cached_outcome`
-        fail_under: _,
-        stryker_thresholds: _,
-        record_kill_sets: _,
-    } = cfg;
-    let ExecConfig {
-        runner,
-        schemata: _, // same verdicts as a normal run
-        python: _,   // fed through `run_interpreter`
-        isolation: _,
-        timeout_secs,
-        timeout_explicit: _,      // fed through `hashed_timeout_ceiling`
-        baseline_timeout_secs: _, // same
-        timeout_factor,
-        baseline_secs: _,
-        max_time_secs: _,
-        max_memory,
-        verify_baseline: _,
-        private_home,
-        keep_output: _, // never cached
-    } = exec;
-    let CoverageConfig {
-        path: _, // the selected tests are keyed per mutant
-        contexts,
-        unselected: _,
-        note: _,
-    } = coverage;
-    let SidecarConfig {
-        cache: _,
-        cache_path: _,
-        cache_audit_rate: _,
-        cache_scope,
-        history: _,
-        history_path: _,
-        kill_order_path: _,
-        dominators_path: _,
-        ledger_path: _,
-    } = sidecars;
-    let mut h = Sha256::new();
-    // v8 also folds in the private-home setting (backlog #57) and the pinned
-    // `PYTHONHASHSEED` (`runner::hash_seed`):
-    // entries from random-seed runs carry order-dependent verdicts.
-    //
-    // v8: `|python=` hashes the interpreter actually used, by identity
-    // (`interpreter_identity`), not the configured path's spelling — the same
-    // venv reached via `$VIRTUAL_ENV`, `PATH` or `x/../.venv` keyed three
-    // different caches that evicted each other. A venv inside the project is
-    // identified relative to it, so another checkout shares the cache.
-    //
-    // v7: `Killed` entries also carry a killer scope (see
-    // `compute_killer_scope`) and the runner names the killing test.
-    //
-    // v6: the test-suite fingerprint moved out of the prefix and into each
-    // mutant's scope (see `compute_mutant_scope`), scoped to the tests that
-    // cover the mutant, so an edit to an unrelated test keeps its verdict.
-    //
-    // v5: folds in the resolved Python interpreter (`|python=` below) — a
-    // different interpreter (or its venv's package set) can flip a mutant's
-    // verdict, so a `--python` change must not reuse another interpreter's
-    // cached outcomes.
-    //
-    // v3: cache-scope mode now affects how the file-identity hash is
-    // computed. Mix the mode into the scope prefix so a `file`-mode entry
-    // can't satisfy a `scope`-mode lookup (and vice versa) — the two modes
-    // produce different identity hashes for the same source.
-    h.update(b"v8");
-    h.update(b"|cache_scope=");
-    h.update(format!("{:?}", cache_scope).as_bytes());
-    h.update(b"|runner=");
-    // Schemata shares the pytest tag: its verdicts match a normal run's, and
-    // a cache built either way serves the other.
-    h.update(runner_cache_tag(*runner).as_bytes());
-    h.update(b"|python=");
-    let used = crate::runner::python::run_interpreter(cfg);
-    let root = crate::history::resolve_root(source_root);
-    h.update(crate::runner::python::interpreter_identity(&used, &root).as_bytes());
-    h.update(b"|timeout=");
-    h.update(timeout_secs.to_le_bytes());
-    // How far a slow mutant's deadline may be extended: a survivor under a high
-    // ceiling can be `timed_out` under a low one.
-    if let Some(secs) = cfg.hashed_timeout_ceiling() {
-        h.update(b"|timeout_ceiling=");
-        h.update(secs.to_le_bytes());
-    }
-    // A budgeted timeout can turn a slow survivor into a timeout, so the
-    // factor (not the per-run budget, which moves with the baseline) scopes
-    // the verdicts. Fed only when set: existing entries keep their scope.
-    if let Some(f) = timeout_factor {
-        h.update(b"|timeout_factor=");
-        h.update(f.to_le_bytes());
-    }
-    // An explicit cap can turn a survivor into a kill; the auto cap is sized
-    // so it only turns a timeout into one (both detected), so it isn't fed.
-    if let MemoryCap::Bytes(b) = max_memory {
-        h.update(b"|max_memory=");
-        h.update(b.to_le_bytes());
-    }
-    h.update(b"|hseed=");
-    if let Some(s) = hypothesis_seed {
-        h.update(s.to_le_bytes());
-    } else {
-        h.update(b"none");
-    }
-    h.update(b"|pyhashseed=");
-    h.update(crate::runner::hash_seed().as_bytes());
-    // A shared real home let tests race across workers (false kills).
-    h.update(if *private_home {
-        &b"|home=private"[..]
-    } else {
-        &b"|home=real"[..]
-    });
-    h.update(b"|args=");
-    for a in pytest_args {
-        h.update(b"|");
-        h.update(a.as_bytes());
-    }
-    // Which tests unittest discovers and where it runs them. Fed only when
-    // set, so existing entries keep their scope. The dirs are relative to the
-    // project root, so another checkout shares the cache.
-    if let Some(p) = unittest_pattern {
-        h.update(b"|ut_pattern=");
-        h.update(p.as_bytes());
-    }
-    for (tag, dir) in [
-        (&b"|ut_top="[..], unittest_top_level),
-        (&b"|ut_cwd="[..], unittest_cwd),
-    ] {
-        if let Some(d) = dir {
-            h.update(tag);
-            h.update(crate::history::rel_to(&root, d).as_bytes());
-        }
-    }
-    h.update(b"|cov=");
-    h.update(if contexts.is_some() {
-        &b"on"[..]
-    } else {
-        &b"off"[..]
-    });
-    hex::encode(h.finalize())
-}
-
-/// Stable cache tag for `RunnerKind`. Hard-coded so renaming a variant
-/// is a deliberate cache-busting change, not a silent one.
-pub(super) fn runner_cache_tag(kind: RunnerKind) -> &'static str {
-    match kind {
-        RunnerKind::Pytest => "pytest",
-        RunnerKind::Rstest => "rstest",
-        RunnerKind::Unittest => "unittest",
-    }
-}
-
 /// Per-mutant final scope: prefix + sorted selected test ids (when
 /// coverage-driven selection is on) + a fingerprint of the tests that run
 /// against the mutant.
@@ -602,7 +408,6 @@ mod tests {
             ..base_test_config()
         };
         assert_eq!(compute_scope_prefix(&on), compute_scope_prefix(&off));
-        assert_eq!(runner_cache_tag(RunnerKind::Pytest), "pytest");
     }
 
     #[test]

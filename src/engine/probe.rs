@@ -9,8 +9,8 @@ use anyhow::{Context, Result};
 use serde::Serialize;
 
 use super::identity::{
-    compute_killer_scope, compute_mutant_scope, compute_scope_prefix, deselection_key,
-    mutant_identity_hash, survivor_basis,
+    compute_killer_scope, compute_mutant_scope, deselection_key, mutant_identity_hash,
+    survivor_basis,
 };
 use super::{
     analyze_unique_files, narrow_to_baseline, prepare_candidates, retain_requested_ops,
@@ -20,6 +20,7 @@ use crate::cache::Cache;
 use crate::config::{CacheScope, Config, Selection};
 use crate::cov_identity::CovIdentity;
 use crate::filter;
+use crate::history::compute_scope_prefix;
 use crate::mutator::{self, Mutant};
 use crate::test_tree::TestTree;
 

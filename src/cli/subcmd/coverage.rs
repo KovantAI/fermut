@@ -56,24 +56,21 @@
 
 use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result};
 
 use crate::config::loader::LoadedConfig;
 use crate::filter::coverage::db::{
     prune_orphan_files, purge_contexts, purge_import_time, tests_covering_sources, Prune,
 };
+use crate::filter::coverage::fingerprints::{
+    changed_keys, changed_paths, current_fingerprints, deleted_keys, load_fingerprints,
+    save_fingerprints, Fingerprints,
+};
 use crate::util::rel_to;
 
-mod fingerprints;
-#[cfg(test)]
-pub(crate) use fingerprints::seed_fingerprints;
-use fingerprints::{
-    changed_keys, changed_paths, current_fingerprints, deleted_keys, fingerprints_path,
-    load_fingerprints, save_fingerprints, Fingerprints,
-};
-pub(crate) use fingerprints::{content_staleness, recorded_source};
+mod pytest;
+use pytest::{coverage_exe, pre9_pytest, rstest_beside, Session};
 
 /// What a [`coverage`] call left behind: the database path, and whether pytest
 /// passed (a failed run leaves partial coverage and doesn't advance the
@@ -85,12 +82,69 @@ pub(crate) struct Refreshed {
 
 pub(crate) fn coverage(opts: CoverageArgs) -> Result<Refreshed> {
     let loaded = LoadedConfig::load(&opts.path)?;
-    let base_dir = loaded.base_dir.clone();
+    let mut s = session(&opts, &loaded);
+    eprintln!("Measuring coverage with {}.", s.exe);
 
+    let mut current = current_fingerprints(&s.tests, &s.source, &s.base_dir);
+    let prior = load_fingerprints(&s.db_path);
+    // `--subprocess` sticks: a refresh of a DB built with it measures children
+    // too, until a `--full` rebuild without it. Turning it on needs a rebuild,
+    // or the tests not re-run would keep no child lines.
+    let recorded_subprocess = prior.as_ref().is_some_and(|p| p.subprocess);
+    current.subprocess = opts.subprocess || (recorded_subprocess && !opts.full);
+    s.subprocess = current.subprocess;
+    let turned_on = current.subprocess && !recorded_subprocess;
+
+    // Full rebuild — forced, no DB yet, or a DB with no fermut sidecar (an old
+    // fermut, or a `.coverage` from a bare pytest-cov run). Without the sidecar
+    // we can't tell what changed, so rebuilding is the only sound option and it
+    // seeds the baseline every later run is incremental against.
+    // A DB measured over another source tree can't be refreshed in place: the
+    // re-run tests would record only the new tree's lines and lose the rest.
+    let other_source = prior
+        .as_ref()
+        .and_then(|p| p.source.as_deref())
+        .filter(|recorded| Some(*recorded) != current.source.as_deref());
+    let full =
+        opts.full || !s.db_path.exists() || prior.is_none() || other_source.is_some() || turned_on;
+    let (passed, done) = if full {
+        let sources = other_source.zip(current.source.as_deref().or(Some("?")));
+        eprintln!(
+            "{}",
+            rebuild_notice(
+                &s.db_path,
+                opts.full,
+                prior.is_some() && turned_on,
+                sources,
+                prior.is_none()
+            )
+        );
+        (rebuild(&s, &current)?, Done::Full)
+    } else {
+        match refresh(&s, &current, &prior.unwrap_or_default())? {
+            Some(done) => done,
+            None => {
+                return Ok(Refreshed {
+                    path: s.db_path,
+                    passed: true,
+                })
+            }
+        }
+    };
+    report_done(&loaded, &s.db_path, done);
+    Ok(Refreshed {
+        path: s.db_path,
+        passed,
+    })
+}
+
+/// Resolve what to measure, where and with what, from the flags and config.
+fn session(opts: &CoverageArgs, loaded: &LoadedConfig) -> Session {
     // CLI paths are relative to the user's cwd; pytest runs elsewhere.
     let absolute = |p: PathBuf| std::path::absolute(&p).unwrap_or(p);
     let source = opts
         .source
+        .clone()
         .map(absolute)
         .or_else(|| {
             loaded
@@ -99,15 +153,16 @@ pub(crate) fn coverage(opts: CoverageArgs) -> Result<Refreshed> {
                 .clone()
                 .map(|p| loaded.resolve_path(p))
         })
-        .unwrap_or_else(|| base_dir.clone());
+        .unwrap_or_else(|| loaded.base_dir.clone());
     // Run pytest where `fermut run` does, the project root above the source,
     // so recorded node ids, the default DB location and the sidecar keys are
     // the ones `run` looks for. The config's directory can be an ancestor (a
     // monorepo root config) or, with no config, the PATH argument itself.
-    let base_dir = crate::util::project_root(&source).unwrap_or(base_dir);
+    let base_dir = crate::util::project_root(&source).unwrap_or_else(|| loaded.base_dir.clone());
 
     let tests = opts
         .tests
+        .clone()
         .map(absolute)
         .or_else(|| loaded.file.tests.clone().map(|p| loaded.resolve_path(p)))
         .unwrap_or_else(|| crate::config::default_tests_dir(&source));
@@ -118,13 +173,13 @@ pub(crate) fn coverage(opts: CoverageArgs) -> Result<Refreshed> {
     let db_path = opts
         .output
         .clone()
-        .map(|p| std::path::absolute(&p).unwrap_or(p))
+        .map(absolute)
         .unwrap_or_else(|| base_dir.join(".coverage"));
 
     // Resolve the interpreter the same way `fermut run` does: explicit
     // `--python`, else the config's `python` (relative anchored at the config
-    // base), else auto-discover a
-    // venv near the source root. `None` keeps the bare-`pytest`-on-PATH path.
+    // base), else auto-discover a venv near the source root. `None` keeps the
+    // bare-`pytest`-on-PATH path.
     let python = {
         let explicit = opts
             .python
@@ -143,100 +198,150 @@ pub(crate) fn coverage(opts: CoverageArgs) -> Result<Refreshed> {
     let rstest_found = loaded.file.runner == Some(crate::config::RunnerKind::Rstest)
         || (auto && rstest_beside(python.as_deref()) && !pre9_pytest(python.as_deref()));
     let exe = coverage_exe(chosen, rstest_found);
-    eprintln!("Measuring coverage with {exe}.");
+    Session {
+        base_dir,
+        source,
+        tests,
+        db_path,
+        python,
+        exe,
+        extra: opts.pytest_args.clone(),
+        subprocess: opts.subprocess,
+    }
+}
 
-    // pytest-cov takes `--cov=<path-or-module>`; a path relative to the run
-    // dir keeps recorded file keys short and stable. Fall back to the
-    // absolute path when source lives outside the project root. An empty
-    // relative path (source IS the project root) must become `.` — pytest-cov
-    // treats `--cov=` with an empty value as "measure nothing".
-    let cov_target = match rel_to(&source, &base_dir) {
-        Some(p) if p.as_os_str().is_empty() => PathBuf::from("."),
-        Some(p) => p,
-        None => source.clone(),
+/// Measure the whole suite into a new database. Returns whether it passed.
+fn rebuild(s: &Session, current: &Fingerprints) -> Result<bool> {
+    let ran_ok = s.run(std::slice::from_ref(&s.tests), false)?;
+    // Only record the baseline if the suite actually passed. A failed full
+    // run wrote partial coverage; saving the sidecar would mark it complete
+    // and make the next `fermut coverage` skip as "up to date". Leaving no
+    // sidecar keeps the run on the full-rebuild path until it goes green.
+    if ran_ok {
+        save_fingerprints(&s.db_path, current)?;
+    } else {
+        eprintln!(
+            "warning: not writing the coverage fingerprint baseline because pytest \
+             failed — the next `fermut coverage` will rebuild from scratch."
+        );
+    }
+    Ok(ran_ok)
+}
+
+/// Re-measure what changed since `prior`, in place. Returns whether pytest
+/// passed and what was done, or `None` when the database is up to date.
+fn refresh(
+    s: &Session,
+    current: &Fingerprints,
+    prior: &Fingerprints,
+) -> Result<Option<(bool, Done)>> {
+    let Some(plan) = plan_incremental(
+        current,
+        prior,
+        &s.db_path,
+        &s.base_dir,
+        &s.tests,
+        &dead_id_files(s)?,
+    )?
+    else {
+        eprintln!(
+            "{} is up to date (no test or source content changed since it was written). \
+             Nothing to do.",
+            shown(&s.db_path)
+        );
+        return Ok(None);
+    };
+    for notice in refresh_notices(&plan, &s.db_path) {
+        eprintln!("{notice}");
+    }
+    let IncrementalPlan {
+        deleted_tests,
+        reimported,
+        rerun,
+        purge,
+        ..
+    } = plan;
+
+    // Purge stale contexts for every file we're about to re-run (a modified test
+    // covering fewer lines must not keep old bits) plus removed tests.
+    let mut prefixes = purge;
+    prefixes.extend(deleted_tests.iter().cloned());
+    let purged = purge_contexts(&s.db_path, &prefixes)
+        .with_context(|| format!("purging stale contexts from {}", s.db_path.display()))?;
+    if let Some(notice) = purged_notice(purged) {
+        eprintln!("{notice}");
+    }
+
+    // Import-time lines (module bodies, `def`/`class` headers) are recorded
+    // under the shared empty `""` context, which no test-file purge reaches,
+    // and `--cov-append` unions them. For a changed file that leaves its
+    // pre-change line numbers marked executed forever. Drop that file's `""`
+    // bits so the re-run rebuilds them — only for files the re-run will
+    // re-import (changed tests, and changed sources with a re-run coverer);
+    // purging anything else would lose its import-time coverage until `--full`.
+    if !rerun.is_empty() {
+        purge_import_time(&s.db_path, &reimported).with_context(|| {
+            format!(
+                "purging stale import-time coverage from {}",
+                s.db_path.display()
+            )
+        })?;
+    }
+
+    // Drop `file` rows for sources that no longer exist. Runs after the coverer
+    // query above (which reads those rows) and checks the filesystem rather
+    // than the fingerprint diff, so deletions from before this existed heal too.
+    let pruned_files = match prune_orphan_files(&s.db_path, &s.base_dir, &s.source)
+        .with_context(|| format!("pruning removed source files from {}", s.db_path.display()))?
+    {
+        Prune::Pruned(paths) => {
+            if let Some(notice) = pruned_notice(&paths, std::io::stdout().is_terminal()) {
+                eprintln!("{notice}");
+            }
+            paths.len()
+        }
+        Prune::Skipped { missing, total } => {
+            eprintln!(
+                "warning: {missing} of {total} source file(s) recorded in {} are missing on \
+                 disk — likely a coverage DB restored onto a different checkout root, not \
+                 real deletions. Not pruning; run `fermut coverage --full` to rebuild.",
+                shown(&s.db_path)
+            );
+            0
+        }
     };
 
-    let mut current = current_fingerprints(&tests, &source, &base_dir);
-    let prior = load_fingerprints(&db_path);
-    // `--subprocess` sticks: a refresh of a DB built with it measures children
-    // too, until a `--full` rebuild without it. Turning it on needs a rebuild,
-    // or the tests not re-run would keep no child lines.
-    let recorded_subprocess = prior.as_ref().is_some_and(|p| p.subprocess);
-    current.subprocess = opts.subprocess || (recorded_subprocess && !opts.full);
-    let turned_on = current.subprocess && !recorded_subprocess;
+    // A deletions-only refresh has nothing to run: the purge already applied.
+    let ran_ok = rerun.is_empty() || s.run(&rerun, true)?;
 
-    // Full rebuild — forced, no DB yet, or a DB with no fermut sidecar (an old
-    // fermut, or a `.coverage` from a bare pytest-cov run). Without the sidecar
-    // we can't tell what changed, so rebuilding is the only sound option and it
-    // seeds the baseline every later run is incremental against.
-    // A DB measured over another source tree can't be refreshed in place: the
-    // re-run tests would record only the new tree's lines and lose the rest.
-    let other_source = prior
-        .as_ref()
-        .and_then(|p| p.source.as_deref())
-        .filter(|recorded| Some(*recorded) != current.source.as_deref());
-    let full =
-        opts.full || !db_path.exists() || prior.is_none() || other_source.is_some() || turned_on;
-    if full {
-        if turned_on && prior.is_some() && !opts.full {
-            eprintln!(
-                "{} was measured without --subprocess; rebuilding fully.",
-                shown(&db_path)
-            );
-        } else if let (Some(recorded), false) = (other_source, opts.full) {
-            eprintln!(
-                "{} was measured over {recorded}, not {}; rebuilding fully.",
-                shown(&db_path),
-                current.source.as_deref().unwrap_or("?")
-            );
-        } else if db_path.exists() && prior.is_none() && !opts.full {
-            eprintln!(
-                "{} has no current fermut fingerprint sidecar (missing, or written by \
-                 another fermut version); rebuilding fully to establish an incremental \
-                 baseline.",
-                shown(&db_path)
-            );
-        } else {
-            eprintln!("Running full test suite under coverage…");
-        }
-        let ran_ok = run_pytest(
-            &base_dir,
-            &cov_target,
-            &db_path,
-            std::slice::from_ref(&tests),
-            false,
-            &opts.pytest_args,
-            python.as_deref(),
-            exe,
-            current.subprocess,
-        )?;
-        // Only record the baseline if the suite actually passed. A failed full
-        // run wrote partial coverage; saving the sidecar would mark it complete
-        // and make the next `fermut coverage` skip as "up to date". Leaving no
-        // sidecar keeps the run on the full-rebuild path until it goes green.
-        if ran_ok {
-            save_fingerprints(&db_path, &current)?;
-        } else {
-            eprintln!(
-                "warning: not writing the coverage fingerprint baseline because pytest \
-                 failed — the next `fermut coverage` will rebuild from scratch."
-            );
-        }
-        report_done(&loaded, &db_path, Done::Full);
-        return Ok(Refreshed {
-            path: db_path,
-            passed: ran_ok,
-        });
+    // Advance the baseline only on success. A failed pytest already purged the
+    // re-run files' contexts but did not re-add them; leaving the old sidecar in
+    // place means the next `fermut coverage` re-detects the same changes and
+    // retries, rather than treating the missing coverage as fresh.
+    if ran_ok {
+        save_fingerprints(&s.db_path, current)?;
+    } else {
+        eprintln!(
+            "warning: not advancing the coverage fingerprint baseline because pytest \
+             failed — the next `fermut coverage` will retry these files."
+        );
     }
-    let prior = prior.unwrap_or_default();
+    let done = Done::Incremental {
+        reran: rerun.len(),
+        removed: deleted_tests.len(),
+        pruned_files,
+    };
+    Ok(Some((ran_ok, done)))
+}
 
-    // Recorded ids pytest no longer collects, whose test file didn't change.
-    // Checked on every refresh: what changed them (a data file, an env var)
-    // leaves no trace in the fingerprints.
-    let dead = match collect_ids(&base_dir, &tests, &opts.pytest_args, python.as_deref(), exe)? {
+/// Test files that recorded ids pytest no longer collects, though the file
+/// itself didn't change. Checked on every refresh: what changed them (a data file, an env var)
+/// leaves no trace in the fingerprints.
+fn dead_id_files(s: &Session) -> Result<Vec<String>> {
+    Ok(match s.collect_ids()? {
         Some(live) => {
-            let (files, example) = files_with_dead_ids(&db_path, &live, &base_dir, &tests)
-                .with_context(|| format!("reading test ids from {}", db_path.display()))?;
+            let (files, example) = files_with_dead_ids(&s.db_path, &live, &s.base_dir, &s.tests)
+                .with_context(|| format!("reading test ids from {}", s.db_path.display()))?;
             if let Some(example) = example {
                 eprintln!(
                     "{} test file(s) recorded ids pytest no longer collects (e.g. {example}); \
@@ -254,165 +359,105 @@ pub(crate) fn coverage(opts: CoverageArgs) -> Result<Refreshed> {
             );
             Vec::new()
         }
-    };
-
-    let Some(plan) = plan_incremental(&current, &prior, &db_path, &base_dir, &tests, &dead)? else {
-        eprintln!(
-            "{} is up to date (no test or source content changed since it was written). \
-             Nothing to do.",
-            shown(&db_path)
-        );
-        return Ok(Refreshed {
-            path: db_path,
-            passed: true,
-        });
-    };
-    let IncrementalPlan {
-        changed_sources,
-        deleted_tests,
-        deleted_sources,
-        tests_for_sources,
-        reimported,
-        rerun,
-        purge,
-    } = plan;
-
-    let touched_sources = changed_sources.len() + deleted_sources.len();
-    if touched_sources > 0 {
-        // A changed source that nothing in the DB covers re-runnably (covered
-        // only by an untracked test — a root conftest, a test outside the tests
-        // dir — or its coverers were deleted). We can't refresh that coverage
-        // incrementally; the baseline still advances so the change isn't
-        // re-detected forever. A pure deletion with no coverer is fine — its
-        // rows are pruned below, nothing goes stale.
-        let uncovered = changed_sources
-            .iter()
-            .filter(|s| !reimported.contains(*s))
-            .count();
-        if uncovered > 0 {
-            eprintln!(
-                "warning: {uncovered} source file(s) changed but no re-runnable test covers \
-                 them in {} — their coverage may be stale. Run `fermut coverage --full` \
-                 to rebuild.",
-                shown(&db_path)
-            );
-        }
-        if !tests_for_sources.is_empty() {
-            eprintln!(
-                "{touched_sources} changed or removed source file(s); re-measuring the {} \
-                 test file(s) that cover them.",
-                tests_for_sources.len()
-            );
-        }
-    }
-    if !rerun.is_empty() {
-        eprintln!("appending coverage for {} test path(s):", rerun.len());
-        for f in &rerun {
-            eprintln!("  {}", shown(f));
-        }
-    }
-    if !deleted_tests.is_empty() {
-        eprintln!(
-            "purging contexts for {} removed test file(s).",
-            deleted_tests.len()
-        );
-    }
-
-    // Purge stale contexts for every file we're about to re-run (a modified test
-    // covering fewer lines must not keep old bits) plus removed tests.
-    let mut prefixes = purge;
-    prefixes.extend(deleted_tests.iter().cloned());
-    let purged = purge_contexts(&db_path, &prefixes)
-        .with_context(|| format!("purging stale contexts from {}", db_path.display()))?;
-    if purged > 0 {
-        eprintln!("Purged {purged} stale context(s).");
-    }
-
-    // Import-time lines (module bodies, `def`/`class` headers) are recorded
-    // under the shared empty `""` context, which no test-file purge reaches,
-    // and `--cov-append` unions them. For a changed file that leaves its
-    // pre-change line numbers marked executed forever. Drop that file's `""`
-    // bits so the re-run rebuilds them — only for files the re-run will
-    // re-import (changed tests, and changed sources with a re-run coverer);
-    // purging anything else would lose its import-time coverage until `--full`.
-    if !rerun.is_empty() {
-        purge_import_time(&db_path, &reimported).with_context(|| {
-            format!(
-                "purging stale import-time coverage from {}",
-                db_path.display()
-            )
-        })?;
-    }
-
-    // Drop `file` rows for sources that no longer exist. Runs after the coverer
-    // query above (which reads those rows) and checks the filesystem rather
-    // than the fingerprint diff, so deletions from before this existed heal too.
-    let pruned_files = match prune_orphan_files(&db_path, &base_dir, &source)
-        .with_context(|| format!("pruning removed source files from {}", db_path.display()))?
-    {
-        Prune::Pruned(paths) => {
-            if !paths.is_empty() {
-                eprintln!("dropping {} removed source file(s):", paths.len());
-                if paths.len() <= 10 || std::io::stdout().is_terminal() {
-                    for p in &paths {
-                        eprintln!("  {p}");
-                    }
-                }
-            }
-            paths.len()
-        }
-        Prune::Skipped { missing, total } => {
-            eprintln!(
-                "warning: {missing} of {total} source file(s) recorded in {} are missing on \
-                 disk — likely a coverage DB restored onto a different checkout root, not \
-                 real deletions. Not pruning; run `fermut coverage --full` to rebuild.",
-                shown(&db_path)
-            );
-            0
-        }
-    };
-
-    let ran_ok = if rerun.is_empty() {
-        true // deletions-only refresh: nothing to run, purge already applied
-    } else {
-        run_pytest(
-            &base_dir,
-            &cov_target,
-            &db_path,
-            &rerun,
-            true,
-            &opts.pytest_args,
-            python.as_deref(),
-            exe,
-            current.subprocess,
-        )?
-    };
-
-    // Advance the baseline only on success. A failed pytest already purged the
-    // re-run files' contexts but did not re-add them; leaving the old sidecar in
-    // place means the next `fermut coverage` re-detects the same changes and
-    // retries, rather than treating the missing coverage as fresh.
-    if ran_ok {
-        save_fingerprints(&db_path, &current)?;
-    } else {
-        eprintln!(
-            "warning: not advancing the coverage fingerprint baseline because pytest \
-             failed — the next `fermut coverage` will retry these files."
-        );
-    }
-    report_done(
-        &loaded,
-        &db_path,
-        Done::Incremental {
-            reran: rerun.len(),
-            removed: deleted_tests.len(),
-            pruned_files,
-        },
-    );
-    Ok(Refreshed {
-        path: db_path,
-        passed: ran_ok,
     })
+}
+
+/// Why the whole suite is about to run. `turned_on`: `--subprocess` is new to
+/// a DB measured without it. `other_source`: the source the DB was measured
+/// over and the one asked for, when they differ. `unknown`: no usable sidecar.
+fn rebuild_notice(
+    db_path: &Path,
+    forced: bool,
+    turned_on: bool,
+    other_source: Option<(&str, &str)>,
+    unknown: bool,
+) -> String {
+    let db = shown(db_path);
+    if forced {
+        "Running full test suite under coverage…".into()
+    } else if turned_on {
+        format!("{db} was measured without --subprocess; rebuilding fully.")
+    } else if let Some((recorded, now)) = other_source {
+        format!("{db} was measured over {recorded}, not {now}; rebuilding fully.")
+    } else if unknown && db_path.exists() {
+        format!(
+            "{db} has no current fermut fingerprint sidecar (missing, or written by \
+             another fermut version); rebuilding fully to establish an incremental \
+             baseline."
+        )
+    } else {
+        "Running full test suite under coverage…".into()
+    }
+}
+
+/// What an incremental refresh is about to do, one message per part.
+fn refresh_notices(plan: &IncrementalPlan, db_path: &Path) -> Vec<String> {
+    let mut out = Vec::new();
+    // A changed source that nothing in the DB covers re-runnably (covered
+    // only by an untracked test — a root conftest, a test outside the tests
+    // dir — or its coverers were deleted). We can't refresh that coverage
+    // incrementally; the baseline still advances so the change isn't
+    // re-detected forever. A pure deletion with no coverer is fine — its
+    // rows are pruned later, nothing goes stale.
+    let uncovered = plan
+        .changed_sources
+        .iter()
+        .filter(|s| !plan.reimported.contains(*s))
+        .count();
+    if uncovered > 0 {
+        out.push(format!(
+            "warning: {uncovered} source file(s) changed but no re-runnable test covers \
+             them in {} — their coverage may be stale. Run `fermut coverage --full` \
+             to rebuild.",
+            shown(db_path)
+        ));
+    }
+    if !plan.tests_for_sources.is_empty() {
+        out.push(format!(
+            "{} changed or removed source file(s); re-measuring the {} \
+             test file(s) that cover them.",
+            plan.changed_sources.len() + plan.deleted_sources.len(),
+            plan.tests_for_sources.len()
+        ));
+    }
+    if !plan.rerun.is_empty() {
+        let paths: String = plan
+            .rerun
+            .iter()
+            .map(|f| format!("\n  {}", shown(f)))
+            .collect();
+        out.push(format!(
+            "appending coverage for {} test path(s):{paths}",
+            plan.rerun.len()
+        ));
+    }
+    if !plan.deleted_tests.is_empty() {
+        out.push(format!(
+            "purging contexts for {} removed test file(s).",
+            plan.deleted_tests.len()
+        ));
+    }
+    out
+}
+
+fn purged_notice(purged: usize) -> Option<String> {
+    (purged > 0).then(|| format!("Purged {purged} stale context(s)."))
+}
+
+/// The removed source files, listed unless a long list would fill a log.
+fn pruned_notice(paths: &[String], terminal: bool) -> Option<String> {
+    if paths.is_empty() {
+        return None;
+    }
+    let list: String = if paths.len() <= 10 || terminal {
+        paths.iter().map(|p| format!("\n  {p}")).collect()
+    } else {
+        String::new()
+    };
+    Some(format!(
+        "dropping {} removed source file(s):{list}",
+        paths.len()
+    ))
 }
 
 /// What an incremental refresh has to do, derived from the fingerprint diff and
@@ -583,85 +628,6 @@ fn plan_incremental(
     }))
 }
 
-/// Sidecar path: the DB path with `.fermut-fingerprints.json` appended, so a
-/// cache that captures the `.coverage` DB captures its baseline too.
-/// Pick a coverage.py core that records per-test contexts.
-///
-/// On CPython >= 3.14 coverage.py defaults to `core=sysmon`, which doesn't
-/// support dynamic contexts. It only falls back when its config asks for them;
-/// pytest-cov's `--cov-context=test` switches contexts through the API instead,
-/// so coverage.py keeps sysmon and credits each line to the first test that
-/// ran it (warning `no-sysmon-context`). Fewer covering tests per line means
-/// the real killer may never be selected: false survivors.
-///
-/// `current` is the caller's `COVERAGE_CORE`. Unset → `ctrace` (the default
-/// before 3.14; coverage.py falls back to `pytrace` itself where the C tracer
-/// is missing). Set → respected, with a warning for `sysmon`.
-fn set_coverage_core(cmd: &mut Command, current: Option<&std::ffi::OsStr>) {
-    match current {
-        None => {
-            cmd.env("COVERAGE_CORE", "ctrace");
-        }
-        Some(core) if core == "sysmon" => eprintln!(
-            "warning: COVERAGE_CORE=sysmon records only the first test that runs each \
-             line, so per-test coverage will be incomplete and mutants may survive \
-             tests that would kill them. Unset it (fermut then uses ctrace) or set \
-             COVERAGE_CORE=ctrace."
-        ),
-        Some(_) => {}
-    }
-}
-
-/// `exe` (`pytest` or `rstest`) run from `base_dir` with its coverage data
-/// going to `db_path`. With an interpreter, `<python> -m pytest` (or the
-/// venv's `rstest --python <python>`), so coverage runs on that interpreter's
-/// pytest-cov with no reliance on PATH; otherwise a bare console script. See
-/// [`crate::runner::pytest::framework_command`].
-fn pytest_command(base_dir: &Path, db_path: &Path, python: Option<&Path>, exe: &str) -> Command {
-    let mut cmd = crate::runner::pytest::framework_command(python, exe);
-    crate::runner::sanitize_python_env(&mut cmd);
-    cmd.current_dir(base_dir);
-    cmd.env("COVERAGE_FILE", db_path);
-    cmd
-}
-
-/// The node ids `pytest --collect-only` finds under `tests` now, run the way
-/// [`run_pytest`] runs the suite. `None` when collection didn't finish cleanly
-/// (an error, or nothing collected): then nothing tells a dead id from a live
-/// one. The reporter writes the ids, so `-q`/`-v` in `addopts` can't change
-/// the format.
-fn collect_ids(
-    base_dir: &Path,
-    tests: &Path,
-    extra: &[String],
-    python: Option<&Path>,
-    exe: &str,
-) -> Result<Option<std::collections::BTreeSet<String>>> {
-    let scratch = tempfile::tempdir().context("creating collection scratch dir")?;
-    let ids = scratch.path().join("collected.txt");
-    // A `--cov` in `addopts` must not erase the real DB: `--no-cov` turns it
-    // off, and the scratch `COVERAGE_FILE` catches anything left.
-    let mut cmd = pytest_command(base_dir, &scratch.path().join(".coverage"), python, exe);
-    inject_collect_context(&mut cmd, scratch.path(), base_dir)?;
-    cmd.env("FERMUT_COLLECTED", &ids);
-    cmd.args(extra);
-    cmd.args(["--collect-only", "--no-cov", "-p", "no:cacheprovider"]);
-    serial(&mut cmd, python, exe);
-    cmd.arg(rel_to(tests, base_dir).unwrap_or_else(|| tests.to_path_buf()));
-    // Can't spawn is no worse than a failed collection: a refresh with nothing
-    // to re-run needs no pytest at all.
-    let ok = cmd
-        .stdout(std::process::Stdio::null())
-        .status()
-        .is_ok_and(|s| s.success());
-    if !ok {
-        return Ok(None);
-    }
-    let raw = std::fs::read_to_string(&ids).unwrap_or_default();
-    let live: std::collections::BTreeSet<String> = raw.lines().map(str::to_owned).collect();
-    Ok((!live.is_empty()).then_some(live))
-}
-
 /// Base-dir-relative test files under `tests` that still exist but recorded a
 /// node id `live` no longer holds. A parametrize id built from data (a glob of
 /// YAML files, an enumerated list) changes while the test file doesn't, so the
@@ -693,307 +659,6 @@ fn files_with_dead_ids(
     Ok((files.into_iter().collect(), example))
 }
 
-/// `--runner` / `coverage_runner` (CLI first) override the guess; `auto`
-/// takes rstest when `rstest_found`.
-fn coverage_exe(chosen: Option<crate::config::CoverageRunner>, rstest_found: bool) -> &'static str {
-    use crate::config::CoverageRunner::{Pytest, Rstest};
-    match chosen {
-        Some(Rstest) => "rstest",
-        Some(Pytest) => "pytest",
-        _ if rstest_found => "rstest",
-        _ => "pytest",
-    }
-}
-
-/// The venv's pytest predates 9. rstest runs its bundled pytest 9, where a
-/// suite pinned below it can fail collection (removed internals, deprecations
-/// turned errors) and leave a near-empty DB: click and flask both did. So
-/// `auto` keeps pytest there; `coverage_runner = "rstest"` still forces it.
-fn pre9_pytest(python: Option<&Path>) -> bool {
-    let out = Command::new(crate::runner::python::interpreter(python))
-        .args([
-            "-c",
-            "import importlib.metadata as m; print(m.version('pytest'))",
-        ])
-        .output();
-    let version = out.map(|o| String::from_utf8_lossy(&o.stdout).into_owned());
-    let old = version.as_deref().is_ok_and(major_below_9);
-    if old {
-        eprintln!(
-            "rstest is installed, but pytest {} predates rstest's bundled pytest 9; \
-             measuring with pytest (coverage_runner = \"rstest\" forces rstest).",
-            version.as_deref().unwrap_or("?").trim()
-        );
-    }
-    old
-}
-
-/// `8.4.2` → true, `9.1.1` → false; unparsable (no pytest) → false.
-fn major_below_9(version: &str) -> bool {
-    version
-        .trim()
-        .split('.')
-        .next()
-        .and_then(|m| m.parse::<u32>().ok())
-        .is_some_and(|m| m < 9)
-}
-
-/// Whether the interpreter's venv ships the `rstest` binary (beside it in
-/// `bin/`/`Scripts/`). Not PATH: a global rstest may have no worker in this
-/// interpreter.
-fn rstest_beside(python: Option<&Path>) -> bool {
-    python.and_then(Path::parent).is_some_and(|d| {
-        d.join("rstest")
-            .with_extension(std::env::consts::EXE_EXTENSION)
-            .is_file()
-    })
-}
-
-/// One test process. pytest-xdist (`-n auto` in addopts) crashes
-/// pytest-cov's per-test contexts (workers race on the data file: `no such
-/// table: context`, INTERNALERROR) and leaves an empty `.coverage`. Last `-n`
-/// wins over addopts and user args; for pytest only passed when xdist is
-/// installed, or `-n` is unrecognized. rstest always owns `-n`.
-fn serial(cmd: &mut Command, python: Option<&Path>, exe: &str) {
-    if exe == "rstest" {
-        cmd.args(["-n", "0"]);
-    } else if crate::runner::pytest::importable(python, "xdist") {
-        cmd.arg("-n0");
-    }
-}
-
-/// Invoke `pytest <targets> --cov=<target> --cov-context=test [--cov-append]`
-/// from `base_dir`, inheriting stdio so the user sees the live test run.
-/// Coverage data goes to `db_path` (via `COVERAGE_FILE`), the same file every
-/// purge, prune and sidecar step here operates on. Returns whether pytest
-/// exited 0, so the caller can decide whether to advance the fingerprint
-/// baseline.
-#[allow(clippy::too_many_arguments)]
-fn run_pytest(
-    base_dir: &Path,
-    cov_target: &Path,
-    db_path: &Path,
-    targets: &[PathBuf],
-    append: bool,
-    extra: &[String],
-    python: Option<&Path>,
-    exe: &str,
-    subprocess: bool,
-) -> Result<bool> {
-    // Without `COVERAGE_FILE` pytest-cov writes `<base_dir>/.coverage` (or the
-    // project's `[run] data_file`) whatever `--output` says, so the data and
-    // the file we purge, append to and fingerprint drift apart. coverage.py
-    // lets the env var override the config file's `data_file`.
-    let mut cmd = pytest_command(base_dir, db_path, python, exe);
-    set_coverage_core(&mut cmd, std::env::var_os("COVERAGE_CORE").as_deref());
-    cmd.arg(format!("--cov={}", cov_target.display()));
-    cmd.arg("--cov-context=test");
-    // fermut's reporter plugin records import-time coverage under
-    // `<test module>|collect` instead of the anonymous `""` context, so
-    // mutants in module-level code get a test module to run. Must outlive
-    // the pytest run.
-    let plugin_dir = tempfile::tempdir().context("creating reporter plugin dir")?;
-    inject_collect_context(&mut cmd, plugin_dir.path(), base_dir)?;
-    if subprocess {
-        cmd.env("FERMUT_SUBPROCESS_COVERAGE", "1");
-    }
-    // Test outcomes, for when pytest's exit code can't say (see `combine`).
-    let result_file = plugin_dir.path().join("result.jsonl");
-    cmd.env(crate::runner::pytest_result::RESULT_ENV, &result_file);
-    if append {
-        cmd.arg("--cov-append");
-    }
-    for arg in extra {
-        cmd.arg(arg);
-    }
-    // rstest's pool keeps per-test contexts, but its parallel combine doesn't
-    // merge into an existing `.coverage`: an `--cov-append` refresh (a few
-    // test files) runs in one session, where pytest-cov appends itself.
-    if exe != "rstest" || append {
-        serial(&mut cmd, python, exe);
-    }
-    for t in targets {
-        // Pass targets relative to base_dir so recorded pytest node ids stay
-        // relative — matches the purge prefixes and the reader's rebasing.
-        cmd.arg(rel_to(t, base_dir).unwrap_or_else(|| t.clone()));
-    }
-    // Everything this command prints is progress, so pytest's output goes to
-    // stderr too: stdout carries `baseline --format json` and the MCP
-    // server's JSON-RPC stream, both of which run this in-process.
-    cmd.stdout(std::process::Stdio::from(std::io::stderr()));
-    let fragments_before = fragments(db_path);
-    let status = crate::util::retry_etxtbsy(|| cmd.status())
-        .with_context(|| format!("spawning {exe} (is {exe} + pytest-cov installed?)"))?;
-    // pytest exits non-zero when tests fail. Coverage data is still written for
-    // the tests that ran, so warn rather than abort — the user wants the
-    // `.coverage` either way. Returns whether it succeeded so the caller can
-    // decide whether to advance the fingerprint baseline (a failed run must not
-    // mark files as freshly measured).
-    // An incremental re-run that collects nothing (a re-run directory or an
-    // edited test file left with no tests) has nothing to re-measure: its stale
-    // contexts are already purged, so the DB is current.
-    if append && status.code() == Some(5) {
-        eprintln!("no tests collected from the re-run paths; nothing to re-measure.");
-        return Ok(true);
-    }
-    // 4: a target path doesn't exist; 5: nothing collected. Either way no
-    // test ran, so there is no coverage to keep, only a wrong path to fix.
-    if let Some(code @ (4 | 5)) = status.code() {
-        bail!(
-            "pytest exited {code} ({}) running from {} with {}; no coverage was \
-             recorded. Check `--tests` / `tests`",
-            if code == 4 {
-                "a test path wasn't found"
-            } else {
-                "no tests were collected"
-            },
-            base_dir.display(),
-            targets
-                .iter()
-                .map(|t| t.display().to_string())
-                .collect::<Vec<_>>()
-                .join(" "),
-        );
-    }
-    // pytest-cov writes parallel fragments and combines them into `db_path`
-    // at session end. A combine that raised (INTERNALERROR, exit 3) leaves
-    // only fragments: `db_path` is missing or stale, and a run reading it
-    // would silently lose per-test selection.
-    let left: Vec<PathBuf> = fragments(db_path)
-        .difference(&fragments_before)
-        .cloned()
-        .collect();
-    if !left.is_empty() {
-        combine(&left, db_path, base_dir, python, plugin_dir.path())?;
-        // Exit 3 is the combine's; the tests' own outcome is in the result.
-        let passed = std::fs::read_to_string(&result_file)
-            .ok()
-            .and_then(|t| crate::runner::pytest_result::RunResult::parse(&t))
-            .is_some_and(|r| {
-                !r.began.is_empty()
-                    && r.unfinished.is_none()
-                    && r.failures.is_empty()
-                    && r.collect_errors.is_empty()
-                    && !r.conftest_error
-                    && r.config_error.is_none()
-            });
-        if !passed {
-            eprintln!("warning: tests failed; coverage was still recorded for the tests that ran.");
-        }
-        return Ok(passed);
-    }
-    if !status.success() {
-        eprintln!(
-            "warning: pytest exited with a failure status; coverage was still \
-             recorded for the tests that ran."
-        );
-    }
-    Ok(status.success())
-}
-
-/// Combine the parallel data files pytest-cov failed to combine into `db_path`
-/// (appending to it), under an empty config: the project's is what broke the
-/// combine (a `[paths]` result path with a wildcard), and the files hold this
-/// checkout's own paths, so nothing needs remapping.
-fn combine(
-    left: &[PathBuf],
-    db_path: &Path,
-    base_dir: &Path,
-    python: Option<&Path>,
-    scratch: &Path,
-) -> Result<()> {
-    let rc = scratch.join("combine.rc");
-    std::fs::write(&rc, "").with_context(|| format!("writing {}", rc.display()))?;
-    let mut cmd = Command::new(crate::runner::python::interpreter(python));
-    crate::runner::sanitize_python_env(&mut cmd);
-    cmd.current_dir(base_dir)
-        .env("COVERAGE_FILE", db_path)
-        .args(["-m", "coverage", "combine", "--append"])
-        .arg(format!("--rcfile={}", rc.display()))
-        .args(left);
-    let out = cmd
-        .output()
-        .context("running `python -m coverage combine`")?;
-    if !out.status.success() {
-        bail!(
-            "pytest-cov didn't combine its data into {}: {} parallel data file(s) \
-             left behind, e.g. {}, and `coverage combine` without the project's \
-             config failed too:\n{}\nSee the INTERNALERROR above. A known cause is a \
-             `[paths]` (`[tool.coverage.paths]`) entry whose first path has a \
-             wildcard; fix it, or point pytest-cov at a config without it with \
-             `--pytest-arg=--cov-config=<file>`",
-            shown(db_path),
-            left.len(),
-            left[0].display(),
-            String::from_utf8_lossy(&out.stderr).trim(),
-        );
-    }
-    eprintln!(
-        "warning: pytest-cov failed to combine its data (the INTERNALERROR above; \
-         often a `[paths]` entry with a wildcard in its first path). fermut combined \
-         the {} data file(s) into {} itself, without the project's coverage config.",
-        left.len(),
-        shown(db_path),
-    );
-    Ok(())
-}
-
-/// coverage.py's parallel data files beside `db_path` (`.coverage.<host>.<pid>.<rand>`),
-/// which a successful combine removes.
-fn fragments(db_path: &Path) -> std::collections::BTreeSet<PathBuf> {
-    let (Some(dir), Some(name)) = (db_path.parent(), db_path.file_name()) else {
-        return Default::default();
-    };
-    let prefix = format!("{}.", name.to_string_lossy());
-    let sidecar = fingerprints_path(db_path);
-    let dir = if dir.as_os_str().is_empty() {
-        Path::new(".")
-    } else {
-        dir
-    };
-    std::fs::read_dir(dir)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| {
-            p.file_name()
-                .is_some_and(|n| n.to_string_lossy().starts_with(&prefix))
-                && p.file_name() != sidecar.file_name()
-        })
-        .collect()
-}
-
-/// Load fermut's reporter plugin (written into `plugin_dir`) with
-/// `FERMUT_COLLECT_CONTEXT` set, so collecting a test module records the
-/// lines its imports run as `<module>|collect`. The plugin dir goes last on
-/// `PYTHONPATH` so it never shadows project modules.
-fn inject_collect_context(cmd: &mut Command, plugin_dir: &Path, root: &Path) -> Result<()> {
-    use crate::runner::pytest_result::{REPORTER_MODULE, REPORTER_SOURCE};
-    let file = plugin_dir.join(format!("{REPORTER_MODULE}.py"));
-    std::fs::write(&file, REPORTER_SOURCE)
-        .with_context(|| format!("writing {}", file.display()))?;
-    // The project first, as `fermut run` puts its mirror (`mirror_pythonpath`),
-    // so a package that isn't installed still imports.
-    let mut paths: Vec<PathBuf> = [root.join("src"), root.to_path_buf()]
-        .into_iter()
-        .filter(|p| p.is_dir())
-        .collect();
-    paths.extend(
-        std::env::var_os("PYTHONPATH")
-            .map(|v| std::env::split_paths(&v).collect::<Vec<_>>())
-            .unwrap_or_default(),
-    );
-    paths.push(plugin_dir.to_path_buf());
-    cmd.env(
-        "PYTHONPATH",
-        std::env::join_paths(paths).context("joining PYTHONPATH")?,
-    );
-    cmd.env("FERMUT_COLLECT_CONTEXT", "1");
-    cmd.arg("-p").arg(REPORTER_MODULE);
-    Ok(())
-}
-
 /// What a `fermut coverage` invocation did, for the summary line.
 enum Done {
     /// A full-suite (re)build wrote the whole database.
@@ -1011,34 +676,8 @@ enum Done {
 /// Print a short "what now" footer. If the loaded config doesn't already wire
 /// coverage, tell the user the one thing they need to do.
 fn report_done(loaded: &LoadedConfig, db_path: &Path, done: Done) {
-    match done {
-        Done::Full => eprintln!("\nWrote {}.", shown(db_path)),
-        Done::Incremental {
-            reran,
-            removed,
-            pruned_files,
-        } => {
-            let mut parts: Vec<String> = Vec::new();
-            if reran > 0 {
-                parts.push(format!("re-ran {reran} test file(s)"));
-            }
-            if removed > 0 {
-                parts.push(format!("dropped {removed} removed test file(s)"));
-            }
-            if pruned_files > 0 {
-                parts.push(format!("dropped {pruned_files} removed source file(s)"));
-            }
-            if parts.is_empty() {
-                // Source changed but no coverer was re-runnable (see the warning
-                // above); the baseline advanced but the DB is otherwise unchanged.
-                eprintln!("\nCoverage baseline updated (nothing to re-run).");
-            } else {
-                eprintln!("\nRefreshed coverage — {}.", parts.join(", "));
-            }
-        }
-    }
-    let configured = loaded.file.coverage.is_some();
-    if configured {
+    eprintln!("\n{}", done_notice(db_path, &done));
+    if loaded.file.coverage.is_some() {
         eprintln!("`fermut run` will use it.");
     } else {
         // The config resolves paths from its own directory.
@@ -1048,6 +687,34 @@ fn report_done(loaded: &LoadedConfig, db_path: &Path, done: Done) {
             shown(db_path),
             display_rel(db_path, &loaded.base_dir)
         );
+    }
+}
+
+fn done_notice(db_path: &Path, done: &Done) -> String {
+    let Done::Incremental {
+        reran,
+        removed,
+        pruned_files,
+    } = done
+    else {
+        return format!("Wrote {}.", shown(db_path));
+    };
+    let parts: Vec<String> = [
+        (reran, "re-ran", "test"),
+        (removed, "dropped", "removed test"),
+        (pruned_files, "dropped", "removed source"),
+    ]
+    .into_iter()
+    .filter(|(n, ..)| **n > 0)
+    .map(|(n, did, what)| format!("{did} {n} {what} file(s)"))
+    .collect();
+    if parts.is_empty() {
+        // Source changed but no coverer was re-runnable (see
+        // [`refresh_notices`]); the baseline advanced but the DB is otherwise
+        // unchanged.
+        "Coverage baseline updated (nothing to re-run).".into()
+    } else {
+        format!("Refreshed coverage — {}.", parts.join(", "))
     }
 }
 

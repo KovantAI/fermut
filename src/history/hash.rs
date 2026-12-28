@@ -6,7 +6,9 @@ use std::path::Path;
 
 use sha2::{Digest, Sha256};
 
-use crate::config::Config;
+use crate::config::{
+    Config, CoverageConfig, ExecConfig, MemoryCap, OperatorProfile, PathOverrides,
+};
 
 /// Feed a length-delimited byte field. Prefixing each variable-length,
 /// user-controlled value with its length stops adjacent fields from
@@ -45,6 +47,75 @@ pub fn universe_hash(cfg: &Config) -> String {
 }
 
 fn hash_with_shard(cfg: &Config, shard: Option<(u32, u32)>, mutants_from: Option<&Path>) -> String {
+    // No `..`: a new field doesn't compile until it is fed below or ignored
+    // here by name. Ignored fields don't change which mutants are scored or
+    // what their verdicts mean.
+    let Config {
+        source_root,
+        tests: _, // fed through `tests_path()`
+        jobs: _,
+        exec,
+        ty_filter,
+        ruff_filter,
+        tce,
+        experimental,
+        mutate_migrations,
+        parity,
+        operator_profile,
+        ops_allow,
+        ops_deny,
+        overrides,
+        diff_base,
+        since,
+        coverage,
+        hypothesis_seed,
+        pytest_args,
+        sidecars: _,      // where results are stored and reused
+        smart_order: _,   // speed only
+        pytest_plugin: _, // verdict-neutral
+        sample_ratio,
+        sample_seed,
+        shard: _,        // the `shard` argument
+        mutants_from: _, // the `mutants_from` argument
+        select: _,       // such a run splices into the full run's report
+        unittest_pattern,
+        unittest_top_level,
+        unittest_cwd,
+        equiv_detect,
+        fail_under: _,         // a gate on the score, not part of it
+        stryker_thresholds: _, // display only
+        exclude,
+        ignore_patterns,
+        record_kill_sets: _, // extra output, same verdicts
+        only_dominators,
+        inferred_audit_rate: _,
+    } = cfg;
+    let ExecConfig {
+        runner,
+        schemata: _, // verdict-equivalent by design
+        python,
+        isolation: _,
+        timeout_secs,
+        // The two below move only the ceiling of a mutant's timeout. Not fed
+        // so far; feeding them would split existing history.
+        timeout_explicit: _,
+        baseline_timeout_secs: _,
+        timeout_factor,
+        baseline_secs: _, // a measurement, differs every run
+        max_time_secs: _, // a leftover wave must share its first run's hash
+        max_memory,
+        verify_baseline: _,
+        private_home,
+        keep_output: _,
+    } = exec;
+    let CoverageConfig {
+        path: coverage_path,
+        contexts,
+        unselected: _, // only names the skip reason
+        note: _,
+    } = coverage;
+    // `roots` are absolute checkout paths.
+    let PathOverrides { roots: _, entries } = overrides;
     let mut h = Sha256::new();
     // v2: folds in the mutant-universe / comparability inputs the score
     // actually depends on but v1 ignored — parity operators, diff scope
@@ -57,27 +128,27 @@ fn hash_with_shard(cfg: &Config, shard: Option<(u32, u32)>, mutants_from: Option
     // must no longer hash identically to a full run (which is what forced the
     // PR gate onto `--no-history` and the trend merge onto a manual `ci_scope`).
     h.update(b"v2|runner=");
-    h.update(format!("{:?}", cfg.exec.runner).as_bytes());
+    h.update(format!("{:?}", runner).as_bytes());
     h.update(b"|python=");
-    match &cfg.exec.python {
+    match python {
         Some(p) => feed(&mut h, p.as_os_str().as_encoded_bytes()),
         None => h.update(b"none"),
     }
     h.update(b"|timeout=");
-    h.update(cfg.exec.timeout_secs.to_le_bytes());
+    h.update(timeout_secs.to_le_bytes());
     // Scores under a budgeted timeout aren't comparable with flat-timeout
     // ones. Fed only when set, so existing hashes are unchanged.
-    if let Some(f) = cfg.exec.timeout_factor {
+    if let Some(f) = timeout_factor {
         h.update(b"|timeout_factor=");
         h.update(f.to_le_bytes());
     }
     // Explicit caps only, as in the cache scope (engine.rs).
-    if let crate::config::MemoryCap::Bytes(b) = cfg.exec.max_memory {
+    if let MemoryCap::Bytes(b) = max_memory {
         h.update(b"|max_memory=");
         h.update(b.to_le_bytes());
     }
     h.update(b"|hseed=");
-    if let Some(s) = cfg.hypothesis_seed {
+    if let Some(s) = hypothesis_seed {
         h.update(s.to_le_bytes());
     } else {
         h.update(b"none");
@@ -87,7 +158,7 @@ fn hash_with_shard(cfg: &Config, shard: Option<(u32, u32)>, mutants_from: Option
     // moved only order-dependent mutants).
     // Fed only on opt-out, like the seed below: existing history keeps its
     // hash under the (new) private-home default.
-    if !cfg.exec.private_home {
+    if !private_home {
         h.update(b"|home=real");
     }
     let seed = crate::runner::hash_seed();
@@ -96,42 +167,60 @@ fn hash_with_shard(cfg: &Config, shard: Option<(u32, u32)>, mutants_from: Option
         h.update(seed.as_bytes());
     }
     h.update(b"|args=");
-    h.update((cfg.pytest_args.len() as u64).to_le_bytes());
-    for a in &cfg.pytest_args {
+    h.update((pytest_args.len() as u64).to_le_bytes());
+    for a in pytest_args {
         feed(&mut h, a.as_bytes());
     }
+    // Which tests unittest discovers and where it runs them. Fed only when
+    // set, so existing history keeps its hash.
+    if let Some(p) = unittest_pattern {
+        h.update(b"|ut_pattern=");
+        feed(&mut h, p.as_bytes());
+    }
+    // Relative to the project root, not `source_root`: both usually sit
+    // above or beside it (`.`, `Tests`).
+    for (tag, dir) in [
+        (&b"|ut_top="[..], unittest_top_level),
+        (&b"|ut_cwd="[..], unittest_cwd),
+    ] {
+        if let Some(d) = dir {
+            h.update(tag);
+            let root = super::resolve_root(source_root);
+            feed(&mut h, rel_to(&root, d).as_bytes());
+        }
+    }
     h.update(b"|cov=");
-    h.update(if cfg.coverage.contexts.is_some() {
+    h.update(if contexts.is_some() {
         &b"on"[..]
     } else {
         &b"off"[..]
     });
     h.update(b"|exp=");
-    h.update(if cfg.experimental {
+    h.update(if *experimental {
         &b"on"[..]
     } else {
         &b"off"[..]
     });
     // Fed only on opt-in, so history without migrations keeps its hash.
-    if cfg.mutate_migrations {
+    if *mutate_migrations {
         h.update(b"|migrations=on");
     }
-    feed_ops(&mut h, &cfg.ops_allow, &cfg.ops_deny);
+    feed_ops(&mut h, ops_allow, ops_deny);
     // Parity operators expand the mutant set, so a parity run's score is not
     // comparable to a non-parity one.
     h.update(b"|parity=");
-    h.update(if cfg.parity { &b"on"[..] } else { &b"off"[..] });
+    h.update(if *parity { &b"on"[..] } else { &b"off"[..] });
     // The operator profile changes the ROR/logical mutant set. Fed only when
     // not `classic` (the default before 0.7), so classic history entries keep
     // their hash, and the switch of the default to `minimal` shows in `trend`
     // as a config step, not a score regression.
-    if cfg.operator_profile != crate::config::OperatorProfile::Classic {
+    if *operator_profile != OperatorProfile::Classic {
         h.update(b"|profile=");
-        h.update(cfg.operator_profile.name().as_bytes());
+        h.update(operator_profile.name().as_bytes());
     }
     // `[[overrides]]` change the universe per path. Fed only when present, so
     // configs without them keep their hash.
-    for o in &cfg.overrides.entries {
+    for o in entries {
         h.update(b"|override=");
         for p in &o.paths {
             feed(&mut h, p.as_bytes());
@@ -142,7 +231,7 @@ fn hash_with_shard(cfg: &Config, shard: Option<(u32, u32)>, mutants_from: Option
     // A run with inferred kills is not comparable to an all-observed one:
     // `trend` shows the switch as a config change, not a score move. Fed only
     // when on, so existing hashes are unchanged.
-    if cfg.only_dominators {
+    if *only_dominators {
         h.update(b"|dominators=inferred");
     }
     // Diff scope. A run restricted to changed lines scores over a different
@@ -150,10 +239,10 @@ fn hash_with_shard(cfg: &Config, shard: Option<(u32, u32)>, mutants_from: Option
     // exclusive at the parser. The spec/base string is included so a full run
     // and a `--since origin/main` run get distinct hashes.
     h.update(b"|scope=");
-    if let Some(spec) = &cfg.since {
+    if let Some(spec) = since {
         h.update(b"since:");
         feed(&mut h, spec.as_bytes());
-    } else if let Some(base) = &cfg.diff_base {
+    } else if let Some(base) = diff_base {
         h.update(b"diff:");
         feed(&mut h, base.as_bytes());
     } else {
@@ -163,22 +252,22 @@ fn hash_with_shard(cfg: &Config, shard: Option<(u32, u32)>, mutants_from: Option
     // estimate, not comparable to a full run. Ratio + seed both matter: a
     // different seed selects a different subset.
     h.update(b"|sample=");
-    match cfg.sample_ratio {
+    match sample_ratio {
         Some(r) => {
             h.update(b"ratio:");
             h.update(r.to_bits().to_le_bytes());
             h.update(b":seed:");
-            h.update(cfg.sample_seed.unwrap_or(0).to_le_bytes());
+            h.update(sample_seed.unwrap_or(0).to_le_bytes());
         }
         None => h.update(b"none"),
     }
     // Excluded paths change which files produce mutants at all. Sorted so the
     // hash is order-independent.
     h.update(b"|exclude=");
-    if cfg.exclude.is_empty() {
+    if exclude.is_empty() {
         h.update(b"none");
     } else {
-        let mut ex = cfg.exclude.clone();
+        let mut ex = exclude.clone();
         ex.sort();
         h.update((ex.len() as u64).to_le_bytes());
         for g in ex {
@@ -187,8 +276,8 @@ fn hash_with_shard(cfg: &Config, shard: Option<(u32, u32)>, mutants_from: Option
     }
     // Same for line patterns. Fed only when set, so existing hashes are
     // unchanged.
-    if !cfg.ignore_patterns.is_empty() {
-        let mut pats = cfg.ignore_patterns.clone();
+    if !ignore_patterns.is_empty() {
+        let mut pats = ignore_patterns.clone();
         pats.sort();
         h.update(b"|ignore_patterns=");
         h.update((pats.len() as u64).to_le_bytes());
@@ -219,27 +308,23 @@ fn hash_with_shard(cfg: &Config, shard: Option<(u32, u32)>, mutants_from: Option
     // run, shrinking the denominator. A `--ruff`/`--ty` run is not comparable
     // to one without.
     h.update(b"|ruff=");
-    h.update(if cfg.ruff_filter {
+    h.update(if *ruff_filter {
         &b"on"[..]
     } else {
         &b"off"[..]
     });
     h.update(b"|ty=");
-    h.update(if cfg.ty_filter {
-        &b"on"[..]
-    } else {
-        &b"off"[..]
-    });
+    h.update(if *ty_filter { &b"on"[..] } else { &b"off"[..] });
     // The TCE pre-filter drops provably-equivalent mutants before they run,
     // shrinking the denominator just like ruff/ty. A `--tce` run scores over a
     // different mutant universe than one without it.
     h.update(b"|tce=");
-    h.update(if cfg.tce { &b"on"[..] } else { &b"off"[..] });
+    h.update(if *tce { &b"on"[..] } else { &b"off"[..] });
     // Equivalent-mutant detection flips otherwise-`Survived` mutants to
     // `Equivalent`, removing them from the killable denominator and moving the
     // score. On by default; `--no-equiv-detect` changes the universe.
     h.update(b"|equiv=");
-    h.update(if cfg.equiv_detect {
+    h.update(if *equiv_detect {
         &b"on"[..]
     } else {
         &b"off"[..]
@@ -251,13 +336,10 @@ fn hash_with_shard(cfg: &Config, shard: Option<(u32, u32)>, mutants_from: Option
     // whose absolute paths differ; `source_root` itself is deliberately NOT
     // hashed for the same reason (it's project/checkout identity, not shape).
     h.update(b"|tests=");
-    feed(
-        &mut h,
-        rel_to(&cfg.source_root, &cfg.tests_path()).as_bytes(),
-    );
+    feed(&mut h, rel_to(source_root, &cfg.tests_path()).as_bytes());
     h.update(b"|covpath=");
-    match &cfg.coverage.path {
-        Some(p) => feed(&mut h, rel_to(&cfg.source_root, p).as_bytes()),
+    match coverage_path {
+        Some(p) => feed(&mut h, rel_to(source_root, p).as_bytes()),
         None => h.update(b"none"),
     }
     hex::encode(h.finalize())
@@ -292,7 +374,7 @@ fn feed_ops(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::{CoverageConfig, ExecConfig, SidecarConfig};
+    use crate::config::SidecarConfig;
     use std::path::PathBuf;
 
     /// Minimal `Config` for exercising `config_hash`. Only the fields the hash
@@ -599,6 +681,35 @@ mod tests {
             ..cfg()
         });
         assert_eq!(a, b, "same relative suite across checkouts must match");
+    }
+
+    #[test]
+    fn unittest_discovery_changes_the_hash_but_not_the_checkout() {
+        let in_checkout = |f: fn(&Path, &mut Config)| {
+            let tmp = tempfile::tempdir().unwrap();
+            let root = tmp.path();
+            std::fs::write(root.join("pyproject.toml"), "").unwrap();
+            std::fs::create_dir(root.join("src")).unwrap();
+            let mut c = Config {
+                source_root: root.join("src"),
+                tests: Some(root.join("src/tests")),
+                ..cfg()
+            };
+            f(root, &mut c);
+            config_hash(&c)
+        };
+        let shapes: [fn(&Path, &mut Config); 6] = [
+            |_, _| {},
+            |_, c| c.unittest_pattern = Some("*_test.py".into()),
+            |r, c| c.unittest_top_level = Some(r.to_path_buf()),
+            |r, c| c.unittest_top_level = Some(r.join("Tests")),
+            |r, c| c.unittest_cwd = Some(r.to_path_buf()),
+            |r, c| c.unittest_cwd = Some(r.join("Tests")),
+        ];
+        let hashes = shapes.map(in_checkout);
+        assert_eq!(hashes, shapes.map(in_checkout), "checkout path leaked");
+        let distinct: std::collections::HashSet<_> = hashes.iter().collect();
+        assert_eq!(distinct.len(), shapes.len(), "{hashes:?}");
     }
 
     #[test]

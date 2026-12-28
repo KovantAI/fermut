@@ -27,6 +27,11 @@
 
 use std::process::Command;
 
+#[cfg(windows)]
+mod job;
+#[cfg(target_os = "macos")]
+mod watchdog;
+
 /// Env var the schemata template reads to cap each forked child.
 pub(crate) const CAP_ENV: &str = "FM_MEM_CAP";
 
@@ -92,42 +97,24 @@ fn set_data_limit(bytes: u64) -> std::io::Result<()> {
 
 /// Peak RSS (bytes) of the largest child fermut has reaped so far — after the
 /// baseline, at least the whole suite's. `None` where the cap isn't enforced.
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 pub(crate) fn children_peak_rss() -> Option<u64> {
+    if !ENFORCED {
+        return None;
+    }
     // SAFETY: getrusage fills a caller-owned, zeroed struct; nothing shared.
     #[allow(unsafe_code)] // sole FFI site: read reaped children's peak RSS
     let usage = unsafe {
         let mut usage: libc::rusage = std::mem::zeroed();
         (libc::getrusage(libc::RUSAGE_CHILDREN, &mut usage) == 0).then_some(usage)
     };
-    // Linux reports kilobytes.
-    usage.map(|u| u64::try_from(u.ru_maxrss).unwrap_or(0) * 1024)
+    // macOS reports bytes, Linux kilobytes.
+    let unit = if cfg!(target_os = "macos") { 1 } else { 1024 };
+    usage.map(|u| u64::try_from(u.ru_maxrss).unwrap_or(0) * unit)
 }
 
-#[cfg(target_os = "macos")]
-pub(crate) fn children_peak_rss() -> Option<u64> {
-    // SAFETY: as on Linux.
-    #[allow(unsafe_code)] // sole FFI site: read reaped children's peak RSS
-    let usage = unsafe {
-        let mut usage: libc::rusage = std::mem::zeroed();
-        (libc::getrusage(libc::RUSAGE_CHILDREN, &mut usage) == 0).then_some(usage)
-    };
-    // macOS reports bytes.
-    usage.map(|u| u64::try_from(u.ru_maxrss).unwrap_or(0))
-}
-
-/// Windows: the largest committed memory of any process in a finished run's
-/// job (the baseline's, first). See [`watch`].
 #[cfg(windows)]
-pub(crate) fn children_peak_rss() -> Option<u64> {
-    let peak = job::PEAK.load(std::sync::atomic::Ordering::Relaxed);
-    (peak > 0).then_some(peak)
-}
-
-#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
-pub(crate) fn children_peak_rss() -> Option<u64> {
-    None
-}
+pub(crate) use job::children_peak_rss;
 
 /// Watch the running process `pid` (just spawned) against `cap` until the
 /// returned guard drops (drop it once the run is over). macOS: the watchdog
@@ -170,174 +157,6 @@ impl Drop for Watch {
         #[cfg(windows)]
         if let Some(handle) = self.0 {
             job::release(handle);
-        }
-    }
-}
-
-#[cfg(windows)]
-mod job {
-    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-    use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
-    use windows_sys::Win32::System::JobObjects::{
-        AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
-        QueryInformationJobObject, SetInformationJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
-        JOB_OBJECT_LIMIT_PROCESS_MEMORY,
-    };
-    use windows_sys::Win32::System::Threading::{
-        OpenProcess, PROCESS_SET_QUOTA, PROCESS_TERMINATE,
-    };
-
-    /// Largest committed memory of any process in any finished run's job.
-    pub(super) static PEAK: AtomicU64 = AtomicU64::new(0);
-
-    const INFO_LEN: u32 = std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32;
-
-    /// A new job holding process `pid`, capping each of its processes'
-    /// committed memory at `cap`. `None` (warned once, run uncapped) when
-    /// Windows refuses, e.g. fermut sits in a job that forbids nesting.
-    ///
-    /// ponytail: `pid` runs a few microseconds before it joins, far too short
-    /// to allocate gigabytes or spawn children; spawn `CREATE_SUSPENDED` and
-    /// resume after assigning if that ever matters (needs the thread handle,
-    /// which `std::process::Child` doesn't expose).
-    pub(super) fn assign(pid: u32, cap: Option<u64>) -> Option<isize> {
-        // SAFETY: plain Win32 calls on handles this function owns: the job
-        // (closed on failure here, else by `release`) and the process handle
-        // (closed before returning). The limit struct is a zeroed,
-        // caller-owned local passed with its exact size.
-        #[allow(unsafe_code)] // sole FFI site: put a mutant run in a capped job
-        unsafe {
-            let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
-            if job.is_null() {
-                warn_once();
-                return None;
-            }
-            let joined = (|| {
-                if let Some(cap) = cap {
-                    let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
-                    info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_PROCESS_MEMORY;
-                    info.ProcessMemoryLimit = usize::try_from(cap).unwrap_or(usize::MAX);
-                    let set = SetInformationJobObject(
-                        job,
-                        JobObjectExtendedLimitInformation,
-                        std::ptr::from_ref(&info).cast(),
-                        INFO_LEN,
-                    );
-                    if set == 0 {
-                        return false;
-                    }
-                }
-                let process = OpenProcess(PROCESS_SET_QUOTA | PROCESS_TERMINATE, 0, pid);
-                if process.is_null() {
-                    return false;
-                }
-                let assigned = AssignProcessToJobObject(job, process) != 0;
-                CloseHandle(process);
-                assigned
-            })();
-            if !joined {
-                warn_once();
-                CloseHandle(job);
-                return None;
-            }
-            Some(job as isize)
-        }
-    }
-
-    /// Fold the job's peak per-process memory into [`PEAK`], then close it.
-    /// Closing doesn't touch the processes (no kill-on-close).
-    pub(super) fn release(handle: isize) {
-        let job = handle as HANDLE;
-        // SAFETY: `job` is the handle `assign` returned, closed exactly once
-        // here; the query writes at most `INFO_LEN` bytes into a zeroed local.
-        #[allow(unsafe_code)] // sole FFI site: read a finished run's peak, close its job
-        unsafe {
-            let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
-            let read = QueryInformationJobObject(
-                job,
-                JobObjectExtendedLimitInformation,
-                std::ptr::from_mut(&mut info).cast(),
-                INFO_LEN,
-                std::ptr::null_mut(),
-            );
-            if read != 0 {
-                PEAK.fetch_max(info.PeakProcessMemoryUsed as u64, Ordering::Relaxed);
-            }
-            CloseHandle(job);
-        }
-    }
-
-    fn warn_once() {
-        static WARNED: AtomicBool = AtomicBool::new(false);
-        let err = std::io::Error::last_os_error();
-        if !WARNED.swap(true, Ordering::Relaxed) {
-            tracing::warn!(
-                "couldn't put a test run in a Windows job object ({err}); \
-                 runs are not memory-capped"
-            );
-        }
-    }
-}
-
-#[cfg(target_os = "macos")]
-mod watchdog {
-    use crate::sync::lock_recover;
-    use std::sync::{Mutex, Once};
-    use std::time::Duration;
-
-    /// How often memory is sampled. A doubling loop can overshoot the cap by
-    /// what it allocates in one tick; still far below an uncapped run.
-    const TICK: Duration = Duration::from_millis(50);
-
-    /// (group leader pid, cap) of every running mutant.
-    static WATCHED: Mutex<Vec<(u32, u64)>> = Mutex::new(Vec::new());
-    static START: Once = Once::new();
-
-    pub(super) fn add(pid: u32, cap: u64) {
-        START.call_once(|| {
-            std::thread::Builder::new()
-                .name("fermut-memory-watchdog".into())
-                .spawn(run)
-                .expect("spawning the memory watchdog");
-        });
-        lock_recover(&WATCHED).push((pid, cap));
-    }
-
-    pub(super) fn remove(pid: u32) {
-        lock_recover(&WATCHED).retain(|&(p, _)| p != pid);
-    }
-
-    fn run() {
-        loop {
-            std::thread::sleep(TICK);
-            // Sampled and killed under the lock, so a run that has removed
-            // itself is never signalled after.
-            let watched = lock_recover(&WATCHED);
-            for &(pid, cap) in watched.iter() {
-                if resident(pid).is_some_and(|rss| rss > cap) {
-                    crate::runner::process_group::kill_pgid(pid);
-                }
-            }
-        }
-    }
-
-    /// Resident memory of `pid` in bytes; `None` once it's gone.
-    fn resident(pid: u32) -> Option<u64> {
-        let pid = libc::c_int::try_from(pid).ok()?;
-        let size = std::mem::size_of::<libc::proc_taskinfo>() as libc::c_int;
-        // SAFETY: proc_pidinfo writes at most `size` bytes into a caller-owned,
-        // zeroed proc_taskinfo; nothing is shared with the process.
-        #[allow(unsafe_code)] // sole FFI site: sample a mutant's resident memory
-        unsafe {
-            let mut info: libc::proc_taskinfo = std::mem::zeroed();
-            let n = libc::proc_pidinfo(
-                pid,
-                libc::PROC_PIDTASKINFO,
-                0,
-                std::ptr::from_mut(&mut info).cast(),
-                size,
-            );
-            (n == size).then_some(info.pti_resident_size)
         }
     }
 }

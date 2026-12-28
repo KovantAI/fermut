@@ -56,6 +56,7 @@ mod parse;
 mod select;
 
 pub(crate) mod db;
+pub(crate) mod fingerprints;
 mod freshness;
 pub(crate) use freshness::{
     discover_coverage_db, newer_source_than_coverage, stale_coverage_witness,

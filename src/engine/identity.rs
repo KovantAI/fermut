@@ -12,7 +12,9 @@ use tracing::warn;
 use super::evaluate::{record, remap_cached_outcome, EvalCtx};
 use crate::ast_hash::ScopeMap;
 use crate::cache::{SurvivorBasis, COV_KILLER_TAG};
-use crate::config::{CacheScope, Config, MemoryCap, RunnerKind};
+use crate::config::{
+    CacheScope, Config, CoverageConfig, ExecConfig, MemoryCap, RunnerKind, SidecarConfig,
+};
 use crate::cov_identity::CovIdentity;
 use crate::mutator::Mutant;
 use crate::report::MutantOutcome;
@@ -244,6 +246,85 @@ pub(super) fn mutant_identity_hash(
 /// Hash run-wide settings that affect outcomes without changing source bytes.
 /// Mixed into every cached entry's scope so cache hits require the same shape.
 pub(super) fn compute_scope_prefix(cfg: &Config) -> String {
+    // No `..`: a new field doesn't compile until it is fed below or ignored
+    // here by name. Ignored fields can't change a cached mutant's verdict, or
+    // are keyed elsewhere.
+    let Config {
+        source_root,
+        tests: _, // per mutant: `compute_mutant_scope`
+        jobs: _,
+        exec,
+        // Which mutants are generated, kept or selected, not how one scores.
+        ty_filter: _,
+        ruff_filter: _,
+        tce: _,
+        experimental: _,
+        mutate_migrations: _,
+        parity: _,
+        operator_profile: _,
+        ops_allow: _,
+        ops_deny: _,
+        overrides: _,
+        diff_base: _,
+        since: _,
+        sample_ratio: _,
+        sample_seed: _,
+        shard: _,
+        mutants_from: _,
+        select: _,
+        exclude: _,
+        ignore_patterns: _,
+        only_dominators: _,
+        inferred_audit_rate: _,
+        coverage,
+        hypothesis_seed,
+        pytest_args,
+        sidecars,
+        smart_order: _,   // speed only
+        pytest_plugin: _, // verdict-neutral
+        unittest_pattern,
+        unittest_top_level,
+        unittest_cwd,
+        equiv_detect: _, // hits are remapped: `remap_cached_outcome`
+        fail_under: _,
+        stryker_thresholds: _,
+        record_kill_sets: _,
+    } = cfg;
+    let ExecConfig {
+        runner,
+        schemata: _, // same verdicts as a normal run
+        python: _,   // fed through `run_interpreter`
+        isolation: _,
+        timeout_secs,
+        // The two below move only the ceiling of a mutant's timeout. Not fed
+        // so far; feeding them would empty existing caches.
+        timeout_explicit: _,
+        baseline_timeout_secs: _,
+        timeout_factor,
+        baseline_secs: _,
+        max_time_secs: _,
+        max_memory,
+        verify_baseline: _,
+        private_home,
+        keep_output: _, // never cached
+    } = exec;
+    let CoverageConfig {
+        path: _, // the selected tests are keyed per mutant
+        contexts,
+        unselected: _,
+        note: _,
+    } = coverage;
+    let SidecarConfig {
+        cache: _,
+        cache_path: _,
+        cache_audit_rate: _,
+        cache_scope,
+        history: _,
+        history_path: _,
+        kill_order_path: _,
+        dominators_path: _,
+        ledger_path: _,
+    } = sidecars;
     let mut h = Sha256::new();
     // v8 also folds in the private-home setting (backlog #57) and the pinned
     // `PYTHONHASHSEED` (`runner::hash_seed`):
@@ -273,37 +354,37 @@ pub(super) fn compute_scope_prefix(cfg: &Config) -> String {
     // produce different identity hashes for the same source.
     h.update(b"v8");
     h.update(b"|cache_scope=");
-    h.update(format!("{:?}", cfg.sidecars.cache_scope).as_bytes());
+    h.update(format!("{:?}", cache_scope).as_bytes());
     h.update(b"|runner=");
     // Schemata shares the pytest tag: its verdicts match a normal run's, and
     // a cache built either way serves the other.
-    h.update(runner_cache_tag(cfg.exec.runner).as_bytes());
+    h.update(runner_cache_tag(*runner).as_bytes());
     h.update(b"|python=");
     let used = crate::runner::python::run_interpreter(cfg);
     h.update(
         crate::runner::python::interpreter_identity(
             &used,
-            &crate::history::resolve_root(&cfg.source_root),
+            &crate::history::resolve_root(source_root),
         )
         .as_bytes(),
     );
     h.update(b"|timeout=");
-    h.update(cfg.exec.timeout_secs.to_le_bytes());
+    h.update(timeout_secs.to_le_bytes());
     // A budgeted timeout can turn a slow survivor into a timeout, so the
     // factor (not the per-run budget, which moves with the baseline) scopes
     // the verdicts. Fed only when set: existing entries keep their scope.
-    if let Some(f) = cfg.exec.timeout_factor {
+    if let Some(f) = timeout_factor {
         h.update(b"|timeout_factor=");
         h.update(f.to_le_bytes());
     }
     // An explicit cap can turn a survivor into a kill; the auto cap is sized
     // so it only turns a timeout into one (both detected), so it isn't fed.
-    if let MemoryCap::Bytes(b) = cfg.exec.max_memory {
+    if let MemoryCap::Bytes(b) = max_memory {
         h.update(b"|max_memory=");
         h.update(b.to_le_bytes());
     }
     h.update(b"|hseed=");
-    if let Some(s) = cfg.hypothesis_seed {
+    if let Some(s) = hypothesis_seed {
         h.update(s.to_le_bytes());
     } else {
         h.update(b"none");
@@ -311,25 +392,25 @@ pub(super) fn compute_scope_prefix(cfg: &Config) -> String {
     h.update(b"|pyhashseed=");
     h.update(crate::runner::hash_seed().as_bytes());
     // A shared real home let tests race across workers (false kills).
-    h.update(if cfg.exec.private_home {
+    h.update(if *private_home {
         &b"|home=private"[..]
     } else {
         &b"|home=real"[..]
     });
     h.update(b"|args=");
-    for a in &cfg.pytest_args {
+    for a in pytest_args {
         h.update(b"|");
         h.update(a.as_bytes());
     }
     // Which tests unittest discovers and where it runs them. Fed only when
     // set, so existing entries keep their scope.
-    if let Some(p) = &cfg.unittest_pattern {
+    if let Some(p) = unittest_pattern {
         h.update(b"|ut_pattern=");
         h.update(p.as_bytes());
     }
     for (tag, dir) in [
-        (&b"|ut_top="[..], &cfg.unittest_top_level),
-        (&b"|ut_cwd="[..], &cfg.unittest_cwd),
+        (&b"|ut_top="[..], unittest_top_level),
+        (&b"|ut_cwd="[..], unittest_cwd),
     ] {
         if let Some(d) = dir {
             h.update(tag);
@@ -337,7 +418,7 @@ pub(super) fn compute_scope_prefix(cfg: &Config) -> String {
         }
     }
     h.update(b"|cov=");
-    h.update(if cfg.coverage.contexts.is_some() {
+    h.update(if contexts.is_some() {
         &b"on"[..]
     } else {
         &b"off"[..]

@@ -323,10 +323,21 @@ fn drift_gone_before_put_back_costs_no_restore() {
     // Another fork's temp file, seen by `drifted` and deleted since.
     for _ in 0..=MAX_RESTORES {
         schema.drifted.store(true, Ordering::Release);
+        assert!(drifted(&schema), "still to be put back");
         assert!(put_back(&schema));
         assert!(!drifted(&schema));
     }
     assert_eq!(schema.restores.load(Ordering::Relaxed), 0);
+}
+
+#[test]
+fn put_back_answers_at_once_when_nothing_is_waiting() {
+    let tmp = tempfile::tempdir().unwrap();
+    let schema = fake_schema(tmp.path(), "");
+    assert!(put_back(&schema));
+    assert_eq!(schema.empty_pauses.load(Ordering::Relaxed), 0, "no pause");
+    schema.drift_off.store(true, Ordering::Release);
+    assert!(!put_back(&schema), "off for good, even with a clean tree");
 }
 
 #[test]
@@ -986,9 +997,9 @@ done"#,
         runner.inner.coverage = Some(ctx);
         runner.inner.smart_order = true;
         assert!(runner.schema.set(Some(schema)).is_ok());
-        runner.first_audited.store(true, Ordering::Relaxed);
 
         let o = runner.run(&mutant);
+        assert_eq!(runner.audited.load(Ordering::Relaxed), 0);
         let requests = std::fs::read_to_string(&log).unwrap();
         let retried = requests
             .lines()
@@ -1457,4 +1468,279 @@ fn a_runner_that_served_everything_logs_no_reasons() {
     *runner.served.get_mut() = 2;
     let log = crate::util::logged(|| drop(runner));
     assert!(log.contains("0 run normally\n"), "{log}");
+}
+
+#[test]
+fn only_an_unconfirmed_verdict_of_a_full_run_is_retried_in_coverage_order() {
+    let kill = r#"{"status":256,"failed":["tests/t.py::wide"],"ran":["tests/t.py::wide"]}"#;
+    let hang = r#"{"status":9,"timed_out":true,"unfinished":"tests/t.py::wide","ran":["tests/t.py::wide"]}"#;
+    let pass = r#"{"status":0}"#;
+    // (the mutant's run, the no-mutant run, narrowed to one test, mutant runs)
+    for (mutant_run, no_mutant, only, runs) in [
+        (kill, kill, None, 2),
+        (kill, kill, Some("tests/t.py::wide"), 1),
+        (hang, kill, None, 1),
+        (pass, pass, None, 1),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().canonicalize().unwrap();
+        let log = dir.join("requests");
+        let script = format!(
+            r#"echo '{{"ready":true}}'
+while read req; do
+  echo "$req" >> '{log}'
+  idof "$req"; reply '{{"pid":0}}'
+  case "$req" in
+    *'"idx":5'*) reply '{mutant_run}' ;;
+    *) reply '{no_mutant}' ;;
+  esac
+done"#,
+            log = log.display()
+        );
+        let mut schema = fake_schema(&dir, &script);
+        std::fs::write(dir.join("foo.py"), "a = 1\n").unwrap();
+        std::fs::write(
+            dir.join("coverage.json"),
+            r#"{"files":{"foo.py":{"contexts":{"1":["tests/t.py::wide|run"]}}}}"#,
+        )
+        .unwrap();
+        let ctx = crate::filter::coverage::CoverageContexts::from_json(
+            &dir.join("coverage.json"),
+            &dir,
+            &dir,
+        )
+        .unwrap();
+        let mutant = Arc::new(Mutant {
+            file: dir.join("foo.py"),
+            ..(*some_mutant()).clone()
+        });
+        schema.index.insert(mutant.id.clone(), 5);
+        let mut runner = fake_runner(&dir);
+        runner.inner.coverage = Some(ctx);
+        runner.inner.smart_order = true;
+        assert!(runner.schema.set(Some(schema)).is_ok());
+
+        let _ = runner.serve(&mutant, only, false);
+        let requests = std::fs::read_to_string(&log).unwrap();
+        assert_eq!(
+            requests
+                .lines()
+                .filter(|r| r.contains(r#""idx":5"#))
+                .count(),
+            runs,
+            "{mutant_run} {only:?}: {requests}"
+        );
+    }
+}
+
+#[test]
+fn a_mutant_is_served_only_after_the_suite_check_passed() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (runner, m) = serving(tmp.path(), r#"{"status":0}"#);
+    assert!(runner.serve(&m, None, false).is_ok());
+    let schema = runner.schema.get().unwrap().as_ref().unwrap();
+    assert!(schema.verified.passed());
+}
+
+#[test]
+fn the_first_survivor_is_audited_and_a_kill_never() {
+    let kill = r#"{"status":256,"failed":["t.py::a"],"ran":["t.py::a"]}"#;
+    let hang = r#"{"status":9,"timed_out":true,"unfinished":"t.py::a","ran":["t.py::a"]}"#;
+    for (done, audited) in [(r#"{"status":0}"#, 1), (hang, 1), (kill, 0)] {
+        let tmp = tempfile::tempdir().unwrap();
+        let (runner, m) = serving(tmp.path(), done);
+        let _ = runner.run(&m);
+        assert_eq!(runner.audited.load(Ordering::Relaxed), audited, "{done}");
+    }
+}
+
+#[test]
+fn a_normal_run_disagrees_only_across_the_detected_line() {
+    let m = some_mutant();
+    let r = unittest_runner();
+    let outcome = |code| r.served_outcome(&m, &served(code, None), false);
+    let (survived, killed, error) = (outcome(Some(0)), outcome(Some(1)), outcome(Some(5)));
+    let timed_out = outcome(None);
+    assert_eq!(timed_out.status_label(), "timeout");
+    assert!(!disagrees(false, &survived) && disagrees(true, &survived));
+    assert!(disagrees(false, &killed) && !disagrees(true, &killed));
+    assert!(disagrees(false, &timed_out) && !disagrees(true, &timed_out));
+    assert!(!disagrees(false, &error) && !disagrees(true, &error));
+}
+
+#[test]
+fn the_end_of_run_summary_reports_the_audit_when_there_was_one() {
+    let dir = Path::new("/nonexistent");
+    let log = crate::util::logged(|| {
+        let r = fake_runner(dir);
+        r.served.store(3, Ordering::Relaxed);
+        r.audited.store(2, Ordering::Relaxed);
+        r.disagreed.store(1, Ordering::Relaxed);
+    });
+    assert!(log.contains("3 mutants run from the schema"), "{log}");
+    assert!(
+        log.contains("audit re-ran 2 survivor(s)/timeout(s) the normal way; 1 agreed, 1 didn't"),
+        "{log}"
+    );
+    assert_eq!(crate::util::logged(|| drop(fake_runner(dir))), "");
+}
+
+#[test]
+fn verify_reports_failing_and_lost_tests_apart() {
+    let report = |first: &str, resumed: &str| {
+        let tmp = tempfile::tempdir().unwrap();
+        let script = format!(
+            r#"echo '{{"ready":true}}'
+while read req; do
+  idof "$req"; reply '{{"pid":0}}'
+  case "$req" in
+    *after*) reply '{resumed}' ;;
+    *) reply '{first}' ;;
+  esac
+done"#
+        );
+        let schema = fake_schema(tmp.path(), &script);
+        let t = Template::start(&schema).unwrap();
+        crate::util::logged(|| assert!(verify(&t, (0, 1), Duration::from_secs(10))))
+    };
+    let pass = r#"{"status":0}"#;
+    // The crashed test is also listed as failed: counted once, as lost.
+    let crash = r#"{"status":11,"unfinished":"t.py::net","failed":["t.py::net"]}"#;
+    let fail = r#"{"status":256,"failed":["t.py::a"]}"#;
+    for (first, resumed, want) in [
+        (crash, fail, "1 test(s) fail and 1 crash"),
+        (crash, pass, "0 test(s) fail and 1 crash"),
+        (fail, pass, "1 test(s) fail and 0 crash"),
+    ] {
+        let log = report(first, resumed);
+        assert!(log.contains(want), "{want}: {log}");
+    }
+    assert!(!report(pass, pass).contains("with no mutant active"));
+}
+
+#[test]
+fn a_template_that_keeps_refusing_is_restarted_three_times() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut schema = fake_schema(tmp.path(), "");
+    let starts = tmp.path().canonicalize().unwrap().join("starts");
+    let mut files = Vec::new();
+    for n in 1..=6 {
+        let rel = format!("tests/f{n}.py");
+        std::fs::write(schema.mirror.project_root.join(&rel), "").unwrap();
+        let at = schema.mirror.root.join(&rel);
+        std::fs::write(&at, "").unwrap();
+        files.push(at.canonicalize().unwrap());
+        lock_recover(&schema.functions).insert(
+            files[n - 1].display().to_string(),
+            serde_json::json!([[1, n, n]]),
+        );
+    }
+    // Start `n` blames `f<n>.py`: always one it hasn't blamed before.
+    schema.serve_args = vec![
+        "-c".into(),
+        format!(
+            r#"echo x >> '{s}'; n=$(grep -c x '{s}')
+echo '{{"ready":false,"error":"e","files":["{dir}/f'$n'.py"]}}'"#,
+            s = starts.display(),
+            dir = files[0].parent().unwrap().display()
+        )
+        .into(),
+    ];
+    assert!(start_putting_back(&schema).is_err());
+    let n = std::fs::read_to_string(&starts).unwrap().lines().count();
+    assert_eq!(n, 1 + MAX_UNSCHEMATIZE as usize);
+}
+
+/// The real helper on a real file: which mutants make it into the schema, and
+/// when the schema is kept.
+#[test]
+fn the_schema_is_built_from_the_prepared_mutants() {
+    let python = which::which("python3").expect("python3 on PATH");
+    let build = |entries: bool, ops: &[&str]| {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().canonicalize().unwrap();
+        std::fs::create_dir_all(dir.join("tests")).unwrap();
+        std::fs::write(dir.join("pyproject.toml"), "").unwrap();
+        let src = "K = 1 + 2 - 3\ndef f(a, b):\n    return a * b / a\n";
+        std::fs::write(dir.join("m.py"), src).unwrap();
+        let mutants: Vec<Arc<Mutant>> = crate::mutator::visitor::collect(&dir.join("m.py"), src)
+            .unwrap()
+            .into_iter()
+            .filter(|m| m.operator == crate::mutator::Operator::ArithOpSwap)
+            .filter(|m| ops.contains(&m.original.as_str()))
+            .map(Arc::new)
+            .collect();
+        assert_eq!(mutants.len(), ops.len());
+        let mut runner = fake_runner(&dir);
+        runner.inner.python = Some(python.clone());
+        if entries {
+            runner.prepare_entries(mutants.iter().map(|m| m.as_ref().into()).collect());
+        } else {
+            runner.prepare(&mutants).unwrap();
+        }
+        // One worker: a schema is worth a template from two mutants on.
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(1)
+            .build()
+            .unwrap();
+        pool.install(|| {
+            let mut size = None;
+            let log = crate::util::logged(|| size = runner.schema().map(|s| s.index.len()));
+            (size, log)
+        })
+    };
+    let (size, log) = build(false, &["+", "-", "*", "/"]);
+    assert_eq!(size, Some(2), "{log}");
+    assert!(
+        log.contains("2 mutants in the schema, 2 outside it"),
+        "{log}"
+    );
+    assert_eq!(build(true, &["*", "/"]).0, Some(2));
+    let (size, log) = build(false, &["*"]);
+    assert_eq!(size, None, "one mutant isn't worth a template");
+    assert!(log.contains("not worth"), "{log}");
+}
+
+#[test]
+fn the_schema_runner_passes_through_what_only_the_inner_runner_knows() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().canonicalize().unwrap();
+    std::fs::create_dir_all(dir.join("tests")).unwrap();
+    std::fs::write(dir.join("pyproject.toml"), "").unwrap();
+    std::fs::write(dir.join("m.py"), "a + b\n").unwrap();
+    let runner = fake_runner(&dir);
+    lock_recover(&runner.inner.kill_sink).push(crate::kill_order::KillRecord {
+        file: "m.py".into(),
+        operator: "op".into(),
+        nodeid: "t.py::a".into(),
+    });
+    lock_recover(&runner.inner.kill_set_sink).push(crate::runner::kill_sets::KillSetRecord {
+        mutant_id: "m".into(),
+        file: "m.py".into(),
+        operator: "op".into(),
+        line: 1,
+        status: "killed",
+        kill_set: Vec::new(),
+    });
+    assert_eq!(runner.take_kill_records()[0].nodeid, "t.py::a");
+    assert_eq!(runner.take_kill_sets()[0].status, "killed");
+
+    assert_eq!(runner.baseline_deselection(), None);
+    let some = crate::runner::Deselection {
+        deselected: ["t.py::slow".to_string()].into(),
+        ran: Default::default(),
+    };
+    *lock_recover(&runner.inner.deselection) = Some(some.clone());
+    assert_eq!(runner.baseline_deselection(), Some(some));
+
+    let m = Arc::new(Mutant {
+        file: dir.join("m.py"),
+        range: ruff_text_size::TextRange::new(2.into(), 3.into()),
+        ..(*some_mutant()).clone()
+    });
+    let ran = runner.run_tests(&m, &["t.py::a".into()]);
+    assert!(!matches!(ran, Ok(None)), "the inner runner answers");
+
+    let unittest = unittest_runner();
+    assert_eq!(unittest.timeout_ceiling(), Duration::from_secs(1));
 }

@@ -24,6 +24,10 @@ exclude_globs = [
     "src/cli/mod.rs",
     # Filesystem-watch event loop. Untested by design.
     "src/cli/watch.rs",
+    # `#[cfg(windows)]` and `#[cfg(target_os = "macos")]`: Linux CI, where the
+    # mutants run, compiles them out.
+    "src/runner/memory/job.rs",
+    "src/runner/memory/watchdog.rs",
     # Outbound HTTP to the LLM provider. Not exercised offline.
     "src/llm/client.rs",
 ]
@@ -39,10 +43,21 @@ exclude_globs = [
 exclude_re = [
     # `cached && log` only gates an unasserted "cache hit" line on stderr.
     'src/cli/subcmd/suggest.rs:.*replace && with \|\| in generate_one',
-    # These conditions only pick or gate a progress line on stderr.
-    'src/cli/subcmd/coverage.rs:(158|230|238|244|261|288):.* in coverage$',
-    # Only prints the "what now" footer to stderr.
+    # Only prints the "what now" footer to stderr (its text: `done_notice`).
     'src/cli/subcmd/coverage.rs:.*replace report_done with \(\)',
+    # These conditions only gate a warning on stderr.
+    'src/cli/subcmd/coverage/pytest.rs:.*delete ! in warn_failed',
+    'src/cli/subcmd/coverage/pytest.rs:.*(match guard core == "sysmon"|replace == with !=).* in set_coverage_core',
+    # Launches the user's browser.
+    'src/cli/subcmd/dashboard.rs:.*replace open_in_browser with \(\)',
+    # Its whole body is `#[cfg]`ed to macOS and Windows.
+    'src/runner/memory.rs:.*<impl Drop for Watch>::drop',
+    # Warnings logged once per process, whichever test gets there first.
+    'src/runner/schema.rs:.* (warn_once with \(\)|in warn_once)',
+    'src/runner/schema.rs:.*delete ! in with_template',
+    'src/runner/schema.rs:.*delete ! in SchemaRunner<R>::confirm',
+    # Equivalent: a hash score never lands exactly on the audit rate.
+    'src/runner/schema.rs:.*replace < with <= in SchemaRunner<R>::audit_pick',
     # fd/handle syscall failure branches (no fault injection) and the
     # #[cfg(windows)] half, which Linux CI compiles out.
     'src/cli/subcmd/mcp.rs:.* in take_protocol_stdout',

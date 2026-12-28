@@ -71,6 +71,7 @@ fermut run [PATH] [flags...]
 | `--no-schemata`             | schemata on                      | Start a fresh pytest per mutant instead of forking one that already imported and collected the suite. Schemata is on by default with the pytest and rstest runners on Unix. See [Schemata](run-schemata.md). |
 | `--schemata`                | on where supported               | Require schemata: an unsupported runner or platform is an error instead of a silent normal run. Overrides `schemata = false`. |
 | `--max-time <SECS>`         | off (whole catalogue)            | Wall-clock ceiling on the testing phase. Evaluates highest-value mutants first (covered before uncovered); once the deadline passes, mutants that would still have run are recorded as `skipped`/`time-budget` (excluded from the score) — in-flight mutants finish; mutants another shard owns or no test covers keep their `shard`/`coverage` skip. A predictable time ceiling for PR gates. See [Time-boxed runs](#time-boxed-runs-max-time). |
+| `--gradual`                 | off                              | Build a whole-project result over several `--max-time` runs: untested mutants first, one folder at a time, then the oldest cached verdicts again. Refused with `--no-cache`, `--watch`, `--mutant`/`--status`, `--only-dominators` and `--record-kill-sets`. See [Gradual runs](#gradual-runs-gradual). |
 | `--timeout-factor <F>`      | `3` (`0` = flat `--timeout`)     | Size each mutant's timeout from the baseline run: `F × baseline wall + 5 s`, capped at an explicit `--timeout`, else at `--baseline-timeout`, so hung mutants stop in seconds. `F` must be at least `2` (or `0`). Needs the baseline; without one, the flat `--timeout` applies. See [Timeout budgets](#timeout-budgets). |
 | `--no-timeout-factor`       | off                              | Use the flat `--timeout` for every mutant. Same as `--timeout-factor 0` / `timeout_factor = 0`. |
 | `--max-memory <SIZE>`       | auto                             | Cap each mutant's memory, e.g. `512M`, `4G`; `0` for off. A mutant past it fails with `MemoryError` and counts as killed. See [Memory cap](#memory-cap). |
@@ -341,6 +342,30 @@ pass that run's time as `--baseline-secs`: without a baseline, the
 [timeout budget](#timeout-budgets) falls back to the flat `--timeout`.
 
 Set it in config as `max_time` under `[tool.fermut]`.
+
+## Gradual runs (`--gradual`) { #gradual-runs-gradual }
+
+For a project too big to mutate in one go. Repeat one command, nightly say,
+with the `.fermut/` directory kept between runs:
+
+```sh
+fermut run src --gradual --max-time 1800 --no-fail
+fermut cache stats src    # the score so far, and how much is pending
+```
+
+- Untested mutants run in path order, so one folder is finished before the
+  next is started. A mutant whose code or tests changed counts as untested.
+- Cached verdicts that still hold are reported without running.
+- When nothing is untested, the time left re-runs the oldest cached verdicts.
+  A confirmed verdict is dated now, so the next run moves on to others; a
+  changed one replaces it, with a warning. This catches verdicts gone stale in
+  ways the [cache key](../../concepts/caching.md) can't see, such as a flaky
+  test.
+
+Without `--max-time` every untested mutant runs and nothing is re-run. With
+it, the baseline check runs even when everything is cached, because cached
+verdicts may be re-run. To share the cache between CI jobs see
+[Shared cache](../../guides/shared-cache.md).
 
 ## Leftover waves (`--mutants-from`) { #leftover-waves-mutants-from }
 

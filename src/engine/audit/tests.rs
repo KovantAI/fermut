@@ -524,3 +524,129 @@ fn an_unreproduced_flaky_kill_warns() {
     });
     assert!(log.contains("known to flake didn't happen again"), "{log}");
 }
+
+/// Killed verdicts dated 30, 10, 20 (all from earlier runs) in the cache.
+fn dated_fixture(ctx: &EvalCtx) -> (Vec<Arc<Mutant>>, Vec<MutantOutcome>) {
+    let mutants: Vec<Arc<Mutant>> = ["a", "b", "c"]
+        .iter()
+        .map(|id| {
+            let mut m = arith_mutant("x + 0", "+", "-");
+            m.id = (*id).into();
+            m.key = (*id).into();
+            Arc::new(m)
+        })
+        .collect();
+    let mut cache = lock_recover(ctx.cache);
+    let outcomes = mutants
+        .iter()
+        .zip([30, 10, 20])
+        .map(|(m, at)| {
+            let key = m.relative_key(ctx.root);
+            let o = MutantOutcome::killed(m.clone());
+            cache.insert(key.clone(), "h".into(), "s".into(), o.clone());
+            cache.set_date(&key, at);
+            o
+        })
+        .collect();
+    drop(cache);
+    (mutants, outcomes)
+}
+
+/// Kills or survives every mutant, logging the order.
+struct OrderRunner {
+    kills: bool,
+    order: Mutex<Vec<String>>,
+}
+
+impl Runner for OrderRunner {
+    fn run(&self, m: &Arc<Mutant>) -> Result<MutantOutcome> {
+        lock_recover(&self.order).push(m.id.clone());
+        Ok(if self.kills {
+            MutantOutcome::killed(m.clone())
+        } else {
+            MutantOutcome::survived(m.clone())
+        })
+    }
+    fn baseline(&self) -> Result<crate::runner::BaselineStatus> {
+        Ok(crate::runner::BaselineStatus::Passed {
+            wall: Duration::ZERO,
+        })
+    }
+}
+
+fn gradual_cfg() -> Config {
+    Config {
+        gradual: true,
+        jobs: Some(1),
+        ..base_test_config()
+    }
+}
+
+fn recheck(cfg: &Config, kills: bool, budget: Option<i64>) -> (Vec<String>, Vec<bool>, Vec<u64>) {
+    let runner = OrderRunner {
+        kills,
+        order: Mutex::default(),
+    };
+    let deadline = budget.map(|s| {
+        let now = Instant::now();
+        if s < 0 {
+            now.checked_sub(Duration::from_secs(1)).unwrap()
+        } else {
+            now + Duration::from_secs(s.unsigned_abs())
+        }
+    });
+    let hashes = HashMap::from([(arith_mutant("x + 0", "+", "-").file, "h".to_string())]);
+    let (killed, dates) = with_ctx(cfg, &runner, deadline, Vec::new(), |ctx| {
+        let ctx = &EvalCtx {
+            file_hashes: &hashes,
+            ..*ctx
+        };
+        let (mutants, mut outcomes) = dated_fixture(ctx);
+        // "a" (30) counts as this run's own.
+        recheck_oldest(cfg, ctx, 25, &mutants, &mut outcomes).unwrap();
+        let cache = lock_recover(ctx.cache);
+        let dates = mutants
+            .iter()
+            .map(|m| cache.get(&m.relative_key(ctx.root)).unwrap().at)
+            .collect();
+        (outcomes.iter().map(is_killed).collect(), dates)
+    });
+    (runner.order.into_inner().unwrap(), killed, dates)
+}
+
+#[test]
+fn recheck_oldest_goes_oldest_first_and_redates_what_it_confirms() {
+    let (order, killed, dates) = recheck(&gradual_cfg(), true, Some(600));
+    assert_eq!(order, ["b", "c"], "oldest first, this run's own left out");
+    assert_eq!(killed, [true; 3]);
+    assert_eq!(dates[0], 30);
+    assert!(
+        dates[1] > 1_700_000_000 && dates[2] > 1_700_000_000,
+        "{dates:?}"
+    );
+}
+
+#[test]
+fn recheck_oldest_reports_and_stores_a_changed_verdict() {
+    let (_, killed, dates) = recheck(&gradual_cfg(), false, Some(600));
+    assert_eq!(killed, [true, false, false]);
+    assert!(dates[1] > 1_700_000_000, "{dates:?}");
+}
+
+#[test]
+fn recheck_oldest_needs_gradual_and_budget_left() {
+    let off = Config {
+        gradual: false,
+        ..gradual_cfg()
+    };
+    for (cfg, budget) in [
+        (&off, Some(600)),
+        (&gradual_cfg(), None),
+        (&gradual_cfg(), Some(-1)),
+    ] {
+        let (order, killed, dates) = recheck(cfg, false, budget);
+        assert!(order.is_empty(), "{order:?}");
+        assert_eq!(killed, [true; 3]);
+        assert_eq!(dates, [30, 10, 20]);
+    }
+}

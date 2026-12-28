@@ -63,7 +63,7 @@ pub(super) struct EvalCtx<'a> {
 
 impl EvalCtx<'_> {
     /// Whether the `--max-time` budget is spent.
-    fn out_of_time(&self) -> bool {
+    pub(super) fn out_of_time(&self) -> bool {
         self.deadline.is_some_and(|d| Instant::now() >= d)
     }
 }

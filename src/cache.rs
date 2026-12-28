@@ -680,6 +680,24 @@ impl Cache {
         }
     }
 
+    /// Date `mutant_id`'s entry now: a fresh run just confirmed it.
+    pub fn confirm(&mut self, mutant_id: &str) {
+        let Some(mut entry) = self.entries.remove(mutant_id) else {
+            return;
+        };
+        entry.at = crate::util::unix_now();
+        if let Some(k) = self.key.as_deref() {
+            entry.mac = compute_mac(k, mutant_id, &entry).ok();
+        }
+        self.journal(mutant_id, Some(&entry));
+        self.entries.insert(mutant_id.to_string(), entry);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_date(&mut self, mutant_id: &str, at: u64) {
+        self.entries.get_mut(mutant_id).unwrap().at = at;
+    }
+
     /// Drop `mutant_id`'s entry (an audit found its cached kill didn't
     /// reproduce).
     pub fn remove(&mut self, mutant_id: &str) {

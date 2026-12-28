@@ -125,6 +125,9 @@ pub struct Config {
     /// `--no-cache`: a cache hit skips the run and records no kill-set. Set via
     /// `--record-kill-sets`.
     pub record_kill_sets: Option<PathBuf>,
+    /// `--gradual`: test in path order, then re-run the oldest verdicts with
+    /// what is left of `max_time_secs`.
+    pub gradual: bool,
     /// `--only-dominators`: run dominators, infer the kills they imply. See
     /// [`crate::subsume::DominatorPlan`].
     pub only_dominators: bool,

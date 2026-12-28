@@ -11,7 +11,7 @@ use tracing::{info, warn};
 
 use super::evaluate::{evaluate_admitted, record, run_and_cache, EvalCtx};
 use super::identity::{compute_mutant_scope, mutant_identity_hash};
-use super::{build_pool, KillerHit};
+use super::{build_pool, in_order, KillerHit};
 use crate::config::Config;
 use crate::mutator::Mutant;
 use crate::report::MutantOutcome;
@@ -229,7 +229,8 @@ const FULL_HIT_AUDIT_SHARE: f64 = 0.2;
 /// mutant run would pay the whole start-up (pyjwt: 0.5 s → 6 s at 1 %).
 pub(super) fn picks_full_hit(ctx: &EvalCtx, key: &str) -> bool {
     let rate = ctx.cfg.sidecars.cache_audit_rate * FULL_HIT_AUDIT_SHARE;
-    if rate <= 0.0 || ctx.stats.fully_cached {
+    // `--gradual` spends the budget on untested mutants, then `recheck_oldest`.
+    if rate <= 0.0 || ctx.stats.fully_cached || (ctx.cfg.gradual && ctx.deadline.is_some()) {
         return false;
     }
     let h = std::hash::BuildHasher::hash_one(&ctx.stats.audit_seed, key);
@@ -243,8 +244,8 @@ pub(super) fn picks_full_hit(ctx: &EvalCtx, key: &str) -> bool {
 /// code the baseline never ran (an error handler, the other branch) has a
 /// verdict that depends on code its identity doesn't hash: editing that code
 /// keeps serving the old verdict. Sampling full hits bounds that. `None` when
-/// the fresh run agrees on detection, or errored (no evidence either way);
-/// otherwise the fresh verdict, recorded over the entry.
+/// the fresh run agrees on detection (the entry is then dated now), or errored
+/// (no evidence either way); otherwise the fresh verdict, recorded over the entry.
 pub(super) fn audit_full_hit(
     ctx: &EvalCtx,
     mutant: &Arc<Mutant>,
@@ -266,6 +267,7 @@ pub(super) fn audit_full_hit(
         )
     };
     if detected(&fresh) == detected(cached) {
+        lock_recover(ctx.cache).confirm(key);
         return None;
     }
     ctx.stats.full_disagreed.fetch_add(1, Ordering::Relaxed);
@@ -287,6 +289,72 @@ pub(super) fn audit_full_hit(
         Some(hash.to_string()),
         fresh,
     ))
+}
+
+/// `--gradual`: spend what is left of the `--max-time` budget re-running the
+/// verdicts in `outcomes` that came from the cache, oldest first. A confirmed
+/// one is dated now, so the next run moves on to others. `started` is when
+/// this run began (Unix seconds): newer entries are its own.
+pub(super) fn recheck_oldest(
+    cfg: &Config,
+    ctx: &EvalCtx,
+    started: u64,
+    mutants: &[Arc<Mutant>],
+    outcomes: &mut [MutantOutcome],
+) -> Result<()> {
+    if !cfg.gradual || ctx.deadline.is_none() || ctx.out_of_time() {
+        return Ok(());
+    }
+    let mut oldest: Vec<(u64, usize)> = {
+        let cache = lock_recover(ctx.cache);
+        outcomes
+            .iter()
+            .enumerate()
+            .filter(|(_, o)| {
+                matches!(
+                    o,
+                    MutantOutcome::Killed { .. }
+                        | MutantOutcome::Survived { .. }
+                        | MutantOutcome::TimedOut { .. }
+                )
+            })
+            .filter_map(|(i, _)| Some((cache.get(&mutants[i].relative_key(ctx.root))?.at, i)))
+            .filter(|(at, _)| *at < started)
+            .collect()
+    };
+    if oldest.is_empty() {
+        return Ok(());
+    }
+    oldest.sort_unstable();
+    let before = ctx.stats.full_audited.load(Ordering::Relaxed);
+    let cached: &[MutantOutcome] = outcomes;
+    let changed = in_order(&build_pool(cfg.jobs)?, &oldest, |&(_, i)| {
+        if ctx.out_of_time() {
+            return None;
+        }
+        let m: &Arc<Mutant> = &mutants[i];
+        let hash = mutant_identity_hash(
+            ctx.cfg,
+            m,
+            ctx.file_hashes,
+            ctx.scope_maps,
+            ctx.cov_identity,
+        )?;
+        let scope = compute_mutant_scope(ctx.scope_prefix, ctx.cfg, ctx.test_tree, m);
+        let key = m.relative_key(ctx.root);
+        audit_full_hit(ctx, m, &cached[i], &key, &hash, &scope).map(|fresh| (i, fresh))
+    });
+    let mut n_changed = 0;
+    for (i, fresh) in changed.into_iter().flatten() {
+        outcomes[i] = fresh;
+        n_changed += 1;
+    }
+    let rechecked = ctx.stats.full_audited.load(Ordering::Relaxed) - before;
+    info!(
+        "--gradual: re-ran the {rechecked} oldest of {} cached verdicts; {n_changed} changed",
+        oldest.len()
+    );
+    Ok(())
 }
 
 /// Pick `ceil(rate × n)` of `hits` (at least one when `rate > 0`) uniformly at

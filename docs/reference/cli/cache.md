@@ -52,6 +52,9 @@ $ fermut cache stats src
 so far: score 76.0% over 25 of 25 mutants (killed 19, survived 6, timed_out 0, equivalent 0); 0 pending
 ```
 
+[`fermut run --gradual --max-time <SECS>`](run.md#gradual-runs-gradual) picks
+the folders for you.
+
 Only verdicts that still hold count (`hit` and `killer_hit`), with the
 [mutant ledger](ledger.md) applied. The rest are `pending`: never run, or
 stale since an edit. `pending` is an upper limit: type-checking rejects some of

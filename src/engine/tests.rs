@@ -250,6 +250,7 @@ pub(super) fn base_test_config() -> Config {
         smart_order: false,
         pytest_plugin: false,
         operator_profile: crate::config::OperatorProfile::Classic,
+        gradual: false,
         only_dominators: false,
         inferred_audit_rate: 0.0,
         sample_ratio: None,
@@ -1493,6 +1494,24 @@ pub(super) fn with_ctx<R>(
 
 pub(super) fn is_killed(o: &MutantOutcome) -> bool {
     matches!(o, MutantOutcome::Killed { .. })
+}
+
+#[test]
+fn in_order_starts_items_in_order_and_returns_them_in_order() {
+    let items: Vec<usize> = (0..200).collect();
+    for jobs in [1, 4] {
+        let started = Mutex::new(Vec::new());
+        let out = in_order(&build_pool(Some(jobs)).unwrap(), &items, |&i| {
+            lock_recover(&started).push(i);
+            i * 2
+        });
+        assert_eq!(out, items.iter().map(|i| i * 2).collect::<Vec<_>>());
+        // A worker can be preempted between taking an item and logging it, so
+        // only one worker gives an exact order.
+        if jobs == 1 {
+            assert_eq!(started.into_inner().unwrap(), items);
+        }
+    }
 }
 
 /// Bookkeeping IO failures (cache, kill-order, kill-sets, history,

@@ -773,6 +773,7 @@ mod tests {
         }),
         ("baseline_secs", |c| c.exec.baseline_secs = Some(1.0)),
         ("max_time_secs", |c| c.exec.max_time_secs = Some(1)),
+        ("gradual", |c| c.gradual = true),
         ("verify_baseline", |c| c.exec.verify_baseline = false),
         ("keep_output", |c| c.exec.keep_output = true),
         ("roots", |c| c.overrides.roots = vec!["/r".into()]),

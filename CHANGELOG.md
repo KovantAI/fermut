@@ -9,6 +9,9 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
 ## [Unreleased]
 
 ### Added
+- `fermut run --gradual --max-time <SECS>` builds a whole-project result over
+  several runs: untested mutants first, one folder at a time, then the oldest
+  cached verdicts again with the time left.
 - `fermut cache stats` ends with the score over every cached verdict that still
   holds, and how many mutants are pending, so runs on one folder at a time add
   up to a project-wide result. Under `verdicts` in `--format json`.

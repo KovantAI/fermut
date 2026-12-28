@@ -36,6 +36,12 @@ enum CacheCmd {
         /// Print what would go without writing.
         #[arg(long)]
         dry_run: bool,
+        /// Also drop stale entries at least this many days old: ones the next
+        /// run would ignore because the code, tests or run flags changed.
+        /// Verdicts that still hold are kept, however old. `0`: every stale
+        /// entry.
+        #[arg(long, value_name = "DAYS")]
+        stale_days: Option<u64>,
         #[command(flatten)]
         target: Target,
     },
@@ -96,11 +102,18 @@ fn run_to(args: CacheArgs, out: &mut impl Write) -> Result<()> {
                 out,
             )
         }
-        CacheCmd::Prune { dry_run, target } => {
+        CacheCmd::Prune {
+            dry_run,
+            stale_days,
+            target,
+        } => {
+            let cutoff = stale_days
+                .map(|d| crate::util::unix_now().saturating_sub(d.saturating_mul(24 * 60 * 60)));
             let (cfg, _) = target.config()?;
             prune(
                 &cfg.sidecars.cache_path,
                 probe::probe(&cfg, None)?,
+                cutoff,
                 dry_run,
                 out,
             )
@@ -327,27 +340,51 @@ fn counts<K>(m: &BTreeMap<K, usize>, label: impl Fn(&K) -> String) -> String {
         .join(", ")
 }
 
-fn prune(cache_path: &Path, mut p: CacheProbe, dry_run: bool, out: &mut impl Write) -> Result<()> {
-    for k in &p.orphans {
+/// Keys whose entry the next run would ignore (a miss) and that was written at
+/// or before `cutoff` (Unix seconds). A verdict that still holds never counts,
+/// however old, nor does one a filter kept from being looked up.
+fn stale(p: &CacheProbe, cutoff: u64) -> Vec<String> {
+    let mut keys: Vec<String> = p
+        .probes
+        .iter()
+        // `no_hash`: the file couldn't be read, which says nothing about it.
+        .filter(|pr| pr.lookup == Lookup::Miss && pr.cause != "no_hash")
+        .filter(|pr| p.cache.get(&pr.key).is_some_and(|e| e.at <= cutoff))
+        .map(|pr| pr.key.clone())
+        .collect();
+    keys.sort();
+    keys
+}
+
+fn prune(
+    cache_path: &Path,
+    mut p: CacheProbe,
+    stale_cutoff: Option<u64>,
+    dry_run: bool,
+    out: &mut impl Write,
+) -> Result<()> {
+    let entries = |n: usize| if n == 1 { "entry" } else { "entries" };
+    let orphans = std::mem::take(&mut p.orphans);
+    let mut what = format!("{} orphan {}", orphans.len(), entries(orphans.len()));
+    let mut drop = orphans;
+    if let Some(cutoff) = stale_cutoff {
+        let stale = stale(&p, cutoff);
+        what += &format!(", {} stale {}", stale.len(), entries(stale.len()));
+        drop.extend(stale);
+    }
+    for k in &drop {
         writeln!(out, "{k}")?;
     }
-    let n = p.orphans.len();
-    if dry_run || n == 0 {
-        writeln!(
-            out,
-            "{n} orphan entr{}{}",
-            if n == 1 { "y" } else { "ies" },
-            if dry_run { " (dry run)" } else { "" }
-        )?;
+    if dry_run || drop.is_empty() {
+        writeln!(out, "{what}{}", if dry_run { " (dry run)" } else { "" })?;
         return Ok(());
     }
-    let orphans: std::collections::HashSet<String> = p.orphans.drain(..).collect();
-    p.cache.retain(|k| !orphans.contains(k));
+    let drop: std::collections::HashSet<String> = drop.into_iter().collect();
+    p.cache.retain(|k| !drop.contains(k));
     p.cache.save(cache_path)?;
     writeln!(
         out,
-        "pruned {n} orphan entr{}; {} left in {}",
-        if n == 1 { "y" } else { "ies" },
+        "pruned {what}; {} left in {}",
         p.cache.len(),
         cache_path.display()
     )?;
@@ -517,7 +554,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let m = mutant(tmp.path());
         let path = tmp.path().join("cache.json");
-        let out = text(|o| prune(&path, sample(entries(&m)), true, o));
+        let out = text(|o| prune(&path, sample(entries(&m)), None, true, o));
         assert_eq!(out, "gone.py::f\n1 orphan entry (dry run)\n");
         assert!(!path.exists());
     }
@@ -527,7 +564,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let m = mutant(tmp.path());
         let path = tmp.path().join("cache.json");
-        let out = text(|o| prune(&path, sample(entries(&m)), false, o));
+        let out = text(|o| prune(&path, sample(entries(&m)), None, false, o));
         assert!(
             out.starts_with("gone.py::f\npruned 1 orphan entry; 2 left in "),
             "{out}"
@@ -540,12 +577,62 @@ mod tests {
             orphans: vec![],
             ..sample(Cache::default())
         };
-        let out = text(|o| prune(&path, none, false, o));
+        let out = text(|o| prune(&path, none, None, false, o));
         assert_eq!(out, "0 orphan entries\n");
         assert_eq!(
             Cache::load_with_key(&path, None).len(),
             2,
             "nothing written"
+        );
+    }
+
+    #[test]
+    fn prune_stale_drops_only_old_entries_that_would_miss() {
+        let tmp = tempfile::tempdir().unwrap();
+        let m = mutant(tmp.path());
+        let path = tmp.path().join("cache.json");
+        let probe = || {
+            let mut cache = Cache::default();
+            let mut probes = Vec::new();
+            for (key, lookup, cause, at) in [
+                ("hit-old", Lookup::Hit, "unchanged", 1),
+                ("delta-old", Lookup::SurvivorDelta, "tests_changed", 1),
+                ("filtered-old", Lookup::Filtered, "filtered", 1),
+                ("unread-old", Lookup::Miss, "no_hash", 1),
+                ("undated", Lookup::Miss, "source_changed", 0),
+                ("miss-old", Lookup::Miss, "source_changed", 100),
+                ("miss-new", Lookup::Miss, "source_changed", 101),
+            ] {
+                let killed = MutantOutcome::killed(m.clone());
+                cache.insert(key.into(), "h".into(), "s".into(), killed);
+                cache.set_date(key, at);
+                probes.push(probe::Probe {
+                    key: key.into(),
+                    ..pr(lookup, cause)
+                });
+            }
+            probes.push(pr(Lookup::Miss, "no_entry"));
+            CacheProbe {
+                cache,
+                probes,
+                orphans: vec![],
+                verdicts: Counts::default(),
+            }
+        };
+        let dry = text(|o| prune(&path, probe(), Some(100), true, o));
+        assert_eq!(
+            dry,
+            "miss-old\nundated\n0 orphan entries, 2 stale entries (dry run)\n"
+        );
+        assert!(!path.exists());
+        text(|o| prune(&path, probe(), Some(100), false, o));
+        let left = Cache::load_with_key(&path, None);
+        assert_eq!(left.len(), 5);
+        assert!(left.get("miss-old").is_none() && left.get("undated").is_none());
+
+        assert_eq!(
+            text(|o| prune(&path, probe(), None, true, o)),
+            "0 orphan entries (dry run)\n"
         );
     }
 
@@ -597,7 +684,7 @@ mod tests {
             propagates_write_errors(|o| why(&p, format, o));
         }
         for dry_run in [true, false] {
-            propagates_write_errors(|o| prune(&path, sample(entries(&m)), dry_run, o));
+            propagates_write_errors(|o| prune(&path, sample(entries(&m)), Some(0), dry_run, o));
         }
     }
 

@@ -9,7 +9,7 @@ changed". See [Caching](../../concepts/caching.md) for what the key holds.
 ```sh
 fermut cache stats [PATH] [RUN FLAGS] [--format human|json]
 fermut cache why <SELECTOR> [PATH] [RUN FLAGS] [--format human|json]
-fermut cache prune [PATH] [RUN FLAGS] [--dry-run]
+fermut cache prune [PATH] [RUN FLAGS] [--stale-days <DAYS>] [--dry-run]
 fermut cache merge -o <OUTPUT> <INPUT>...
 ```
 
@@ -18,7 +18,7 @@ fermut cache merge -o <OUTPUT> <INPUT>...
 | `stats`    | Cache size, entries by status, orphan count, and how the next run would serve each mutant: `hit`, `killer_hit`, `survivor_delta`, `miss` (with a count per cause) or `filtered`. Ends with the score [so far](#score-so-far). |
 | `why`      | One line per matching mutant: its lookup, the stored entry's status, and the cause. `<SELECTOR>` is a key, id, glob or substring, as in `run --mutant`. |
 | `merge`    | Combine cache files, say one per CI shard, into `<OUTPUT>`. Takes no run flags. See [Merging caches](#merging-caches). |
-| `prune`    | Drop orphan entries: keys no current mutant has because their file was deleted, or the file no longer yields that mutant. Entries for files this run doesn't mutate (other packages, `exclude`d) are kept. `--dry-run` only lists them. |
+| `prune`    | Drop orphan entries: keys no current mutant has because their file was deleted, or the file no longer yields that mutant. Entries for files this run doesn't mutate (other packages, `exclude`d) are kept. `--stale-days` also drops old [stale entries](#stale-entries). `--dry-run` only lists what would go. |
 
 Miss causes:
 
@@ -38,6 +38,26 @@ $ fermut cache why boundary-shift
 pkg/__init__.py::lt@27:boundary-shift:<-><=
   survivor_delta (cached survived): re-runs 1 of 2 covering tests: tests/test_m.py::test_lt
 ```
+
+## Stale entries
+
+When code or tests change, the old verdict stays until the mutant runs again.
+That is useful for a while: switching back to a branch makes it valid again.
+`--stale-days 30` drops the ones that are at least 30 days old:
+
+```sh
+fermut cache prune src --stale-days 30 --dry-run   # list them first
+fermut cache prune src --stale-days 30
+```
+
+Only entries the next run would ignore (a `miss`) are dropped. A verdict that
+still holds is kept, however old. An entry's age counts from when it was last
+written or confirmed by a re-run; entries without a date, from fermut 0.11.0 or
+older, count as oldest. `--stale-days 0` drops every stale entry.
+
+Pass the flags your runs use: with a different `--timeout`, say, every entry
+reads as stale. In CI, prune on the default branch, where the cache is
+published.
 
 ## Score so far
 

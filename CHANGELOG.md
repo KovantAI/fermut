@@ -11,6 +11,8 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
 ### Added
 - A PR's first run of the PR gate action starts from the verdicts of the default
   branch's sharded `sweep`. Only an unsharded sweep's were used before.
+- `fermut cache prune --stale-days <DAYS>` also drops old entries that changed
+  code, tests or run flags have made useless. Verdicts that still hold stay.
 - `fermut run --gradual --max-time <SECS>` builds a whole-project result over
   several runs: untested mutants first, one folder at a time, then the oldest
   cached verdicts again with the time left.

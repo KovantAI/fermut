@@ -88,7 +88,8 @@ On the next `run`:
    mutant re-runs; the new outcome overwrites the entry for that key.
    Entries whose key no longer exists (the mutant moved within its
    function, or vanished) stay until `fermut cache prune` drops them
-   (or `fermut clean` wipes the cache). `fermut cache why <key>` says
+   or `fermut clean` wipes the cache. `--stale-days <DAYS>` also prunes old
+   entries that no longer match. `fermut cache why <key>` says
    which component missed for one mutant; `fermut cache stats`, how the
    next run would serve every mutant.
 

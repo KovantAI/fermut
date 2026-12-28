@@ -38,7 +38,7 @@ use crate::mutator::Mutant;
 use crate::report::MutantOutcome;
 use crate::sync::lock_recover;
 use result::{next_result_path, read_reported, run_output, run_timing, ResultFile};
-use select::{fits_argv, select_args, Selection};
+use select::{argv_room, fits_argv, pass_args, select_args, Selection};
 
 pub struct PytestRunner {
     pub(super) tests: PathBuf,
@@ -330,6 +330,7 @@ impl PytestRunner {
         // never captured for it.
         let capture_killer = (self.smart_order || self.learn_killer) && !self.plugin;
         let mut ids = Vec::new();
+        let mut args_file = None;
         let (capture, sole) = match select_args(
             ordered.as_deref(),
             self.smart_order,
@@ -347,9 +348,8 @@ impl PytestRunner {
                 }
                 let sole = (!capture && args.len() == 1).then(|| args[0].clone());
                 ids = args.iter().filter(|a| *a != "-rfE").cloned().collect();
-                for a in &args {
-                    cmd.arg(mirror.id_into_mirror(a));
-                }
+                let args: Vec<String> = args.iter().map(|a| mirror.id_into_mirror(a)).collect();
+                args_file = pass_args(&mut cmd, &args, argv_room())?;
                 (capture, sole)
             }
             Selection::Sweep => {
@@ -403,6 +403,7 @@ impl PytestRunner {
             sole,
             result,
             log,
+            args_file,
         })
     }
 
@@ -496,7 +497,10 @@ impl PytestRunner {
     ) -> bool {
         let probe = || -> Result<bool> {
             let MutantCommand {
-                mut cmd, result, ..
+                mut cmd,
+                result,
+                args_file: _args_file,
+                ..
             } = self.build_mutant_command(mirror, mutant, key_file, key_op, None)?;
             let _cleanup = result.map(ResultFile);
             cmd.arg("--collect-only");
@@ -596,6 +600,9 @@ struct MutantCommand {
     result: Option<PathBuf>,
     /// `--keep-output`: the run's stderr, and its stdout unless captured.
     log: Option<tempfile::NamedTempFile>,
+    /// The selection, when it is too long for the command line (see
+    /// [`pass_args`]); deleted on drop, so keep it until the run ends.
+    args_file: Option<tempfile::NamedTempFile>,
 }
 
 /// The mirror's PYTHONPATH with the reporter plugin's directory appended, so
@@ -634,6 +641,7 @@ impl PytestRunner {
                     sole,
                     result,
                     log,
+                    args_file: _args_file,
                 } = self.build_mutant_command(mirror, mutant, &key_file, key_op, only)?;
                 let result = result.map(ResultFile);
                 let started = Instant::now();
@@ -812,7 +820,8 @@ impl PytestRunner {
                 }
                 cmd.args(&self.extra_args);
                 single_worker(&mut cmd, self.exe, &self.extra_args);
-                cmd.args(ids.iter().map(|id| mirror.id_into_mirror(id)));
+                let ids: Vec<String> = ids.iter().map(|id| mirror.id_into_mirror(id)).collect();
+                let _args_file = pass_args(&mut cmd, &ids, argv_room())?;
                 configure_mirror_cmd(&mut cmd, mirror, self.private_home)?;
                 let log = tempfile::NamedTempFile::new().context("creating kill check log")?;
                 cmd.stdout(log.as_file().try_clone()?)
@@ -878,6 +887,7 @@ impl Runner for PytestRunner {
                     mut cmd,
                     sole,
                     result,
+                    args_file: _args_file,
                     ..
                 } =
                     self.build_mutant_command(mirror, mutant, &key_file, key_op, Some(&[killer]))?;

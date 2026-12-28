@@ -69,6 +69,9 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
   working logger, so these mutants always survived and nothing could kill them.
 
 ### Fixed
+- A mutant covered by so many tests that their ids overflow the OS argument
+  limit (1 MB on macOS) failed with "spawning test runner". Its selection now
+  goes to pytest in an `@file`, which needs pytest 8.2 or later, or rstest.
 - `--record-kill-sets` recorded a kill as `killed` even when the run then
   rejected it because the same tests fail with no mutant applied. `fermut
   subsume` credited the broken test with those kills and could report the real

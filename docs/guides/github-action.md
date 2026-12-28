@@ -110,6 +110,12 @@ jobs:
           warm-only: "true"
 ```
 
+A scheduled [sweep](#sharded-full-sweep) on the default branch warms the
+verdicts too: a PR's first run starts from the sweep's, sharded or not, and
+later pushes from the PR's own. Give both the same `cache-key-prefix`. A
+verdict is reused only when both run with the same settings, such as
+`--timeout`.
+
 ## Sharded full sweep
 
 For a nightly or post-merge run over the whole tree, split the mutants
@@ -174,7 +180,7 @@ for the missing shard, but pools what every shard reached. Better still,
 cap shards with `--max-time` (below) so they stop before the limit.
 
 To sweep without sharding, leave `shard` empty. That run gates directly
-and keeps its own cache.
+and keeps its own cache, saved every run even when the gate fails.
 
 `merge` reads no `fermut.toml` (it needs no checkout), so an empty
 `fail-under` there fails on any survivor. Set it explicitly.

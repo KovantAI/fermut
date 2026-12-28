@@ -253,6 +253,10 @@ pub(crate) struct CacheEntry {
     /// via [`Cache::lookup_survivor`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) basis: Option<SurvivorBasis>,
+    /// When the entry was written, in Unix seconds; a cache hit doesn't move
+    /// it. `0` for entries from before this field: older than any other.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub(crate) at: u64,
     /// Hex-encoded HMAC-SHA256 over `(mutant_id, file_hash, scope, outcome)`
     /// keyed by `FERMUT_CACHE_KEY`. Present only when the key was set at
     /// insert time. Verified at load time when the key is set; ignored when
@@ -260,6 +264,10 @@ pub(crate) struct CacheEntry {
     /// local-dev workflows that don't need integrity).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) mac: Option<String>,
+}
+
+fn is_zero(n: &u64) -> bool {
+    *n == 0
 }
 
 fn cache_key_from_env() -> Option<Vec<u8>> {
@@ -334,6 +342,12 @@ fn compute_mac(key: &[u8], mutant_id: &str, entry: &CacheEntry) -> Result<String
                 .as_bytes(),
         );
     }
+    // And for `at`: forged, it would make an old verdict win a merge.
+    if entry.at != 0 {
+        msg.push(0);
+        msg.push(4);
+        msg.extend_from_slice(&entry.at.to_le_bytes());
+    }
     Ok(hex::encode(hmac_sha256(key, &msg)?))
 }
 
@@ -383,11 +397,15 @@ impl Cache {
         before - self.entries.len()
     }
 
-    /// Take every entry of `other`, replacing ours under the same key, and its
-    /// saved deselection if it has one. Both sides were verified on load, so
+    /// Take every entry of `other`, and its saved deselection if it has one.
+    /// Of two entries under one key the newer stays; `other`'s on a tie. Both sides were verified on load, so
     /// entries keep their MACs. Not journaled: callers save right after.
     pub fn absorb(&mut self, other: Cache) {
-        self.entries.extend(other.entries);
+        for (id, entry) in other.entries {
+            if self.entries.get(&id).is_none_or(|ours| ours.at <= entry.at) {
+                self.entries.insert(id, entry);
+            }
+        }
         if other.deselection.is_some() {
             self.deselection = other.deselection;
         }
@@ -662,6 +680,24 @@ impl Cache {
         }
     }
 
+    /// Date `mutant_id`'s entry now: a fresh run just confirmed it.
+    pub fn confirm(&mut self, mutant_id: &str) {
+        let Some(mut entry) = self.entries.remove(mutant_id) else {
+            return;
+        };
+        entry.at = crate::util::unix_now();
+        if let Some(k) = self.key.as_deref() {
+            entry.mac = compute_mac(k, mutant_id, &entry).ok();
+        }
+        self.journal(mutant_id, Some(&entry));
+        self.entries.insert(mutant_id.to_string(), entry);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_date(&mut self, mutant_id: &str, at: u64) {
+        self.entries.get_mut(mutant_id).unwrap().at = at;
+    }
+
     /// Drop `mutant_id`'s entry (an audit found its cached kill didn't
     /// reproduce).
     pub fn remove(&mut self, mutant_id: &str) {
@@ -722,6 +758,7 @@ impl Cache {
             equiv_checked,
             killer_scope,
             basis,
+            at: crate::util::unix_now(),
             mac: None,
         };
         if let Some(key) = self.key.as_deref() {

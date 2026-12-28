@@ -52,6 +52,132 @@ Two things make step 1 work after a failure:
   [`--max-time`](../reference/cli/run.md#time-boxed-runs-max-time) a few
   minutes under the limit so it stops on its own.
 
+## Nightly gradual run
+
+When a full sweep doesn't fit in one night,
+[`--gradual`](../reference/cli/run.md#gradual-runs-gradual) spreads it over
+several. Each night tests the next folders, and once every mutant has a
+verdict, re-runs the oldest ones. It only gets anywhere if each night starts
+from the last night's cache, so:
+
+- **Save under a new key every run**, and restore the newest by prefix.
+  GitHub never overwrites a cache: with a key made from the sources, a night
+  with no new commits saves nothing and the next one repeats its work.
+- **Save even when the run fails**, and use `--no-fail`: the score covers
+  only part of the project until the last folder is done.
+- **Keep `--max-time` well under the job's time limit.** It caps the testing
+  phase only; the install, coverage and baseline come on top.
+- **Keep the settings fixed.** A changed timeout or Python version, for
+  example, makes every cached verdict a miss.
+- **Run one at a time.** Two overlapping runs test the same mutants.
+
+Each run's report covers the cached verdicts too, so its score is the score so
+far. `time-budget` in the summary's `skipped` count is what's left to test.
+
+### GitHub, packaged actions
+
+Pass the flags to the [sharded sweep](github-action.md#sharded-full-sweep).
+Its shards share one verdict cache, saved under a new key every run:
+
+```yaml
+name: Mutation (gradual)
+on:
+  schedule:
+    - cron: "0 3 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: fermut-gradual
+
+permissions:
+  contents: read
+
+jobs:
+  # `warm` as in the sharded sweep
+  shard:
+    needs: warm
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@<sha>
+      - uses: KovantAI/fermut/sweep@<tag>
+        with:
+          shard: ${{ matrix.shard }}/2
+          args: --gradual --max-time 3000
+
+  merge:
+    needs: shard
+    if: ${{ always() }}            # keep the verdicts of the shards that finished
+    runs-on: ubuntu-latest
+    steps:
+      - uses: KovantAI/fermut/merge@<tag>
+        with:
+          blocking: "false"        # a partial score shouldn't gate
+```
+
+For a single job, leave out `shard` and the `warm` and `merge` jobs, and give
+`sweep` the `blocking: "false"`. Leave out the `leftovers` job either way: the
+next night is the leftover run.
+
+### GitHub, hand-written
+
+The [nightly recipe](integrations.md#pr-gate-nightly) already restores and
+saves the cache this way. Only its run step changes:
+
+```yaml
+      - name: gradual sweep
+        run: |
+          uv tool run fermut run src/ \
+              --tests tests/ \
+              --coverage .coverage \
+              --no-diff-only \
+              --ops "" \
+              --timeout 60 \
+              --gradual --max-time 7200 --no-fail \
+              --markdown nightly-report.md \
+              --json nightly.json \
+              --trend
+```
+
+The PR gate in the same guide falls back to this cache. It reuses a verdict
+only when it runs with the same settings, so drop `--timeout 60` here, or add
+it there, if you want PRs to start from the nightly's verdicts.
+
+### GitLab
+
+```yaml
+fermut-gradual:
+  image: python:3.12
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+  resource_group: fermut-gradual   # one at a time
+  timeout: 2h
+  cache:
+    key: fermut-$CI_COMMIT_REF_SLUG   # the key the MR gate falls back to
+    paths: [.fermut/]
+    when: always
+  script:
+    - pip install fermut pytest coverage pytest-cov -e .
+    - fermut coverage
+    - fermut run src/ --tests tests/ --no-diff-only
+        --gradual --max-time 5400 --no-fail --json report.json
+  after_script:
+    - fermut cache merge -o .fermut/cache.json .fermut/cache.json || true
+  artifacts:
+    when: always
+    paths: [report.json]
+```
+
+GitLab overwrites a cache in place, so one key is enough. To shard it, add
+`--gradual` to the [sharded sweep](#sharded-sweep) below.
+
+On other systems, add `--gradual --max-time <SECS> --no-fail` to a scheduled
+job that restores and saves the cache as shown in its section.
+
 ## Security
 
 A cache someone can write to can hide survivors: a forged `killed` entry
@@ -64,6 +190,10 @@ reads as a kill. So:
   the jobs that write. A reader that also has the key drops any entry
   that fails verification. A reader without it (a fork PR) can't check
   signatures and relies on who can write the store.
+
+- **Share only the files in the table above** through a store others can
+  write to. `ty-cache.json`, which remembers the mutants `ty` rejects, isn't
+  signed: a forged entry skips a mutant without testing it.
 
 The cache holds file paths, test node ids and hashes, not source code.
 

@@ -1573,6 +1573,44 @@ fn exhausted_time_budget_skips_regression_gate_and_notes_no_score() {
         .stderr(contains("--max-time budget expired before any mutant ran"));
 }
 
+// `--gradual`: a run out of budget leaves mutants untested; the next one tests
+// them, and with everything cached the budget re-runs the old verdicts.
+#[test]
+#[ignore = "requires pytest on PATH; enable once env is set up"]
+fn gradual_runs_fill_the_gaps_then_recheck_old_verdicts() {
+    let tmp = tempfile::tempdir().unwrap();
+    let sample = tmp.path().join("sample");
+    copy_dir(&sample_path(), &sample);
+    let run = |name: &str, max_time: &str| {
+        let out = tmp.path().join(name);
+        let assert = Command::cargo_bin("fermut")
+            .unwrap()
+            .current_dir(&sample)
+            .arg("run")
+            .arg(sample.join("src"))
+            .arg("--tests")
+            .arg(sample.join("tests"))
+            .args(["--no-ty-filter", "--no-history", "--no-fail", "--gradual"])
+            .args(["--max-time", max_time])
+            .arg("--json")
+            .arg(&out)
+            .assert()
+            .success();
+        let stderr = String::from_utf8_lossy(&assert.get_output().stderr).into_owned();
+        (statuses(&out), stderr)
+    };
+    let (none, _) = run("0.json", "0");
+    assert!(none.values().all(|s| s == "skipped"), "{none:?}");
+    let (all, stderr) = run("1.json", "600");
+    assert!(all.values().any(|s| s == "killed"), "{all:?}");
+    assert!(!stderr.contains("cached verdicts;"), "{stderr}");
+    // Entries are dated in whole seconds; an older run's must be older.
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    let (again, stderr) = run("2.json", "600");
+    assert_eq!(all, again);
+    assert!(stderr.contains("cached verdicts; 0 changed"), "{stderr}");
+}
+
 // A stale auto-discovered `.coverage` (no fingerprint sidecar, older than the
 // sources) is dropped, and the run says so again after the summary so a slow,
 // low-scoring run explains itself.

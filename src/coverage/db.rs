@@ -106,14 +106,18 @@ pub(crate) fn executed_arcs(path: &Path) -> Result<HashMap<String, ArcContexts>>
 /// Per file path as stored, each executed line and the raw contexts (pytest
 /// node id plus `|run`/`|setup`/... phase) that ran it. Inverts the
 /// per-(file, context) `numbits` bitmaps (or branch `arc`s) into the
-/// per-(file, line) shape the filter wants.
+/// per-(file, line) shape the filter wants. A file coverage.py measured but
+/// never saw run is listed with no lines.
 pub(crate) fn executed_lines(path: &Path) -> Result<HashMap<String, HashMap<u32, Vec<String>>>> {
     let conn = open_read_only(path)?;
     let (ctx_by_id, path_by_file) = load_ids(&conn)?;
 
     // Invert line_bits (and, under branch coverage, arc) into
     // file_key -> line -> raw nodeids.
-    let mut per_file: HashMap<String, HashMap<u32, Vec<String>>> = HashMap::new();
+    let mut per_file: HashMap<String, HashMap<u32, Vec<String>>> = path_by_file
+        .values()
+        .map(|p| (p.clone(), HashMap::new()))
+        .collect();
     let mut record = |fid: i64, cid: i64, executed: &mut dyn Iterator<Item = u32>| {
         let Some(file_key) = path_by_file.get(&fid) else {
             return;

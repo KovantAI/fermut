@@ -9,6 +9,16 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
 ## [Unreleased]
 
 ### Added
+- A PR's first run of the PR gate action starts from the verdicts of the default
+  branch's sharded `sweep`. Only an unsharded sweep's were used before.
+- `fermut cache prune --stale-days <DAYS>` also drops old entries that changed
+  code, tests or run flags have made useless. Verdicts that still hold stay.
+- `fermut run --gradual --max-time <SECS>` builds a whole-project result over
+  several runs: untested mutants first, one folder at a time, then the oldest
+  cached verdicts again with the time left.
+- `fermut cache stats` ends with the score over every cached verdict that still
+  holds, and how many mutants are pending, so runs on one folder at a time add
+  up to a project-wide result. Under `verdicts` in `--format json`.
 - `fermut run --sarif <path>` and `fermut merge --sarif <path>` write a SARIF
   2.1.0 report, so survived and errored mutants show as GitHub code scanning
   alerts and in IDE SARIF viewers. Paths and fingerprints match
@@ -16,6 +26,31 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
   above it moves.
 
 ### Fixed
+- The PR gate action, and `sweep` without `shard`, save their verdict cache on
+  every run. They saved only when the gate passed and a source or config file
+  had changed, so a push after a failed gate re-tested the whole diff, and a
+  failing or `--max-time` sweep could repeat the same work each time.
+- `fermut cache merge` keeps the newest entry of a key found in several inputs,
+  not the last input's. Every shard of a sweep uploads the whole pooled cache it
+  started from, so a later shard's old copy replaced the verdict an earlier
+  shard had just reached, and the next sweep re-ran it. Cache entries now record
+  when they were written; existing caches keep working. With `FERMUT_CACHE_KEY`
+  set, 0.11.0 and older drop the entries this version writes, so upgrade every
+  job that shares a signed cache together.
+- A `--max-time` run whose budget is spent now still reports cached verdicts. It
+  skipped every remaining mutant as `time-budget`, cached or not, so the score
+  left out known results. `--only-dominators` runs no longer keep testing past
+  the budget in their second pass.
+- Runs on different parts of a project now share cached verdicts. If any source
+  file was never credited to a test, a run on `src/billing` and one on `src`
+  keyed the same mutants differently and re-ran all of them. A run on one folder
+  also missed edits to such a file outside it, for example one that only a
+  `conftest.py` imports, and could serve a stale verdict. Projects with such
+  files outside what they mutate (`exclude`d ones, say) re-run their cached
+  mutants once.
+- A run outside the tree `.coverage` was measured over rebuilds it over the
+  nearest directory containing both, instead of over the new path alone.
+  Alternating between two folders rebuilt it, and re-ran every mutant, each time.
 - `config_hash` now covers `unittest_pattern`, `unittest_top_level` and
   `unittest_cwd`. Runs that discovered different tests could share a hash, so
   `fermut trend` compared their scores. Projects that set one of them start a

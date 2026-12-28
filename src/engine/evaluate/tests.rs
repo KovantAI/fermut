@@ -211,7 +211,7 @@ fn past_deadline_skips_before_running() {
 fn past_deadline_still_reports_cheap_filter_skips() {
     // A mutant a cheap filter rejects (another shard's, uncovered) keeps
     // that skip past the deadline: labelled `time-budget`, merge would
-    // count it as never tested. A costly filter is not run at all.
+    // count it as never tested. A costly filter is passed over, not run.
     struct Reject(&'static str, bool);
     impl Filter for Reject {
         fn name(&self) -> &'static str {
@@ -230,10 +230,7 @@ fn past_deadline_still_reports_cheap_filter_skips() {
     let past = Instant::now() - Duration::from_secs(1);
     for (filters, want) in [
         (vec![Reject("shard", false)], "shard"),
-        (
-            vec![Reject("ty", true), Reject("shard", false)],
-            TIME_BUDGET_FILTER,
-        ),
+        (vec![Reject("ty", true), Reject("shard", false)], "shard"),
     ] {
         let filters: Vec<Box<dyn Filter>> = filters.into_iter().map(|f| Box::new(f) as _).collect();
         with_ctx(&cfg, &PanicRunner, None, Vec::new(), |ctx| {

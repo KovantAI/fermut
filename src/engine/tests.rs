@@ -250,6 +250,7 @@ pub(super) fn base_test_config() -> Config {
         smart_order: false,
         pytest_plugin: false,
         operator_profile: crate::config::OperatorProfile::Classic,
+        gradual: false,
         only_dominators: false,
         inferred_audit_rate: 0.0,
         sample_ratio: None,
@@ -355,6 +356,65 @@ fn eval_in_file(
         flaky: &crate::flaky::Flaky::default(),
     };
     evaluate(&ctx, m)
+}
+
+/// A costly filter: remembers `cached`, must never be asked to work.
+struct RemembersOnly(Option<bool>);
+impl Filter for RemembersOnly {
+    fn name(&self) -> &'static str {
+        "costly"
+    }
+    fn costly(&self) -> bool {
+        true
+    }
+    fn cached_verdict(&self, _m: &Mutant) -> Option<bool> {
+        self.0
+    }
+    fn admits(&self, _m: &Mutant) -> Result<bool> {
+        Ok(self.0.expect("costly filter run past the deadline"))
+    }
+}
+
+/// Past `--max-time`, cached verdicts are still served; only work is skipped.
+#[test]
+fn spent_budget_still_serves_cached_verdicts() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut cfg = base_test_config();
+    cfg.sidecars.cache_audit_rate = 1.0; // an audit would run the mutant
+    let cache = Mutex::new(Cache::default());
+    let hit = ge_mutant_in(&tmp.path().join("a.py"), BAR);
+    let miss = ge_mutant_in(&tmp.path().join("b.py"), BAR);
+    eval_in_file(&cfg, &cache, &SurviveRunner, &hit);
+
+    let both = [hit.clone(), miss.clone()];
+    let files = analyze_unique_files(&both, false, false);
+    let past = |m: &Arc<Mutant>, remembered, cancel: Option<&AtomicBool>| {
+        let filters: Vec<Box<dyn Filter>> = vec![Box::new(RemembersOnly(remembered))];
+        let out = with_ctx(&cfg, &PanicRunner, Some(Instant::now()), vec![], |ctx| {
+            let ctx = EvalCtx {
+                filters: &filters,
+                cache: &cache,
+                file_hashes: &files.hashes,
+                scope_maps: &files.scope_maps,
+                cancel,
+                ..*ctx
+            };
+            evaluate(&ctx, m)
+        });
+        match out {
+            MutantOutcome::Skipped { filter, .. } => filter,
+            o => o.status_label().to_string(),
+        }
+    };
+    assert_eq!(past(&hit, Some(true), None), "survived");
+    assert_eq!(past(&miss, Some(true), None), TIME_BUDGET_FILTER);
+    assert_eq!(past(&hit, Some(false), None), "costly");
+    // No remembered answer: the filter isn't run, the cache still decides.
+    assert_eq!(past(&hit, None, None), "survived");
+    assert_eq!(past(&miss, None, None), TIME_BUDGET_FILTER);
+    // A cancelled run's report is thrown away: nothing is looked up.
+    let stop = AtomicBool::new(true);
+    assert_eq!(past(&hit, Some(true), Some(&stop)), TIME_BUDGET_FILTER);
 }
 
 const BAR: &str = "def foo():\n    return 1\n\n\ndef bar(x):\n    return x >= 18\n";
@@ -1434,6 +1494,24 @@ pub(super) fn with_ctx<R>(
 
 pub(super) fn is_killed(o: &MutantOutcome) -> bool {
     matches!(o, MutantOutcome::Killed { .. })
+}
+
+#[test]
+fn in_order_starts_items_in_order_and_returns_them_in_order() {
+    let items: Vec<usize> = (0..200).collect();
+    for jobs in [1, 4] {
+        let started = Mutex::new(Vec::new());
+        let out = in_order(&build_pool(Some(jobs)).unwrap(), &items, |&i| {
+            lock_recover(&started).push(i);
+            i * 2
+        });
+        assert_eq!(out, items.iter().map(|i| i * 2).collect::<Vec<_>>());
+        // A worker can be preempted between taking an item and logging it, so
+        // only one worker gives an exact order.
+        if jobs == 1 {
+            assert_eq!(started.into_inner().unwrap(), items);
+        }
+    }
 }
 
 /// Bookkeeping IO failures (cache, kill-order, kill-sets, history,

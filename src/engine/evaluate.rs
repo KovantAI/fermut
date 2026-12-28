@@ -61,29 +61,41 @@ pub(super) struct EvalCtx<'a> {
     pub(super) flaky: &'a crate::flaky::Flaky,
 }
 
+impl EvalCtx<'_> {
+    /// Whether the `--max-time` budget is spent.
+    pub(super) fn out_of_time(&self) -> bool {
+        self.deadline.is_some_and(|d| Instant::now() >= d)
+    }
+}
+
+/// A mutant the time budget (or a cancelled run) left untested.
+fn budget_skip(mutant: &Arc<Mutant>) -> MutantOutcome {
+    MutantOutcome::skipped(mutant.clone(), TIME_BUDGET_FILTER)
+}
+
 pub(super) fn evaluate(ctx: &EvalCtx, mutant: &Arc<Mutant>) -> MutantOutcome {
     precheck(ctx, mutant).unwrap_or_else(|| evaluate_admitted(ctx, mutant))
 }
 
-/// The time budget and the filter chain: `Some(skipped)` when `mutant` must
-/// not be tested, `None` when it is admitted.
+/// The filter chain: `Some(skipped)` when `mutant` must not be tested, `None`
+/// when it is admitted.
 pub(super) fn precheck(ctx: &EvalCtx, mutant: &Arc<Mutant>) -> Option<MutantOutcome> {
-    // Testing-phase budget: past the deadline every remaining mutant is a
-    // `time-budget` skip, so the wall-clock ceiling holds. The cheap filters
-    // still run first: a mutant another shard owns, or no test covers, was
-    // never going to be tested, and calling it `time-budget` makes merge count
-    // it as untested work for a leftover wave. The costly ones (ty, the
-    // dominant per-mutant cost) are what the budget skips. In-flight mutants
-    // that passed this check already run to completion.
-    let out_of_time = ctx.deadline.is_some_and(|d| Instant::now() >= d)
-        || ctx.cancel.is_some_and(|c| c.load(Ordering::Relaxed));
-    let budget_skip = || Some(MutantOutcome::skipped(mutant.clone(), TIME_BUDGET_FILTER));
+    // Past the deadline nothing expensive starts, so the wall-clock ceiling
+    // holds. The cheap filters still run: a mutant another shard owns, or no
+    // test covers, was never going to be tested, and calling it `time-budget`
+    // makes merge count it as untested work for a leftover wave. A costly one
+    // (ty, the dominant per-mutant cost) only answers from memory; without an
+    // answer the mutant goes on to the cache lookup, since one with a cached
+    // verdict was admitted when it ran (a CI cache may hold verdicts but not
+    // ty's answers). [`evaluate_admitted`] skips those it can't serve.
+    let cancelled = ctx.cancel.is_some_and(|c| c.load(Ordering::Relaxed));
+    let out_of_time = cancelled || ctx.out_of_time();
 
     // Filter chain first — skip decisions depend on current filter config,
     // so we can't satisfy them from cache.
     for f in ctx.filters {
-        if out_of_time && f.costly() {
-            return budget_skip();
+        if out_of_time && f.costly() && f.cached_verdict(mutant).is_none() {
+            continue;
         }
         match f.admits(mutant) {
             Ok(true) => continue,
@@ -93,13 +105,12 @@ pub(super) fn precheck(ctx: &EvalCtx, mutant: &Arc<Mutant>) -> Option<MutantOutc
             }
         }
     }
-    if out_of_time {
-        return budget_skip();
-    }
-    None
+    cancelled.then(|| budget_skip(mutant))
 }
 
 /// Cache lookup, then a real run, for a mutant the filter chain admitted.
+/// Past the deadline a cached verdict is still served, and anything that would
+/// run a test is a `time-budget` skip. Mutants already running finish.
 pub(super) fn evaluate_admitted(ctx: &EvalCtx, mutant: &Arc<Mutant>) -> MutantOutcome {
     let scope = compute_mutant_scope(ctx.scope_prefix, ctx.cfg, ctx.test_tree, mutant);
     let identity_hash = mutant_identity_hash(
@@ -132,7 +143,7 @@ pub(super) fn evaluate_admitted(ctx: &EvalCtx, mutant: &Arc<Mutant>) -> MutantOu
             // scope-prefix bump.
             let (outcome, rewrite) =
                 remap_cached_outcome(cached, checked, ctx.equiv, ctx.file_sources);
-            if audit::picks_full_hit(ctx, &key) {
+            if !ctx.out_of_time() && audit::picks_full_hit(ctx, &key) {
                 if let Some(fresh) =
                     audit::audit_full_hit(ctx, mutant, &outcome, &key, hash, &scope)
                 {
@@ -182,12 +193,18 @@ pub(super) fn evaluate_admitted(ctx: &EvalCtx, mutant: &Arc<Mutant>) -> MutantOu
             });
             return outcome.rebind(mutant.clone());
         }
+        if ctx.out_of_time() {
+            return budget_skip(mutant);
+        }
         // A cached survivor whose covering tests changed: every test it
         // passed before still passes, so run only the new or changed ones.
         if let Some(outcome) = survivor_delta(ctx, mutant, &key, hash, &scope) {
             return outcome;
         }
         ctx.stats.misses.fetch_add(1, Ordering::Relaxed);
+    }
+    if ctx.out_of_time() {
+        return budget_skip(mutant);
     }
 
     run_and_cache(ctx, mutant, key, scope, identity_hash)

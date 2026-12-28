@@ -244,15 +244,17 @@ runs:
         POST_INSTALL_COMMAND: ${{ inputs.post-install-command }}
       run: eval "$POST_INSTALL_COMMAND"
 
-    # A standalone run keeps its own verdict cache.
-    - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+    # A standalone run keeps its own verdict cache. Saved below under a new key
+    # every run: a cache can't be overwritten, so a key made from the sources
+    # would drop what a time-boxed run adds when no code changed.
+    - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
       if: inputs.cache == 'true' && steps.setup.outputs.pooled != 'true'
       with:
         path: |
           ${{ steps.setup.outputs.wd }}/.fermut/cache.json
           ${{ steps.setup.outputs.wd }}/.fermut/kill-order.json
           ${{ steps.setup.outputs.wd }}/.fermut/flaky.json
-        key: ${{ inputs.cache-key-prefix }}-verdicts-${{ steps.setup.outputs.artifact }}-${{ runner.os }}-${{ steps.key.outputs.hash }}
+        key: ${{ inputs.cache-key-prefix }}-verdicts-${{ steps.setup.outputs.artifact }}-${{ runner.os }}-${{ github.run_id }}-${{ github.run_attempt }}
         restore-keys: |
           ${{ inputs.cache-key-prefix }}-verdicts-${{ steps.setup.outputs.artifact }}-${{ runner.os }}-
           ${{ inputs.cache-key-prefix }}-verdicts-
@@ -334,6 +336,16 @@ runs:
           ${{ steps.setup.outputs.out }}/report.md
           ${{ steps.setup.outputs.out }}/artifact-name
         if-no-files-found: error
+
+    # Before the gate, which may fail the job: its verdicts are good either way.
+    - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+      if: ${{ !cancelled() && inputs.cache == 'true' && steps.setup.outputs.pooled != 'true' && steps.run.outcome == 'success' }}
+      with:
+        path: |
+          ${{ steps.setup.outputs.wd }}/.fermut/cache.json
+          ${{ steps.setup.outputs.wd }}/.fermut/kill-order.json
+          ${{ steps.setup.outputs.wd }}/.fermut/flaky.json
+        key: ${{ inputs.cache-key-prefix }}-verdicts-${{ steps.setup.outputs.artifact }}-${{ runner.os }}-${{ github.run_id }}-${{ github.run_attempt }}
 
     # Even after a failure, a timeout or a cancel: an unfinished run's
     # verdicts are in cache.journal, and merge/trend folds them in.

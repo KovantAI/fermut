@@ -9,16 +9,16 @@ changed". See [Caching](../../concepts/caching.md) for what the key holds.
 ```sh
 fermut cache stats [PATH] [RUN FLAGS] [--format human|json]
 fermut cache why <SELECTOR> [PATH] [RUN FLAGS] [--format human|json]
-fermut cache prune [PATH] [RUN FLAGS] [--dry-run]
+fermut cache prune [PATH] [RUN FLAGS] [--stale-days <DAYS>] [--dry-run]
 fermut cache merge -o <OUTPUT> <INPUT>...
 ```
 
 | Subcommand | Effect |
 |------------|--------|
-| `stats`    | Cache size, entries by status, orphan count, and how the next run would serve each mutant: `hit`, `killer_hit`, `survivor_delta`, `miss` (with a count per cause) or `filtered`. |
+| `stats`    | Cache size, entries by status, orphan count, and how the next run would serve each mutant: `hit`, `killer_hit`, `survivor_delta`, `miss` (with a count per cause) or `filtered`. Ends with the score [so far](#score-so-far). |
 | `why`      | One line per matching mutant: its lookup, the stored entry's status, and the cause. `<SELECTOR>` is a key, id, glob or substring, as in `run --mutant`. |
 | `merge`    | Combine cache files, say one per CI shard, into `<OUTPUT>`. Takes no run flags. See [Merging caches](#merging-caches). |
-| `prune`    | Drop orphan entries: keys no current mutant has because their file was deleted, or the file no longer yields that mutant. Entries for files this run doesn't mutate (other packages, `exclude`d) are kept. `--dry-run` only lists them. |
+| `prune`    | Drop orphan entries: keys no current mutant has because their file was deleted, or the file no longer yields that mutant. Entries for files this run doesn't mutate (other packages, `exclude`d) are kept. `--stale-days` also drops old [stale entries](#stale-entries). `--dry-run` only lists what would go. |
 
 Miss causes:
 
@@ -39,11 +39,60 @@ pkg/__init__.py::lt@27:boundary-shift:<-><=
   survivor_delta (cached survived): re-runs 1 of 2 covering tests: tests/test_m.py::test_lt
 ```
 
+## Stale entries
+
+When code or tests change, the old verdict stays until the mutant runs again.
+That is useful for a while: switching back to a branch makes it valid again.
+`--stale-days 30` drops the ones that are at least 30 days old:
+
+```sh
+fermut cache prune src --stale-days 30 --dry-run   # list them first
+fermut cache prune src --stale-days 30
+```
+
+Only entries the next run would ignore (a `miss`) are dropped. A verdict that
+still holds is kept, however old. An entry's age counts from when it was last
+written or confirmed by a re-run; entries without a date, from fermut 0.11.0 or
+older, count as oldest. `--stale-days 0` drops every stale entry.
+
+Pass the flags your runs use: with a different `--timeout`, say, every entry
+reads as stale. In CI, prune on the default branch, where the cache is
+published.
+
+## Score so far
+
+A project too big for one run can be mutated a folder at a time
+(`fermut run src/billing`, later `fermut run src/auth`). The verdicts add up
+in the cache, and `fermut cache stats` on the whole source root scores them
+together:
+
+```console
+$ fermut cache stats src
+...
+so far: score 76.0% over 25 of 25 mutants (killed 19, survived 6, timed_out 0, equivalent 0); 0 pending
+```
+
+[`fermut run --gradual --max-time <SECS>`](run.md#gradual-runs-gradual) picks
+the folders for you.
+
+Only verdicts that still hold count (`hit` and `killer_hit`), with the
+[mutant ledger](ledger.md) applied. The rest are `pending`: never run, or
+stale since an edit. `pending` is an upper limit: type-checking rejects some of
+those mutants, but only when a run reaches them. Read the score together with that count. An edit to
+import-time code makes every verdict pending. `--format json` has the same
+numbers under `verdicts`; its `mutation_score` is `null` when nothing is
+scored.
+
+Build the coverage database over the whole source root first (`fermut
+coverage`). A run outside the tree the database measured rebuilds it over the
+nearest directory containing both, which makes earlier verdicts pending once.
+
 ## Merging caches
 
 `fermut cache merge -o OUT IN...` writes one cache holding every input's
-entries. A key found in several inputs keeps the **last** input's entry,
-so list them oldest first. Each input's `cache.journal` is folded in, so
+entries. A key found in several inputs keeps the **newest** entry, whatever
+the order of the inputs; entries written by fermut 0.11.0 or older have no
+date and lose to any that do. On a tie the last input's entry stays. Each input's `cache.journal` is folded in, so
 the verdicts of a run that was killed before it saved come along. With
 [`FERMUT_CACHE_KEY`](../environment-variables.md) set, an entry that fails
 verification is dropped and counted; the rest keep their signatures.

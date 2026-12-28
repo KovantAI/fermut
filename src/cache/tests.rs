@@ -965,3 +965,53 @@ fn remove_drops_entry() {
     c.remove("id-1");
     assert!(c.lookup("id-1", "hashA", "scope-x").is_none());
 }
+
+/// Every shard uploads the pooled cache it started from plus its own fresh
+/// verdicts: merged in any order, the fresh one stays, and an undated entry
+/// (older fermut) loses to a dated one.
+#[test]
+fn absorb_keeps_the_newest_entry_in_either_order() {
+    let m = std::sync::Arc::new(make_mutant("k"));
+    let cache = |at: u64, outcome: MutantOutcome| {
+        let mut c = Cache::default();
+        c.insert("k".into(), "h".into(), "s".into(), outcome);
+        c.entries.get_mut("k").unwrap().at = at;
+        c
+    };
+    for (old, new) in [(100, 200), (0, 200)] {
+        for fresh_first in [true, false] {
+            let fresh = cache(new, MutantOutcome::killed(m.clone()));
+            let stale = cache(old, MutantOutcome::survived(m.clone()));
+            let (mut a, b) = if fresh_first {
+                (fresh, stale)
+            } else {
+                (stale, fresh)
+            };
+            a.absorb(b);
+            assert_eq!(a.get("k").unwrap().at, new);
+            assert_eq!(a.get("k").unwrap().outcome.status_label(), "killed");
+        }
+    }
+}
+
+/// The date is signed, and an entry without one signs as it did before the
+/// field, so caches signed by an older fermut still verify.
+#[test]
+fn mac_covers_the_date_and_undated_entries_still_verify() {
+    let key = b"0123456789abcdef".to_vec();
+    let mut c = Cache::load_with_key(Path::new("/nope/cache.json"), Some(key.clone()));
+    let m = std::sync::Arc::new(make_mutant("k"));
+    c.insert("k".into(), "h".into(), "s".into(), MutantOutcome::killed(m));
+    let entry = c.entries.get_mut("k").unwrap();
+    assert!(entry.at > 1_700_000_000, "dated on insert: {}", entry.at);
+    assert!(verify_entry(&key, "k", entry));
+    entry.at += 1;
+    assert!(!verify_entry(&key, "k", entry), "a moved date is caught");
+
+    entry.at = 0;
+    entry.mac = Some(compute_mac(&key, "k", entry).unwrap());
+    let json = serde_json::to_string(entry).unwrap();
+    assert!(!json.contains("\"at\""), "{json}");
+    let back: CacheEntry = serde_json::from_str(&json).unwrap();
+    assert!(verify_entry(&key, "k", &back));
+}

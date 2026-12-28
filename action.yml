@@ -239,17 +239,38 @@ runs:
     # Verdicts are keyed per mutant on (id, file AST hash, scope), and scope
     # fingerprints tests, interpreter and run config — so a prefix-restored
     # cache from another branch only hits where the verdict is still valid.
-    - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+    # Saved below under a new key every run: a cache can't be overwritten.
+    - id: verdicts
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
       if: steps.detect.outputs.go == 'true' && inputs.cache == 'true' && inputs.warm-only != 'true'
       with:
         path: |
           ${{ inputs.working-directory }}/.fermut/cache.json
           ${{ inputs.working-directory }}/.fermut/kill-order.json
           ${{ inputs.working-directory }}/.fermut/flaky.json
-        key: ${{ inputs.cache-key-prefix }}-verdicts-pr-${{ runner.os }}-${{ steps.key.outputs.hash }}
+        key: ${{ inputs.cache-key-prefix }}-verdicts-pr-${{ runner.os }}-${{ github.run_id }}-${{ github.run_attempt }}
         restore-keys: |
           ${{ inputs.cache-key-prefix }}-verdicts-pr-${{ runner.os }}-
           ${{ inputs.cache-key-prefix }}-verdicts-
+
+    # A PR's first run: start from the verdicts a sharded sweep pooled on the
+    # default branch. Its own step, as a cache restores only to the paths it was
+    # saved from.
+    - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+      if: steps.detect.outputs.go == 'true' && inputs.cache == 'true' && inputs.warm-only != 'true' && steps.verdicts.outputs.cache-matched-key == ''
+      with:
+        path: .fermut-verdicts
+        key: ${{ inputs.cache-key-prefix }}-verdicts-pooled-${{ runner.os }}-${{ github.run_id }}
+        restore-keys: |
+          ${{ inputs.cache-key-prefix }}-verdicts-pooled-${{ runner.os }}-
+
+    - name: Restore pooled verdicts
+      if: steps.detect.outputs.go == 'true' && inputs.cache == 'true' && inputs.warm-only != 'true' && steps.verdicts.outputs.cache-matched-key == ''
+      shell: bash
+      env:
+        POOL: root
+        WD: ${{ inputs.working-directory }}
+      run: bash "$GITHUB_ACTION_PATH/scripts/action/verdicts.sh" restore
 
     # The DB and its fingerprint sidecar travel together: the DB alone has no
     # fingerprints and triggers a full rebuild.
@@ -308,6 +329,16 @@ runs:
           ${{ steps.setup.outputs.out }}/report.json
           ${{ steps.setup.outputs.out }}/report.md
         if-no-files-found: error
+
+    # Before the gate, which may fail the job: the next push starts from these.
+    - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+      if: ${{ !cancelled() && inputs.cache == 'true' && steps.run.outcome == 'success' }}
+      with:
+        path: |
+          ${{ inputs.working-directory }}/.fermut/cache.json
+          ${{ inputs.working-directory }}/.fermut/kill-order.json
+          ${{ inputs.working-directory }}/.fermut/flaky.json
+        key: ${{ inputs.cache-key-prefix }}-verdicts-pr-${{ runner.os }}-${{ github.run_id }}-${{ github.run_attempt }}
 
     # Sticky: `fermut pr-comment` edits its previous comment in place. A fork
     # PR's token is read-only, so a failed post warns instead of failing.

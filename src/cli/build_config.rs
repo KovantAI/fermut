@@ -109,6 +109,7 @@ pub(crate) fn build_config(
         no_max_memory: cli_no_max_memory,
         baseline_secs: cli_baseline_secs,
         record_kill_sets: cli_record_kill_sets,
+        gradual,
         only_dominators,
         audit_inferred,
         filter: f,
@@ -246,6 +247,13 @@ pub(crate) fn build_config(
         stale_kept,
     )?;
 
+    if gradual && !sidecars.cache {
+        anyhow::bail!(
+            "`--gradual` adds runs up in the cache, which `cache = false` in the \
+             config turns off"
+        );
+    }
+
     // Smart test ordering is verdict-neutral even with a per-mutant timeout:
     // reordering only permutes the selected set, so it can flip
     // `killed`↔`timed_out` (both count as *detected* in the score) but never
@@ -371,6 +379,7 @@ pub(crate) fn build_config(
         exclude,
         ignore_patterns,
         record_kill_sets: cli_record_kill_sets.map(|p| absolutize(&p)),
+        gradual,
         only_dominators,
         inferred_audit_rate: audit_inferred.unwrap_or(crate::config::DEFAULT_CACHE_AUDIT_RATE),
     })

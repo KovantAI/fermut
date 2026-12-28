@@ -63,6 +63,9 @@ pub use select::read_selection;
 #[derive(Debug, Default)]
 pub struct CoverageContexts {
     map: HashMap<PathBuf, HashMap<u32, Vec<String>>>,
+    /// Files coverage measured but credits to no test: never imported, or
+    /// imported before the first test (by a root conftest).
+    uncredited: Vec<PathBuf>,
     /// Cache mapping caller-supplied paths to the canonical form used in `map`.
     /// Populated lazily on first miss so per-mutant lookups skip a `canonicalize`
     /// syscall after the first hit per unique source file.
@@ -129,6 +132,11 @@ impl CoverageContexts {
     /// Every covered file (canonical path) with the test ids per line.
     pub fn files(&self) -> impl Iterator<Item = (&Path, &HashMap<u32, Vec<String>>)> {
         self.map.iter().map(|(p, lines)| (p.as_path(), lines))
+    }
+
+    /// Every measured file (canonical path) no test is credited with.
+    pub fn uncredited_files(&self) -> impl Iterator<Item = &Path> {
+        self.uncredited.iter().map(PathBuf::as_path)
     }
 
     /// Every test node id that executed some covered line.

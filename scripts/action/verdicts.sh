@@ -9,7 +9,7 @@
 # The pooled cache lives at $GITHUB_WORKSPACE/.fermut-verdicts/<pool>/, with
 # <pool> "root" for a single project or "proj-<slug>" for a monorepo project.
 #
-# verdicts.sh restore   (sweep, before the run)
+# verdicts.sh restore   (sweep and the PR gate, before the run)
 #   env: POOL, WD          copies <pool>/ into WD/.fermut/
 # verdicts.sh stage     (sweep, after the run, even a failed or cancelled one)
 #   env: WD, OUT, NAME     copies WD/.fermut/ verdict files to OUT/verdicts/,
@@ -57,8 +57,8 @@ case "${1:-}" in
       exit 0
     fi
     # One "<pool> <order> <path>" line per shard. The leftover wave ran after
-    # the shards, so it sorts last: on a key in both, `fermut cache merge`
-    # keeps the last input.
+    # the shards, so it sorts last: `fermut cache merge` keeps the newest entry
+    # of a key in both, but up to 0.11.0 it keeps the last input's.
     lines=()
     for d in "${dirs[@]}"; do
       d="${d%/}"

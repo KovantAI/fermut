@@ -142,9 +142,9 @@ impl CoverageContexts {
     }
 
     /// A copy with each context id replaced by `ids_for(id)`. Lines left with
-    /// no test are dropped.
+    /// no test are dropped; a file left with none becomes uncredited.
     fn rewrite_ids<'a>(&'a self, ids_for: impl Fn(&'a String) -> Vec<&'a String>) -> Arc<Self> {
-        let map = self
+        let map: HashMap<_, HashMap<u32, Vec<String>>> = self
             .map
             .iter()
             .filter_map(|(path, per_line)| {
@@ -158,7 +158,13 @@ impl CoverageContexts {
                 (!per_line.is_empty()).then(|| (path.clone(), per_line))
             })
             .collect();
-        Arc::new(Self::from_map(map, self.node_root.clone()))
+        let uncredited = self
+            .uncredited
+            .iter()
+            .chain(self.map.keys().filter(|p| !map.contains_key(*p)))
+            .cloned()
+            .collect();
+        Arc::new(Self::from_map(map, uncredited, self.node_root.clone()))
     }
 }
 
@@ -182,6 +188,7 @@ pub(crate) mod tests {
             .collect();
         CoverageContexts::from_map(
             HashMap::from([(PathBuf::from("/p/src/m.py"), per_line)]),
+            Vec::new(),
             PathBuf::from("/p"),
         )
     }

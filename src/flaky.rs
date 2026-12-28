@@ -61,9 +61,7 @@ impl Flaky {
         if seen.is_empty() {
             return Ok(());
         }
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.as_secs());
+        let now = crate::util::unix_now();
         let mut all = read(path);
         for id in seen {
             all.insert(id, now);

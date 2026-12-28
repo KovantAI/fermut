@@ -34,6 +34,7 @@ use crate::report::{MutantOutcome, Report, ReportSinks};
             "sample",
             "record_kill_sets",
             "only_dominators",
+            "gradual",
             "trend",
             "fail_on_regression",
         ])
@@ -54,7 +55,7 @@ pub(crate) struct RunArgs {
     /// Watch the source root and the tests dir; re-run on every `.py`
     /// change, cancelling a pass a newer change made stale. Loops until
     /// interrupted with Ctrl+C.
-    #[arg(long)]
+    #[arg(long, conflicts_with = "gradual")]
     pub(crate) watch: bool,
 
     /// stdout output format.

@@ -418,6 +418,13 @@ pub(crate) struct RunConfigArgs {
     #[arg(long, value_name = "SECS")]
     pub max_time: Option<u64>,
 
+    /// Build a whole-project result over several `--max-time` runs. Untested
+    /// mutants run one folder at a time, in path order; cached verdicts are
+    /// reported as they are. Once nothing is untested, the time left re-runs
+    /// the oldest verdicts. Progress: `fermut cache stats`.
+    #[arg(long, conflicts_with_all = ["no_cache", "only_dominators", "record_kill_sets"])]
+    pub gradual: bool,
+
     /// Size each mutant's timeout from the baseline run instead of using the
     /// flat `--timeout`: `FACTOR × baseline wall + 5 s`, capped at an explicit
     /// `--timeout`, else at `--baseline-timeout`. Hung mutants then stop in
@@ -943,6 +950,26 @@ mod tests {
         );
         // --no-fail alone parses fine.
         assert!(Cli::try_parse_from(["fermut", "run", "--no-fail"]).is_ok());
+    }
+
+    #[test]
+    fn gradual_refuses_modes_without_a_growing_cache() {
+        use clap::Parser;
+        let parse = |args: &[&str]| {
+            let mut v = vec!["fermut", "run", ".", "--gradual"];
+            v.extend_from_slice(args);
+            Cli::try_parse_from(v)
+        };
+        assert!(parse(&["--max-time", "60"]).is_ok());
+        for bad in [
+            &["--no-cache"][..],
+            &["--watch"],
+            &["--only-dominators"],
+            &["--record-kill-sets", "k.jsonl"],
+            &["--status", "survived"],
+        ] {
+            assert!(parse(bad).is_err(), "{bad:?}");
+        }
     }
 
     #[test]

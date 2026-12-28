@@ -244,7 +244,7 @@ pub fn read_coverage(coverage: &Path, records: &[Record]) -> Result<Coverage> {
     for (stored, sets) in per_file {
         let stored = stored.replace('\\', "/");
         let recorded = files.iter().any(|f| same_file(&stored, f));
-        matched |= recorded;
+        matched |= recorded && !sets.is_empty();
         let into = if recorded { &mut out } else { &mut unrecorded };
         for contexts in sets {
             let tests: BTreeSet<String> = contexts.iter().filter_map(|c| test_id(c)).collect();

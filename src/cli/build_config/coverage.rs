@@ -131,11 +131,13 @@ fn check_coverage_freshness(
     // refresh with `--cov=<file>`, purging the other files' coverage.
     // Older sidecars don't record it; a file PATH falls back to its dir.
     // A recorded tree that doesn't contain this run's PATH says nothing
-    // about it: check the PATH instead, which reads as stale, and the
-    // refresh then rebuilds fully over the new tree.
+    // about it: widen to the nearest directory containing both, which reads
+    // as stale, and the refresh then rebuilds fully over it. Rebuilding over
+    // the PATH alone would drop the other tree, so runs alternating between
+    // two folders would rebuild every time and share no verdicts.
     let canon = |q: &Path| q.canonicalize().unwrap_or_else(|_| q.to_path_buf());
     let cov_source = crate::coverage::fingerprints::recorded_source(&p, &cov_base)
-        .filter(|r| canon(source_root).starts_with(canon(r)))
+        .and_then(|r| widen_to(&r, source_root, project_root))
         .unwrap_or_else(|| match source_root.parent() {
             Some(dir) if source_root.is_file() => dir.to_path_buf(),
             _ => source_root.to_path_buf(),
@@ -218,6 +220,17 @@ fn check_coverage_freshness(
     }
 }
 
+/// `tree`, or its nearest ancestor that contains `path`; `None` when that
+/// would leave `project_root`.
+fn widen_to(tree: &Path, path: &Path, project_root: &Path) -> Option<PathBuf> {
+    let canon = |q: &Path| q.canonicalize().unwrap_or_else(|_| q.to_path_buf());
+    let (path, root) = (canon(path), canon(project_root));
+    tree.ancestors()
+        .take_while(|dir| canon(dir).starts_with(&root))
+        .find(|dir| path.starts_with(canon(dir)))
+        .map(Path::to_path_buf)
+}
+
 /// Narrow `full` to the `--select-tests` allowlist in `list`. An empty
 /// narrowing is an error, not a vacuous green run.
 fn narrow_to_selection(list: &Path, full: &CoverageContexts) -> Result<Arc<CoverageContexts>> {
@@ -244,4 +257,30 @@ fn narrow_to_selection(list: &Path, full: &CoverageContexts) -> Result<Arc<Cover
         );
     }
     Ok(narrowed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn widen_to_keeps_both_trees_inside_the_project() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("proj");
+        // `../other` must exist: a missing path keeps its `..` and reads as
+        // inside the project.
+        for dir in ["src/app/billing", "src/app/auth", "tools", "../other"] {
+            std::fs::create_dir_all(root.join(dir)).unwrap();
+        }
+        std::fs::write(root.join("src/app/auth/m.py"), "").unwrap();
+        let widen = |path: &str| {
+            widen_to(&root.join("src/app/billing"), &root.join(path), &root)
+                .map(|p| p.strip_prefix(&root).unwrap().to_path_buf())
+        };
+        assert_eq!(widen("src/app/billing"), Some("src/app/billing".into()));
+        assert_eq!(widen("src/app/auth"), Some("src/app".into()));
+        assert_eq!(widen("src/app/auth/m.py"), Some("src/app".into()));
+        assert_eq!(widen("tools"), Some("".into()));
+        assert_eq!(widen("../other"), None);
+    }
 }

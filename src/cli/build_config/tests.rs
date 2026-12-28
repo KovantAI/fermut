@@ -62,6 +62,7 @@ fn run_args(filter: FilterArgs) -> RunConfigArgs {
         no_max_memory: false,
         baseline_secs: None,
         record_kill_sets: None,
+        gradual: false,
         only_dominators: false,
         audit_inferred: None,
         cache_audit_rate: None,
@@ -516,6 +517,20 @@ fn only_dominators_refuses_a_diff_scope_from_config() {
         .unwrap_err()
         .to_string();
     assert!(err.contains("--only-dominators"), "{err}");
+}
+
+#[test]
+fn gradual_refuses_a_cache_turned_off_in_config() {
+    let tmp = tempfile::tempdir().unwrap();
+    let build = |toml: &str| {
+        std::fs::write(tmp.path().join("fermut.toml"), toml).unwrap();
+        let mut args = run_args(empty_filter());
+        args.gradual = true;
+        build_config(tmp.path().to_path_buf(), args)
+    };
+    assert!(build("").unwrap().gradual);
+    let err = build("cache = false\n").unwrap_err().to_string();
+    assert!(err.contains("--gradual"), "{err}");
 }
 
 #[test]

@@ -124,6 +124,7 @@ fn hash_settings(cfg: &Config, purpose: Purpose) -> String {
         exclude,
         ignore_patterns,
         record_kill_sets: _, // extra output, same verdicts
+        gradual: _,          // order, and re-runs of cached verdicts
         only_dominators,
         inferred_audit_rate: _,
     } = cfg;
@@ -476,6 +477,7 @@ mod tests {
             smart_order: false,
             pytest_plugin: false,
             operator_profile: crate::config::OperatorProfile::Classic,
+            gradual: false,
             only_dominators: false,
             inferred_audit_rate: 0.0,
             sample_ratio: None,

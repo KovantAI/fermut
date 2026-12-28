@@ -243,6 +243,13 @@ pub(crate) fn set_mtime(path: &std::path::Path, epoch_secs: u64) {
         .unwrap();
 }
 
+/// Seconds since the Unix epoch; `0` if the clock is set before it.
+pub(crate) fn unix_now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
 #[cfg(test)]
 mod tests {
     use super::{absolutize, logged, relative_under, retry_etxtbsy};

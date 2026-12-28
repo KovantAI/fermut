@@ -77,6 +77,7 @@ mod chain_order_tests {
             smart_order: false,
             pytest_plugin: false,
             operator_profile: crate::config::OperatorProfile::Classic,
+            gradual: false,
             only_dominators: false,
             inferred_audit_rate: 0.0,
             sample_ratio: None,

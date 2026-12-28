@@ -36,7 +36,7 @@ mod evaluate;
 mod identity;
 pub mod probe;
 
-use audit::{audit_inferred, audit_killer_hits};
+use audit::{audit_inferred, audit_killer_hits, recheck_oldest};
 use budget::{budgeted_timeout_secs, compute_test_deadline, memory_cap_bytes, preflight_baseline};
 use evaluate::{evaluate, evaluate_admitted, precheck, EvalCtx};
 use identity::{compute_killer_scope, compute_mutant_scope, deselection_key, mutant_identity_hash};
@@ -104,6 +104,7 @@ pub fn run_cancellable(
     cancel: Option<&AtomicBool>,
 ) -> Result<(Report, Option<HistoryEntry>)> {
     let started = Instant::now();
+    let started_unix = crate::util::unix_now();
     // Before any test runs: an edit made during the run must count as one.
     let test_hashes = cfg.record_kill_sets.as_ref().map(|_| {
         let root = crate::util::root::resolve_root(&cfg.source_root);
@@ -144,7 +145,11 @@ pub fn run_cancellable(
     // of uncovered ones, which the coverage filter would skip anyway. Stable so
     // generation order is preserved within each tier — and left untouched
     // entirely when no budget is set, so non-budgeted runs are byte-identical.
-    if cfg.exec.max_time_secs.is_some() {
+    if cfg.gradual {
+        // A folder's files are contiguous, so runs finish one folder after
+        // another. Skips and cached verdicts cost nothing wherever they sit.
+        mutants.sort_by(|a, b| a.file.cmp(&b.file));
+    } else if cfg.exec.max_time_secs.is_some() {
         order_by_value(&mut mutants, cfg);
     }
 
@@ -181,6 +186,7 @@ pub fn run_cancellable(
         anyhow::bail!("run cancelled");
     }
     audit_killer_hits(cfg, &ctx, &mutants, &mut outcomes)?;
+    recheck_oldest(cfg, &ctx, started_unix, &mutants, &mut outcomes)?;
     let audit_failures = audit_inferred(cfg, &ctx, &mutants, &mut outcomes, inferred)?;
     save_flakes(cfg, &ctx);
     crate::ledger::apply(
@@ -433,11 +439,15 @@ fn prepare(cfg: &Config, mutants: &[Arc<Mutant>]) -> Result<RunState> {
     };
     // Only the mutants that will actually run: a warm watch iteration with a
     // handful of misses then spawns them instead of starting a template.
+    // `--gradual` may also re-run cached ones, which needs a green baseline.
+    let reruns_cached = cfg.gradual && cfg.exec.max_time_secs.is_some();
     let uncached = |cfg: &Config, filters: &[Box<dyn Filter>]| -> Vec<Arc<Mutant>> {
         let cache = lock_recover(&cache);
         prepare_candidates(filters, mutants)
             .into_iter()
-            .filter(|m| !is_cached(cfg, &cache, &files, &scope_prefix, &test_tree, m))
+            .filter(|m| {
+                reruns_cached || !is_cached(cfg, &cache, &files, &scope_prefix, &test_tree, m)
+            })
             .collect()
     };
     // The last baseline's deselection, when nothing that decides it changed:
@@ -824,29 +834,50 @@ fn evaluate_all_with(
 ) -> Result<Vec<MutantOutcome>> {
     let progress = make_progress_bar(mutants.len() as u64);
     let pool = build_pool(cfg.jobs)?;
-    let outcomes: Vec<MutantOutcome> = pool.install(|| {
+    let step = |m: &Arc<Mutant>| {
+        let outcome = step(m);
+        if let Some(pb) = &progress {
+            pb.inc(1);
+        }
+        outcome
+    };
+    let outcomes: Vec<MutantOutcome> = if cfg.gradual {
+        in_order(&pool, mutants, step)
+    } else {
         // One mutant per rayon task: a default split hands each thread a
         // contiguous range it runs to the end, unstealable. Mutant cost is
         // clumpy (skips are free, a file's survivors slow), so one heavy
         // range left a single worker grinding alone — `--select-tests` on
         // pyjwt spent 78 of 128 s with one pytest running. Per-item tasks
         // cost nothing next to a ~300 ms pytest spawn.
-        mutants
-            .par_iter()
-            .with_max_len(1)
-            .map(|m| {
-                let outcome = step(m);
-                if let Some(pb) = &progress {
-                    pb.inc(1);
-                }
-                outcome
-            })
-            .collect()
-    });
+        pool.install(|| mutants.par_iter().with_max_len(1).map(step).collect())
+    };
     if let Some(pb) = &progress {
         pb.finish_and_clear();
     }
     Ok(outcomes)
+}
+
+/// `step` over `items` on `pool`, started strictly in order; results too.
+/// (`par_iter` starts its workers spread across the slice.)
+fn in_order<T: Sync, R: Send>(
+    pool: &rayon::ThreadPool,
+    items: &[T],
+    step: impl Fn(&T) -> R + Sync,
+) -> Vec<R> {
+    let next = AtomicUsize::new(0);
+    let mut done: Vec<(usize, R)> = pool.install(|| {
+        (0..items.len())
+            .into_par_iter()
+            .with_max_len(1)
+            .map(|_| {
+                let i = next.fetch_add(1, Ordering::Relaxed);
+                (i, step(&items[i]))
+            })
+            .collect()
+    });
+    done.sort_unstable_by_key(|(i, _)| *i);
+    done.into_iter().map(|(_, r)| r).collect()
 }
 
 /// Persist the cache and log a one-line end-of-run integrity summary so users

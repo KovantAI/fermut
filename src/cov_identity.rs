@@ -40,8 +40,10 @@ pub struct CovIdentity {
 }
 
 impl CovIdentity {
-    /// Parse every covered file and every mutated file once. `mutated` adds
-    /// files the coverage map doesn't list (never executed) to the global layer.
+    /// Parse every measured file and every mutated file once. The measured set
+    /// comes from the coverage data, not from this run's PATH, so runs on
+    /// different parts of a project share verdicts. `mutated` adds files the
+    /// data doesn't list at all (outside the measured tree).
     /// Files under `tests` are left out: test edits are the test
     /// fingerprint's job, and a new test file mustn't re-run everything.
     pub fn build<'a>(
@@ -56,6 +58,9 @@ impl CovIdentity {
         let mut files: BTreeMap<String, (PathBuf, Option<&LineTests>)> = BTreeMap::new();
         for (path, lines) in ctx.files().filter(|(p, _)| !p.starts_with(&tests)) {
             files.insert(rel(root, path), (path.to_path_buf(), Some(lines)));
+        }
+        for path in ctx.uncredited_files().filter(|p| !p.starts_with(&tests)) {
+            files.insert(rel(root, path), (path.to_path_buf(), None));
         }
         for path in mutated {
             let canon = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
@@ -347,6 +352,38 @@ mod tests {
             "def get(self):\n        return 2",
         );
         assert_eq!(bar, import_time_hash(&get));
+    }
+
+    /// A run on one folder and a run on the whole project share verdicts:
+    /// `util.py`, measured but credited to no test (say, a conftest imported
+    /// it), counts whether or not the run mutates it.
+    #[test]
+    fn identity_does_not_depend_on_which_files_the_run_mutates() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (py, util) = (tmp.path().join("mod.py"), tmp.path().join("util.py"));
+        std::fs::write(&py, MOD).unwrap();
+        std::fs::write(&util, UTIL).unwrap();
+        let cov_path = tmp.path().join("coverage.json");
+        std::fs::write(
+            &cov_path,
+            r#"{"files": {"util.py": {"contexts": {}},
+                "mod.py": {"contexts": {"3": ["tests/t.py::test_a|run"]}}}}"#,
+        )
+        .unwrap();
+        let cov = CoverageContexts::from_json(&cov_path, tmp.path(), tmp.path()).unwrap();
+        let hash = |cov: &CoverageContexts, mutated: &[&Path]| {
+            CovIdentity::build(cov, &tmp.path().join("tests"), mutated.iter().copied())
+                .hash_for(cov, &mutant_at(&py, 3))
+                .unwrap()
+        };
+        let slice = hash(&cov, &[&py]);
+        assert_eq!(slice, hash(&cov, &[&py, &util]));
+        // Nor on a selection that leaves a file without tests.
+        let all = ["tests/t.py::test_a".to_string()].into();
+        assert_eq!(slice, hash(&cov.select(&all), &[&py]));
+
+        std::fs::write(&util, format!("LIMIT = 1\n{UTIL}")).unwrap();
+        assert_ne!(slice, hash(&cov, &[&py]));
     }
 
     #[test]

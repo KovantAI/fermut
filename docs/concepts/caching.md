@@ -34,7 +34,8 @@ After every successful mutant evaluation, fermut writes one entry to
     - `coverage` (default): the functions and methods the mutant's
       covering tests ran in the coverage DB, in **any** file, plus the
       import-time code (imports, module constants, decorators, class
-      fields) of every source file. Editing a function or method re-runs
+      fields) of every source file the DB measured, whichever part of
+      the project the run mutates. Editing a function or method re-runs
       only the mutants whose tests run it, wherever they sit; editing import-time code re-runs
       everything. Without coverage it acts as `file`.
     - `file`: the whole file containing the mutant. Edits to other
@@ -87,7 +88,8 @@ On the next `run`:
    mutant re-runs; the new outcome overwrites the entry for that key.
    Entries whose key no longer exists (the mutant moved within its
    function, or vanished) stay until `fermut cache prune` drops them
-   (or `fermut clean` wipes the cache). `fermut cache why <key>` says
+   or `fermut clean` wipes the cache. `--stale-days <DAYS>` also prunes old
+   entries that no longer match. `fermut cache why <key>` says
    which component missed for one mutant; `fermut cache stats`, how the
    next run would serve every mutant.
 

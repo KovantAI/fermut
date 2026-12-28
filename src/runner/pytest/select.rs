@@ -117,7 +117,7 @@ pub(super) fn argv_room() -> usize {
         (usize::try_from(max).unwrap_or(1024 * 1024), env)
     };
     #[cfg(not(unix))]
-    let (limit, env) = (32 * 1024, 0);
+    let (limit, env) = (32 * 1024_usize, 0_usize);
     limit.saturating_sub(env + ARGV_SLACK)
 }
 

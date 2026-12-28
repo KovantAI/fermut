@@ -398,6 +398,41 @@ fn runner_error_becomes_an_error_outcome() {
     });
 }
 
+/// A flaky kill didn't happen again and the full re-run then failed to start:
+/// the mutant is an error that carries the whole cause chain, not a kill.
+#[test]
+fn a_failed_re_run_of_a_flaky_kill_is_an_error_with_its_cause() {
+    struct FailingReRun;
+    impl Runner for FailingReRun {
+        fn run(&self, _m: &Arc<Mutant>) -> Result<MutantOutcome> {
+            Err(anyhow::anyhow!("Argument list too long").context("spawning test runner"))
+        }
+        fn baseline(&self) -> Result<crate::runner::BaselineStatus> {
+            unreachable!()
+        }
+        fn audit(&self, m: &Arc<Mutant>, _killer: &str) -> Result<Option<MutantOutcome>> {
+            Ok(Some(MutantOutcome::survived(m.clone())))
+        }
+    }
+    let killer = "tests/test_a.py::test_a";
+    let m = Arc::new(arith_mutant("x + 0", "+", "-"));
+    let out = with_ctx(
+        &base_test_config(),
+        &FailingReRun,
+        None,
+        Vec::new(),
+        |ctx| {
+            ctx.flaky.add([killer.to_string()]);
+            let kill = MutantOutcome::killed_by(m.clone(), Some(killer.into()));
+            audit::reproduce_flaky_kill(ctx, &m, kill)
+        },
+    );
+    let MutantOutcome::Error { message, .. } = out else {
+        panic!("expected Error, got {out:?}");
+    };
+    assert_eq!(message, "spawning test runner: Argument list too long");
+}
+
 #[test]
 fn warm_hit_on_unchecked_survivor_rewrites_entry_as_checked() {
     // A detector-off run caches an unchecked survivor; the next detector-on

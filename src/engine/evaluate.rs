@@ -54,7 +54,7 @@ pub(super) struct EvalCtx<'a> {
     /// mutant not yet started is a cheap skip, like past the deadline.
     pub(super) cancel: Option<&'a AtomicBool>,
     pub(super) stats: &'a CacheStats,
-    /// Killer hits served this run, for [`audit_killer_hits`].
+    /// Killer hits served this run, for [`audit::audit_killer_hits`].
     pub(super) killer_hits: &'a Mutex<Vec<KillerHit>>,
     /// Tests known to flake: a fresh kill by one is re-checked
     /// ([`audit::reproduce_flaky_kill`]).

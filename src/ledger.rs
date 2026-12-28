@@ -27,7 +27,7 @@ use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use tracing::warn;
 
-use crate::report::MutantOutcome;
+use crate::outcome::MutantOutcome;
 
 /// Default ledger location, beside the cache under `<artifact_root>/.fermut/`.
 pub fn default_ledger_path(artifact_root: &Path) -> PathBuf {

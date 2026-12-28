@@ -28,7 +28,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
 use crate::ast_hash;
-use crate::filter::coverage::CoverageContexts;
+use crate::coverage::CoverageContexts;
 use crate::mutator::Mutant;
 
 type LineTests = HashMap<u32, Vec<String>>;

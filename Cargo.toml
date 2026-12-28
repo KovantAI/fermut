@@ -123,7 +123,7 @@ schemars = "1"
 # (mostly `cast_possible_truncation`) — tighten toward pedantic incrementally.
 [lints.rust]
 # No new `unsafe` without an explicit, reviewed opt-in. Each FFI site
-# (process groups in `runner/process_group.rs`, memory caps in
+# (process groups in `util/process_group.rs`, memory caps in
 # `runner/memory.rs`, the MCP stdout guard in `cli/subcmd/mcp.rs`) carries a
 # scoped `#[allow(unsafe_code)]` with a SAFETY note.
 unsafe_code = "deny"

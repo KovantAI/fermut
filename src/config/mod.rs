@@ -14,7 +14,7 @@ use std::sync::Arc;
 
 use serde::Deserialize;
 
-use crate::filter::coverage::CoverageContexts;
+use crate::coverage::CoverageContexts;
 use crate::mutator::Operator;
 
 pub use loader::{ConfigSource, LoadedConfig};
@@ -200,7 +200,7 @@ pub struct ExecConfig {
     /// Resolved Python interpreter to run pytest with (`<python> -m pytest`),
     /// or `None` to spawn a bare `pytest` from `PATH`. Set via `--python` /
     /// the `python` config key, or auto-discovered from an active venv / a
-    /// `.venv` near the source root. See [`crate::runner::resolve_python`].
+    /// `.venv` near the source root. See [`crate::util::venv::resolve_python`].
     pub python: Option<PathBuf>,
     pub isolation: IsolationMode,
     pub timeout_secs: u64,
@@ -285,6 +285,10 @@ pub enum MemoryCap {
 
 /// Default for [`SidecarConfig::cache_audit_rate`].
 pub const DEFAULT_CACHE_AUDIT_RATE: f64 = 0.05;
+
+/// Default wall-clock cap for the baseline (full-suite) run. Generous because
+/// the whole suite runs once; raise with `--baseline-timeout` for big suites.
+pub const DEFAULT_BASELINE_TIMEOUT_SECS: u64 = 300;
 
 /// Default `--timeout-factor`. On schemata runs it cut wall time 1.2–3.4× on
 /// repos with hung mutants and flipped only 2 slow survivors (more-itertools)
@@ -446,25 +450,6 @@ impl std::fmt::Display for IsolationMode {
     }
 }
 
-/// Tests dir when none is configured: `tests/` next to the mutation target
-/// (beside a file target, inside a dir target), else the project root's
-/// `tests/`. Falls back to the first candidate so error messages name it.
-pub fn default_tests_dir(source_root: &Path) -> PathBuf {
-    let base = if source_root.is_file() {
-        source_root.parent().unwrap_or(source_root)
-    } else {
-        source_root
-    };
-    let near = base.join("tests");
-    if near.is_dir() {
-        return near;
-    }
-    crate::util::project_root(base)
-        .map(|root| root.join("tests"))
-        .filter(|t| t.is_dir())
-        .unwrap_or(near)
-}
-
 /// One resolved `[[overrides]]` entry: the full operator settings for files
 /// its `paths` match. Keys the entry left out hold the global value, so the
 /// first matching entry decides alone.
@@ -500,7 +485,7 @@ impl Config {
     pub fn tests_path(&self) -> PathBuf {
         self.tests
             .clone()
-            .unwrap_or_else(|| default_tests_dir(&self.source_root))
+            .unwrap_or_else(|| crate::util::root::default_tests_dir(&self.source_root))
     }
 
     /// The most a mutant run may take, extension included: an explicit
@@ -513,28 +498,18 @@ impl Config {
             self.exec.baseline_timeout_secs.max(self.exec.timeout_secs)
         }
     }
+
+    /// [`Self::timeout_ceiling_secs`] for `config_hash` and the cache scope.
+    /// `None` at the default, which isn't fed so default runs keep their
+    /// history and cache.
+    pub(crate) fn hashed_timeout_ceiling(&self) -> Option<u64> {
+        Some(self.timeout_ceiling_secs()).filter(|s| *s != DEFAULT_BASELINE_TIMEOUT_SECS)
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn default_tests_dir_prefers_near_then_project_root() {
-        let tmp = tempfile::tempdir().unwrap();
-        let root = tmp.path();
-        std::fs::write(root.join("pyproject.toml"), "").unwrap();
-        std::fs::write(root.join("m.py"), "").unwrap();
-        std::fs::create_dir_all(root.join("pkg/tests")).unwrap();
-        std::fs::create_dir_all(root.join("lib")).unwrap();
-        std::fs::create_dir(root.join("tests")).unwrap();
-        // File target: tests/ beside it, not `m.py/tests`.
-        assert_eq!(default_tests_dir(&root.join("m.py")), root.join("tests"));
-        // Dir target with its own tests/ keeps it.
-        assert_eq!(default_tests_dir(&root.join("pkg")), root.join("pkg/tests"));
-        // Dir target without one falls back to the project root's.
-        assert_eq!(default_tests_dir(&root.join("lib")), root.join("tests"));
-    }
 
     #[test]
     fn enum_display_matches_config_spelling() {

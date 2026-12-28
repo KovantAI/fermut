@@ -8,7 +8,7 @@ use std::process::Command;
 use anyhow::{bail, Context, Result};
 
 use super::shown;
-use crate::filter::coverage::fingerprints::fingerprints_path;
+use crate::coverage::fingerprints::fingerprints_path;
 use crate::util::rel_to;
 
 /// What one `fermut coverage` call measures, where and with what: shared by

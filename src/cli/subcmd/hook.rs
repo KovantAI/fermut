@@ -182,7 +182,7 @@ fn claude_pre_tool(input: &PreToolInput) -> Option<String> {
 
 /// One line of context for a new session, from the last history entry.
 fn session_start(cwd: &Path) -> Option<String> {
-    let root = crate::history::resolve_root(cwd);
+    let root = crate::util::root::resolve_root(cwd);
     let entries = crate::history::load(&root.join(".fermut").join("history.jsonl")).ok()?;
     let last = entries.last()?;
     let mut line = format!(
@@ -271,7 +271,7 @@ fn claude_stop(input: &StopInput, enabled: bool) -> Option<String> {
             .to_string(),
         );
     };
-    block_on_survivors(&report, &crate::history::resolve_root(&cwd))
+    block_on_survivors(&report, &crate::util::root::resolve_root(&cwd))
 }
 
 /// Uncommitted changes (staged, unstaged or untracked) to a `.py` file.

@@ -68,7 +68,7 @@ pub(crate) struct RunResult {
     pub unfinished: Option<String>,
     /// When [`Self::unfinished`] began (Unix seconds), if the reporter said.
     pub unfinished_since: Option<f64>,
-    /// Seconds spent in reported test phases (see [`crate::report::Timing`]).
+    /// Seconds spent in reported test phases (see [`crate::outcome::Timing`]).
     pub test_secs: f64,
     /// Node ids of every test that began, in order.
     pub began: Vec<String>,

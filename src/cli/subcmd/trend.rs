@@ -110,10 +110,9 @@ pub enum TrendScale {
 }
 
 pub fn trend(opts: TrendOpts) -> Result<()> {
-    let history_path = opts
-        .history_path
-        .clone()
-        .unwrap_or_else(|| history::default_history_path(&history::resolve_root(&opts.path)));
+    let history_path = opts.history_path.clone().unwrap_or_else(|| {
+        history::default_history_path(&crate::util::root::resolve_root(&opts.path))
+    });
     let (mut entries, stats) = history::load_with_stats(&history_path)?;
     if let Some(dir) = &opts.project {
         entries = entries.iter().filter_map(|e| e.project(dir)).collect();

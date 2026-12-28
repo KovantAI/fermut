@@ -44,7 +44,7 @@ use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
 use crate::mutator::Mutant;
-use crate::report::MutantOutcome;
+use crate::outcome::MutantOutcome;
 
 pub mod per_test;
 

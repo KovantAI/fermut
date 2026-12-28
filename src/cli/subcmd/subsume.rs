@@ -53,7 +53,7 @@ pub(crate) fn run(args: SubsumeArgs) -> Result<()> {
     if let Some(w) = mostly_errors(&records) {
         tracing::warn!("{w}");
     }
-    let root = crate::history::resolve_root(&std::env::current_dir().unwrap_or_default());
+    let root = crate::util::root::resolve_root(&std::env::current_dir().unwrap_or_default());
     let changed = crate::runner::kill_sets::changed_tests(&kill_sets, &root);
     if let Some(w) = stale_tests(&changed.unwrap_or_default()) {
         tracing::warn!("{w}");

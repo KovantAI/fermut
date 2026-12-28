@@ -1,5 +1,6 @@
-//! Cache keying: the run-shape prefix, per-mutant identity hash and test
-//! scopes, killer scopes, survivor bases and the survivor-delta re-check.
+//! Cache keying per mutant: identity hash and test scopes, killer scopes,
+//! survivor bases and the survivor-delta re-check. The run-wide part of the
+//! scope is [`crate::history::compute_scope_prefix`].
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -12,9 +13,7 @@ use tracing::warn;
 use super::evaluate::{record, remap_cached_outcome, EvalCtx};
 use crate::ast_hash::ScopeMap;
 use crate::cache::{SurvivorBasis, COV_KILLER_TAG};
-use crate::config::{
-    CacheScope, Config, CoverageConfig, ExecConfig, MemoryCap, RunnerKind, SidecarConfig,
-};
+use crate::config::{CacheScope, Config, RunnerKind};
 use crate::cov_identity::CovIdentity;
 use crate::mutator::Mutant;
 use crate::report::MutantOutcome;
@@ -243,199 +242,6 @@ pub(super) fn mutant_identity_hash(
     file_hashes.get(&mutant.file).cloned()
 }
 
-/// Hash run-wide settings that affect outcomes without changing source bytes.
-/// Mixed into every cached entry's scope so cache hits require the same shape.
-pub(super) fn compute_scope_prefix(cfg: &Config) -> String {
-    // No `..`: a new field doesn't compile until it is fed below or ignored
-    // here by name. Ignored fields can't change a cached mutant's verdict, or
-    // are keyed elsewhere.
-    let Config {
-        source_root,
-        tests: _, // per mutant: `compute_mutant_scope`
-        jobs: _,
-        exec,
-        // Which mutants are generated, kept or selected, not how one scores.
-        ty_filter: _,
-        ruff_filter: _,
-        tce: _,
-        experimental: _,
-        mutate_migrations: _,
-        parity: _,
-        operator_profile: _,
-        ops_allow: _,
-        ops_deny: _,
-        overrides: _,
-        diff_base: _,
-        since: _,
-        sample_ratio: _,
-        sample_seed: _,
-        shard: _,
-        mutants_from: _,
-        select: _,
-        exclude: _,
-        ignore_patterns: _,
-        only_dominators: _,
-        inferred_audit_rate: _,
-        coverage,
-        hypothesis_seed,
-        pytest_args,
-        sidecars,
-        smart_order: _,   // speed only
-        pytest_plugin: _, // verdict-neutral
-        unittest_pattern,
-        unittest_top_level,
-        unittest_cwd,
-        equiv_detect: _, // hits are remapped: `remap_cached_outcome`
-        fail_under: _,
-        stryker_thresholds: _,
-        record_kill_sets: _,
-    } = cfg;
-    let ExecConfig {
-        runner,
-        schemata: _, // same verdicts as a normal run
-        python: _,   // fed through `run_interpreter`
-        isolation: _,
-        timeout_secs,
-        // The two below move only the ceiling of a mutant's timeout. Not fed
-        // so far; feeding them would empty existing caches.
-        timeout_explicit: _,
-        baseline_timeout_secs: _,
-        timeout_factor,
-        baseline_secs: _,
-        max_time_secs: _,
-        max_memory,
-        verify_baseline: _,
-        private_home,
-        keep_output: _, // never cached
-    } = exec;
-    let CoverageConfig {
-        path: _, // the selected tests are keyed per mutant
-        contexts,
-        unselected: _,
-        note: _,
-    } = coverage;
-    let SidecarConfig {
-        cache: _,
-        cache_path: _,
-        cache_audit_rate: _,
-        cache_scope,
-        history: _,
-        history_path: _,
-        kill_order_path: _,
-        dominators_path: _,
-        ledger_path: _,
-    } = sidecars;
-    let mut h = Sha256::new();
-    // v8 also folds in the private-home setting (backlog #57) and the pinned
-    // `PYTHONHASHSEED` (`runner::hash_seed`):
-    // entries from random-seed runs carry order-dependent verdicts.
-    //
-    // v8: `|python=` hashes the interpreter actually used, by identity
-    // (`interpreter_identity`), not the configured path's spelling — the same
-    // venv reached via `$VIRTUAL_ENV`, `PATH` or `x/../.venv` keyed three
-    // different caches that evicted each other. A venv inside the project is
-    // identified relative to it, so another checkout shares the cache.
-    //
-    // v7: `Killed` entries also carry a killer scope (see
-    // `compute_killer_scope`) and the runner names the killing test.
-    //
-    // v6: the test-suite fingerprint moved out of the prefix and into each
-    // mutant's scope (see `compute_mutant_scope`), scoped to the tests that
-    // cover the mutant, so an edit to an unrelated test keeps its verdict.
-    //
-    // v5: folds in the resolved Python interpreter (`|python=` below) — a
-    // different interpreter (or its venv's package set) can flip a mutant's
-    // verdict, so a `--python` change must not reuse another interpreter's
-    // cached outcomes.
-    //
-    // v3: cache-scope mode now affects how the file-identity hash is
-    // computed. Mix the mode into the scope prefix so a `file`-mode entry
-    // can't satisfy a `scope`-mode lookup (and vice versa) — the two modes
-    // produce different identity hashes for the same source.
-    h.update(b"v8");
-    h.update(b"|cache_scope=");
-    h.update(format!("{:?}", cache_scope).as_bytes());
-    h.update(b"|runner=");
-    // Schemata shares the pytest tag: its verdicts match a normal run's, and
-    // a cache built either way serves the other.
-    h.update(runner_cache_tag(*runner).as_bytes());
-    h.update(b"|python=");
-    let used = crate::runner::python::run_interpreter(cfg);
-    h.update(
-        crate::runner::python::interpreter_identity(
-            &used,
-            &crate::history::resolve_root(source_root),
-        )
-        .as_bytes(),
-    );
-    h.update(b"|timeout=");
-    h.update(timeout_secs.to_le_bytes());
-    // A budgeted timeout can turn a slow survivor into a timeout, so the
-    // factor (not the per-run budget, which moves with the baseline) scopes
-    // the verdicts. Fed only when set: existing entries keep their scope.
-    if let Some(f) = timeout_factor {
-        h.update(b"|timeout_factor=");
-        h.update(f.to_le_bytes());
-    }
-    // An explicit cap can turn a survivor into a kill; the auto cap is sized
-    // so it only turns a timeout into one (both detected), so it isn't fed.
-    if let MemoryCap::Bytes(b) = max_memory {
-        h.update(b"|max_memory=");
-        h.update(b.to_le_bytes());
-    }
-    h.update(b"|hseed=");
-    if let Some(s) = hypothesis_seed {
-        h.update(s.to_le_bytes());
-    } else {
-        h.update(b"none");
-    }
-    h.update(b"|pyhashseed=");
-    h.update(crate::runner::hash_seed().as_bytes());
-    // A shared real home let tests race across workers (false kills).
-    h.update(if *private_home {
-        &b"|home=private"[..]
-    } else {
-        &b"|home=real"[..]
-    });
-    h.update(b"|args=");
-    for a in pytest_args {
-        h.update(b"|");
-        h.update(a.as_bytes());
-    }
-    // Which tests unittest discovers and where it runs them. Fed only when
-    // set, so existing entries keep their scope.
-    if let Some(p) = unittest_pattern {
-        h.update(b"|ut_pattern=");
-        h.update(p.as_bytes());
-    }
-    for (tag, dir) in [
-        (&b"|ut_top="[..], unittest_top_level),
-        (&b"|ut_cwd="[..], unittest_cwd),
-    ] {
-        if let Some(d) = dir {
-            h.update(tag);
-            h.update(d.as_os_str().as_encoded_bytes());
-        }
-    }
-    h.update(b"|cov=");
-    h.update(if contexts.is_some() {
-        &b"on"[..]
-    } else {
-        &b"off"[..]
-    });
-    hex::encode(h.finalize())
-}
-
-/// Stable cache tag for `RunnerKind`. Hard-coded so renaming a variant
-/// is a deliberate cache-busting change, not a silent one.
-pub(super) fn runner_cache_tag(kind: RunnerKind) -> &'static str {
-    match kind {
-        RunnerKind::Pytest => "pytest",
-        RunnerKind::Rstest => "rstest",
-        RunnerKind::Unittest => "unittest",
-    }
-}
-
 /// Per-mutant final scope: prefix + sorted selected test ids (when
 /// coverage-driven selection is on) + a fingerprint of the tests that run
 /// against the mutant.
@@ -581,6 +387,7 @@ mod tests {
     use crate::engine::tests::{arith_mutant, base_test_config, ScopeFixture};
     use crate::engine::*;
     use ruff_text_size::{TextRange, TextSize};
+    use std::collections::HashSet;
 
     #[test]
     fn schemata_shares_the_normal_runs_cache() {
@@ -601,7 +408,6 @@ mod tests {
             ..base_test_config()
         };
         assert_eq!(compute_scope_prefix(&on), compute_scope_prefix(&off));
-        assert_eq!(runner_cache_tag(RunnerKind::Pytest), "pytest");
     }
 
     #[test]
@@ -883,5 +689,216 @@ mod tests {
         let p = compute_scope_prefix(&seeded);
         assert_ne!(p, compute_scope_prefix(&none));
         assert_ne!(p, compute_scope_prefix(&other));
+    }
+
+    /// A setting and a change to it from its default.
+    type Change = (&'static str, fn(&mut Config));
+
+    /// Settings that change both hashes: they can change a mutant's verdict.
+    const BOTH: &[Change] = &[
+        ("runner", |c| c.exec.runner = RunnerKind::Rstest),
+        ("python", |c| c.exec.python = Some("/other/python".into())),
+        ("timeout_secs", |c| c.exec.timeout_secs = 31),
+        ("timeout_explicit", |c| c.exec.timeout_explicit = true),
+        ("baseline_timeout_secs", |c| {
+            c.exec.baseline_timeout_secs = 900
+        }),
+        ("timeout_factor", |c| c.exec.timeout_factor = None),
+        ("max_memory", |c| c.exec.max_memory = MemoryCap::Bytes(1)),
+        ("private_home", |c| c.exec.private_home = false),
+        ("contexts", |c| c.coverage.contexts = Some(Arc::default())),
+        ("hypothesis_seed", |c| c.hypothesis_seed = Some(1)),
+        ("pytest_args", |c| c.pytest_args = vec!["-q".into()]),
+        ("unittest_pattern", |c| {
+            c.unittest_pattern = Some("x".into())
+        }),
+        ("unittest_top_level", |c| {
+            c.unittest_top_level = Some(c.source_root.join("t"))
+        }),
+        ("unittest_cwd", |c| {
+            c.unittest_cwd = Some(c.source_root.join("t"))
+        }),
+    ];
+
+    /// Only `config_hash`: which mutants are scored, or keyed per mutant.
+    const HISTORY_ONLY: &[Change] = &[
+        ("tests", |c| c.tests = Some(c.source_root.join("t"))),
+        ("ty_filter", |c| c.ty_filter = false),
+        ("ruff_filter", |c| c.ruff_filter = true),
+        ("tce", |c| c.tce = true),
+        ("experimental", |c| c.experimental = true),
+        ("mutate_migrations", |c| c.mutate_migrations = true),
+        ("parity", |c| c.parity = true),
+        ("operator_profile", |c| {
+            c.operator_profile = crate::config::OperatorProfile::Full
+        }),
+        ("ops_allow", |c| c.ops_allow = Some(HashSet::new())),
+        ("ops_deny", |c| {
+            c.ops_deny = [mutator::Operator::ArithOpSwap].into()
+        }),
+        ("entries", |c| {
+            c.overrides.entries = vec![crate::config::PathOverride {
+                paths: vec!["a/**".into()],
+                globs: globset::GlobSet::empty(),
+                operator_profile: c.operator_profile,
+                ops_allow: None,
+                ops_deny: HashSet::new(),
+            }]
+        }),
+        ("diff_base", |c| c.diff_base = Some("main".into())),
+        ("since", |c| c.since = Some("main".into())),
+        ("path", |c| c.coverage.path = Some("c.json".into())),
+        ("sample_ratio", |c| c.sample_ratio = Some(0.5)),
+        ("shard", |c| c.shard = Some((1, 2))),
+        ("mutants_from", |c| c.mutants_from = Some("r.json".into())),
+        ("equiv_detect", |c| c.equiv_detect = false),
+        ("exclude", |c| c.exclude = vec!["a/**".into()]),
+        ("ignore_patterns", |c| c.ignore_patterns = vec!["x".into()]),
+        ("only_dominators", |c| c.only_dominators = true),
+    ];
+
+    /// Only the cache scope.
+    const CACHE_ONLY: &[Change] = &[("cache_scope", |c| {
+        c.sidecars.cache_scope = crate::config::CacheScope::File
+    })];
+
+    /// Neither: speed, storage, output, gates and per-run measurements.
+    const NEITHER: &[Change] = &[
+        // Which target, not how it's scored; the tests dir stays the same.
+        ("source_root", |c| c.source_root = c.source_root.join("pkg")),
+        ("jobs", |c| c.jobs = Some(3)),
+        ("schemata", |c| c.exec.schemata = !c.exec.schemata),
+        ("isolation", |c| {
+            c.exec.isolation = crate::config::IsolationMode::Copy
+        }),
+        ("baseline_secs", |c| c.exec.baseline_secs = Some(1.0)),
+        ("max_time_secs", |c| c.exec.max_time_secs = Some(1)),
+        ("verify_baseline", |c| c.exec.verify_baseline = false),
+        ("keep_output", |c| c.exec.keep_output = true),
+        ("roots", |c| c.overrides.roots = vec!["/r".into()]),
+        ("unselected", |c| {
+            c.coverage.unselected = Some(Arc::default())
+        }),
+        ("note", |c| c.coverage.note = Some("n".into())),
+        ("cache", |c| c.sidecars.cache = false),
+        ("cache_path", |c| c.sidecars.cache_path = "x".into()),
+        ("cache_audit_rate", |c| c.sidecars.cache_audit_rate = 1.0),
+        ("history", |c| c.sidecars.history = false),
+        ("history_path", |c| c.sidecars.history_path = "x".into()),
+        ("kill_order_path", |c| {
+            c.sidecars.kill_order_path = "x".into()
+        }),
+        ("dominators_path", |c| {
+            c.sidecars.dominators_path = "x".into()
+        }),
+        ("ledger_path", |c| c.sidecars.ledger_path = "x".into()),
+        ("smart_order", |c| c.smart_order = false),
+        ("pytest_plugin", |c| c.pytest_plugin = false),
+        // Read only with a `sample_ratio`.
+        ("sample_seed", |c| c.sample_seed = Some(1)),
+        ("select", |c| c.select = Some(Default::default())),
+        ("fail_under", |c| c.fail_under = Some(1.0)),
+        ("stryker_thresholds", |c| c.stryker_thresholds.high = 99),
+        ("record_kill_sets", |c| {
+            c.record_kill_sets = Some("x".into())
+        }),
+        ("inferred_audit_rate", |c| c.inferred_audit_rate = 1.0),
+    ];
+
+    /// What `fermut run` uses in `root` with no flags and no config file, on a
+    /// fixed interpreter (an auto-discovered one differs per machine).
+    fn default_config(root: &Path) -> Config {
+        #[derive(clap::Parser)]
+        struct Run {
+            #[command(flatten)]
+            args: crate::cli::RunConfigArgs,
+        }
+        std::fs::write(root.join("pyproject.toml"), "").unwrap();
+        for dir in ["tests", "pkg"] {
+            std::fs::create_dir_all(root.join(dir)).unwrap();
+        }
+        let args = <Run as clap::Parser>::parse_from(["fermut", "--python", "/pin/python"]).args;
+        crate::cli::build_config::build_config(root.to_path_buf(), args).unwrap()
+    }
+
+    #[test]
+    fn each_setting_reaches_the_right_hashes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let base = default_config(&tmp.path().canonicalize().unwrap());
+        let hashes = |c: &Config| (crate::history::config_hash(c), compute_scope_prefix(c));
+        let before = hashes(&base);
+        let (mut got, mut wanted) = (Vec::new(), Vec::new());
+        let mut listed = Vec::new();
+        for (changes, want) in [
+            (BOTH, (true, true)),
+            (HISTORY_ONLY, (true, false)),
+            (CACHE_ONLY, (false, true)),
+            (NEITHER, (false, false)),
+        ] {
+            for (name, change) in changes {
+                let mut c = base.clone();
+                change(&mut c);
+                assert_ne!(format!("{c:?}"), format!("{base:?}"), "{name}: no change");
+                let after = hashes(&c);
+                got.push((name, after.0 != before.0, after.1 != before.1));
+                wanted.push((name, want.0, want.1));
+                listed.push(name.to_string());
+            }
+        }
+        assert_eq!(
+            got, wanted,
+            "(setting, changes config_hash, changes cache scope)"
+        );
+
+        // Every setting is listed. `{:#?}` prints fields of `Config` indented
+        // by 4 and those of the structs grouped in it by 8.
+        let groups = ["exec", "coverage", "sidecars", "overrides", "high", "low"];
+        let mut fields: Vec<String> = format!("{base:#?}")
+            .lines()
+            .filter_map(|l| {
+                let field = l.trim_start();
+                let (name, _) = field.split_once(": ")?;
+                (matches!(l.len() - field.len(), 4 | 8) && !groups.contains(&name))
+                    .then(|| name.to_owned())
+            })
+            .collect();
+        fields.sort();
+        listed.sort();
+        assert_eq!(listed, fields, "settings listed above vs `Config`'s fields");
+    }
+
+    /// Moving either drops every user's cache or splits their trend history.
+    /// If that's intended, say so in the changelog.
+    #[cfg(unix)]
+    #[test]
+    fn default_hashes_are_pinned() {
+        let tmp = tempfile::tempdir().unwrap();
+        let c = default_config(&tmp.path().canonicalize().unwrap());
+        assert_eq!(
+            crate::history::config_hash(&c),
+            "109fa2880e8569a64b8e8abcf73a9d83ece478331123c456d95f1ece29e69e44"
+        );
+        assert_eq!(
+            compute_scope_prefix(&c),
+            "2a0ce5dedc2e3fd6bff5ccd825060bc135109f2f9ae1515e6881ed6c76b9216e"
+        );
+    }
+
+    #[test]
+    fn hashes_are_the_same_in_another_checkout() {
+        // `tests/` and `.venv/` beside the target, as in a `src/` layout.
+        let in_checkout = || {
+            let tmp = tempfile::tempdir().unwrap();
+            let root = tmp.path().canonicalize().unwrap();
+            let mut c = default_config(&root);
+            c.source_root = root.join("pkg");
+            c.tests = Some(root.join("tests"));
+            c.coverage.path = Some(root.join(".coverage"));
+            c.exec.python = Some(root.join(".venv/bin/python"));
+            c.unittest_top_level = Some(root.clone());
+            c.unittest_cwd = Some(root.join("tests"));
+            (crate::history::config_hash(&c), compute_scope_prefix(&c))
+        };
+        assert_eq!(in_checkout(), in_checkout());
     }
 }

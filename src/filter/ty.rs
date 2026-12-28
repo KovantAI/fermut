@@ -480,9 +480,9 @@ fn count_error_diagnostics(stdout: &[u8]) -> Option<usize> {
 /// Resolve the `ty` binary, preferring the project's venv `bin/` (derived from
 /// `scope`), then the ambient PATH — the same resolution `doctor` reports, so a
 /// green `ty ok` there means a real run finds it too. Portable across Windows
-/// (no `which` binary there) via the shared [`crate::runner::resolve_tool`].
+/// (no `which` binary there) via the shared [`crate::util::venv::resolve_tool`].
 fn which_ty(scope: &Path) -> Result<String> {
-    crate::runner::resolve_tool("ty", scope)
+    crate::util::venv::resolve_tool("ty", scope)
         .map(|p| p.to_string_lossy().into_owned())
         .ok_or_else(|| anyhow!("`ty` not found in the project venv or on PATH"))
 }

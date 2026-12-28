@@ -107,7 +107,7 @@ impl ScopeFixture {
     }
 
     pub(super) fn config(&self, runner: RunnerKind, with_coverage: bool) -> Config {
-        use crate::filter::coverage::CoverageContexts;
+        use crate::coverage::CoverageContexts;
         let coverage = with_coverage.then(|| {
             CoverageContexts::from_json(
                 &self.root().join("coverage.json"),
@@ -462,7 +462,7 @@ fn order_by_value_is_noop_without_coverage() {
 /// is the identity's, not the file/scope fallback.
 #[test]
 fn identity_hash_uses_the_coverage_identity() {
-    use crate::filter::coverage::CoverageContexts;
+    use crate::coverage::CoverageContexts;
     let tmp = tempfile::tempdir().unwrap();
     let py = tmp.path().join("mod.py");
     std::fs::write(&py, "def f(x):\n    return x + 1\n").unwrap();
@@ -489,7 +489,7 @@ fn identity_hash_uses_the_coverage_identity() {
 
 #[test]
 fn order_by_value_puts_covered_mutants_first() {
-    use crate::filter::coverage::CoverageContexts;
+    use crate::coverage::CoverageContexts;
     let tmp = tempfile::tempdir().unwrap();
     let py = tmp.path().join("foo.py");
     std::fs::write(&py, "x = 1\ny = 2\nz = 3\n").unwrap();

@@ -16,7 +16,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::mutator::Mutant;
-use crate::report::MutantOutcome;
+use crate::outcome::MutantOutcome;
 
 /// How a timed-out run ran out of time.
 #[derive(Clone, Copy, Debug, PartialEq)]

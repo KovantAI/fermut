@@ -20,6 +20,23 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
   `unittest_cwd`. Runs that discovered different tests could share a hash, so
   `fermut trend` compared their scores. Projects that set one of them start a
   new trend baseline once; everyone else's history is unchanged.
+- An explicit `--timeout` and `--baseline-timeout` now count toward
+  `config_hash` and the cache key as the longest a mutant may run. `--timeout 30`
+  and the default (also 30 s, but extendable up to `--baseline-timeout`) shared
+  both, so a cached `survived` could be served where the mutant would time out,
+  and the reverse. Projects that set `timeout`, or a `baseline_timeout` other
+  than 300, re-run their cached mutants and start a new trend baseline once;
+  everyone else keeps both.
+- `unittest_top_level` and `unittest_cwd` no longer put the checkout's absolute
+  path in the cache key, so a shared cache now hits from another checkout.
+  Projects that set either re-run their cached mutants once.
+- `config_hash` no longer contains the checkout's absolute path when the tests
+  dir, the coverage file or a `.venv` sits in the project but outside the
+  mutated directory (`src/` beside `tests/`). `fermut trend` and
+  `--fail-on-regression` ignored history recorded in a checkout at another path,
+  and `fermut merge` refused its shards. Projects with a `.venv` inside the
+  project, or that mutate a subdirectory such as `src/`, start a new trend
+  baseline once. Caches are unaffected.
 
 ## [0.11.0] - 2026-12-28
 

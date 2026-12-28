@@ -1,7 +1,10 @@
 //! Small, dependency-free utilities shared across subcommands.
 
 pub(crate) mod file;
+pub(crate) mod process_group;
+pub(crate) mod root;
 pub(crate) mod search;
+pub(crate) mod venv;
 
 /// `path` relative to `base`, or `None` when it isn't a descendant.
 pub(crate) fn rel_to(path: &std::path::Path, base: &std::path::Path) -> Option<std::path::PathBuf> {
@@ -55,6 +58,19 @@ pub(crate) fn fingerprint_tree(
         out.insert(key, sha256_hex(&bytes));
     }
     out
+}
+
+/// The last 15 lines of `text`, at most 1,500 characters (`--keep-output`;
+/// the pytest plugins cut a failure the same way). `None` when blank.
+pub(crate) fn output_tail(text: &str) -> Option<String> {
+    let lines: Vec<&str> = text.trim().lines().collect();
+    let tail = lines[lines.len().saturating_sub(15)..].join("\n");
+    let start = tail.len().saturating_sub(1500);
+    let start = (start..=tail.len())
+        .find(|&i| tail.is_char_boundary(i))
+        .unwrap_or(tail.len());
+    let tail = &tail[start..];
+    (!tail.is_empty()).then(|| tail.to_string())
 }
 
 pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
@@ -200,7 +216,7 @@ pub(crate) fn is_project_root(p: &std::path::Path) -> bool {
 /// The one root resolver. Where tests run, the mirror, coverage, `init`,
 /// `explain` and `doctor` use it as is (no marker → their own fallback).
 /// The `.fermut/` sidecars add one more step, an ancestor that already has a
-/// `.fermut/` (see `history::resolve_root`), so `trend` finds a prior run's
+/// `.fermut/` (see [`root::resolve_root`]), so `trend` finds a prior run's
 /// history in a project without markers.
 pub(crate) fn project_root(start: &std::path::Path) -> Option<std::path::PathBuf> {
     let abs = absolutize(start);
@@ -335,5 +351,17 @@ mod tests {
             Some(root.clone())
         );
         assert_eq!(super::project_root(&root.join("pkg")), Some(root));
+    }
+
+    #[test]
+    fn output_tail_keeps_the_last_lines_and_characters() {
+        assert_eq!(super::output_tail("  \n "), None);
+        let many: String = (1..=20).map(|i| format!("line {i}\n")).collect();
+        let t = super::output_tail(&many).unwrap();
+        assert!(t.starts_with("line 6\n") && t.ends_with("line 20"), "{t}");
+        // Cut by characters on a char boundary, keeping the end.
+        let long = "é".repeat(1000) + "END";
+        let t = super::output_tail(&long).unwrap();
+        assert!(t.len() <= 1500 && t.ends_with("END"), "{}", t.len());
     }
 }

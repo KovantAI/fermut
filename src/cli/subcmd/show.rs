@@ -145,7 +145,7 @@ fn tsv(s: &str) -> String {
 }
 
 fn print_list(report: &Report, filter: &ListFilter, out: &mut impl Write) -> Result<()> {
-    let root = crate::history::resolve_root(&crate::cli::current_project_root());
+    let root = crate::util::root::resolve_root(&crate::cli::current_project_root());
     let keep = filter.matcher(&root)?;
     let picked: Vec<(usize, &MutantOutcome)> = report
         .outcomes
@@ -227,7 +227,7 @@ fn print_detail(report: &Report, target: &str) -> Result<()> {
     println!("operator : {}", m.operator.name());
     println!("status   : {}", outcome.status_label());
     println!("id       : {}", m.id);
-    let root = crate::history::resolve_root(&crate::cli::current_project_root());
+    let root = crate::util::root::resolve_root(&crate::cli::current_project_root());
     println!("key      : {}", m.relative_key(&root));
     println!("mutation : `{}` → `{}`", m.original, m.replacement);
     if let MutantOutcome::Skipped { filter, .. } = outcome {
@@ -452,7 +452,8 @@ mod tests {
     #[test]
     fn ids_and_tsv_print_relative_keys() {
         let mut m = make_mutant();
-        m.file = crate::history::resolve_root(&crate::cli::current_project_root()).join("src/a.py");
+        m.file =
+            crate::util::root::resolve_root(&crate::cli::current_project_root()).join("src/a.py");
         m.key = format!("{}::f@1:op:\t->x", m.file.display());
         let report = Report::new(vec![MutantOutcome::survived(m)]);
         let render = |format| {

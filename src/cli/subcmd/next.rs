@@ -242,7 +242,7 @@ pub fn next(opts: NextOpts) -> Result<()> {
     }
     let report = crate::report::load(&opts.report)?;
 
-    let root = crate::history::resolve_root(&crate::cli::current_project_root());
+    let root = crate::util::root::resolve_root(&crate::cli::current_project_root());
     let (shown, total) = rank_report(&report, &root, opts.limit, opts.max_tokens);
     let coverage_selected = shown.first().map(|e| e.coverage_selected).unwrap_or(true);
 

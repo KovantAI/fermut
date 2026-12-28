@@ -1,6 +1,6 @@
 use super::*;
 #[cfg(unix)]
-use crate::runner::process_group::{kill_group, with_new_process_group};
+use crate::util::process_group::{kill_group, with_new_process_group};
 use std::process::Stdio;
 
 #[test]

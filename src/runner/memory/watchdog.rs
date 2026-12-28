@@ -34,7 +34,7 @@ fn run() {
         let watched = lock_recover(&WATCHED);
         for &(pid, cap) in watched.iter() {
             if resident(pid).is_some_and(|rss| rss > cap) {
-                crate::runner::process_group::kill_pgid(pid);
+                crate::util::process_group::kill_pgid(pid);
             }
         }
     }

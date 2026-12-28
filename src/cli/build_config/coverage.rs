@@ -8,7 +8,7 @@ use anyhow::Result;
 use tracing::{info, warn};
 
 use crate::config::{CoverageConfig, LoadedConfig};
-use crate::filter::coverage::{discover_coverage_db, newer_source_than_coverage, CoverageContexts};
+use crate::coverage::{discover_coverage_db, newer_source_than_coverage, CoverageContexts};
 
 /// CLI inputs to [`resolve_coverage`].
 pub(super) struct CoverageFlags {
@@ -85,7 +85,7 @@ pub(super) fn resolve_coverage(
         None => None,
     };
     // `--select-tests` narrows `coverage` to the allowlist; the full contexts
-    // stay behind for the coverage filter (see `filter::coverage::select`).
+    // stay behind for the coverage filter (see `coverage::select`).
     if let Some(list) = &cli.select_tests {
         match cov.contexts.take() {
             Some(full) => {
@@ -123,7 +123,7 @@ fn check_coverage_freshness(
     let cov_path = p.parent().unwrap_or(project_root).to_path_buf();
     let cov_base = project_root.to_path_buf();
     let tests_dir = tests.map_or_else(
-        || crate::config::default_tests_dir(source_root),
+        || crate::util::root::default_tests_dir(source_root),
         Path::to_path_buf,
     );
     // Check and refresh the tree the DB measures, not this run's PATH: a
@@ -134,20 +134,14 @@ fn check_coverage_freshness(
     // about it: check the PATH instead, which reads as stale, and the
     // refresh then rebuilds fully over the new tree.
     let canon = |q: &Path| q.canonicalize().unwrap_or_else(|_| q.to_path_buf());
-    let cov_source = crate::filter::coverage::fingerprints::recorded_source(&p, &cov_base)
+    let cov_source = crate::coverage::fingerprints::recorded_source(&p, &cov_base)
         .filter(|r| canon(source_root).starts_with(canon(r)))
         .unwrap_or_else(|| match source_root.parent() {
             Some(dir) if source_root.is_file() => dir.to_path_buf(),
             _ => source_root.to_path_buf(),
         });
-    let by_content = || {
-        crate::filter::coverage::fingerprints::content_staleness(
-            &p,
-            &cov_source,
-            &tests_dir,
-            &cov_base,
-        )
-    };
+    let by_content =
+        || crate::coverage::fingerprints::content_staleness(&p, &cov_source, &tests_dir, &cov_base);
     let mut content = by_content();
     // An auto-discovered DB that `fermut coverage` manages refreshes
     // incrementally in seconds; dropping it instead runs every mutant
@@ -227,7 +221,7 @@ fn check_coverage_freshness(
 /// Narrow `full` to the `--select-tests` allowlist in `list`. An empty
 /// narrowing is an error, not a vacuous green run.
 fn narrow_to_selection(list: &Path, full: &CoverageContexts) -> Result<Arc<CoverageContexts>> {
-    let selected = crate::filter::coverage::read_selection(list, full.node_root())?;
+    let selected = crate::coverage::read_selection(list, full.node_root())?;
     info!(
         tests = selected.len(),
         "narrowing test selection to --select-tests"

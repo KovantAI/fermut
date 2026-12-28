@@ -4,7 +4,7 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-use crate::report::{MutantOutcome, ProjectSummary, Report};
+use crate::outcome::{Counts, MutantOutcome, ProjectSummary};
 
 use super::io::{current_git_branch, git_short_sha, iso8601_now};
 
@@ -106,21 +106,22 @@ fn is_false(b: &bool) -> bool {
 }
 
 impl HistoryEntry {
-    /// Build an entry from a `Report` and the project root. Reads `git` for
+    /// Build an entry from a report's outcomes (and, after an aggregated
+    /// merge, its projects) and the project root. Reads `git` for
     /// sha/branch — failures (not a repo, no commits, no git binary) silently
     /// degrade to `None` rather than failing the run.
-    pub fn from_report(
-        report: &Report,
+    pub fn from_outcomes(
+        outcomes: &[MutantOutcome],
+        projects: &[ProjectSummary],
         project_root: &Path,
         duration_ms: Option<u64>,
         config_hash: Option<String>,
     ) -> Self {
-        let counts = report.counts();
+        let counts = Counts::of(outcomes);
         let total =
             counts.killed + counts.survived + counts.timed_out + counts.skipped + counts.errored;
         let ids = |survived: bool| -> Vec<String> {
-            report
-                .outcomes
+            outcomes
                 .iter()
                 .filter_map(|o| match o {
                     MutantOutcome::Survived { mutant, .. } if survived => Some(mutant.id.clone()),
@@ -136,7 +137,7 @@ impl HistoryEntry {
         // nondeterministic subset, so it must be excluded from regression/trend
         // (see the `partial` field). A budgeted run that finished everything has
         // no time-budget skips and is a full, comparable run.
-        let partial = report.outcomes.iter().any(|o| {
+        let partial = outcomes.iter().any(|o| {
             matches!(o, MutantOutcome::Skipped { filter, .. }
                 if filter == crate::filter::select::TIME_BUDGET_FILTER)
         });
@@ -160,7 +161,7 @@ impl HistoryEntry {
             excluded_ids: Some(ids(false)),
             baseline: false,
             partial,
-            projects: report.projects.clone(),
+            projects: projects.to_vec(),
         }
     }
 
@@ -304,42 +305,35 @@ mod tests {
     }
 
     #[test]
-    fn from_report_stamps_current_fermut_version() {
-        let report = Report::new(vec![MutantOutcome::killed(mutant("x"))]);
-        let e = HistoryEntry::from_report(&report, Path::new("."), None, None);
+    fn from_outcomes_stamps_current_fermut_version() {
+        let outcomes = vec![MutantOutcome::killed(mutant("x"))];
+        let e = HistoryEntry::from_outcomes(&outcomes, &[], Path::new("."), None, None);
         assert_eq!(e.fermut_version.as_deref(), Some(env!("CARGO_PKG_VERSION")));
     }
 
     #[test]
-    fn from_report_splits_survivor_and_equivalent_ids() {
-        let report = Report::new(vec![
+    fn from_outcomes_splits_survivor_and_equivalent_ids() {
+        let outcomes = vec![
             MutantOutcome::killed(mutant("k")),
             MutantOutcome::survived(mutant("s")),
             MutantOutcome::equivalent(mutant("e"), "no-op", "ledger:equivalent"),
-        ]);
-        let e = HistoryEntry::from_report(&report, Path::new("."), None, None);
-        assert_eq!(
-            e.survivor_ids,
-            Some(vec![report.outcomes[1].mutant().id.clone()])
-        );
-        assert_eq!(
-            e.excluded_ids,
-            Some(vec![report.outcomes[2].mutant().id.clone()])
-        );
+        ];
+        let e = HistoryEntry::from_outcomes(&outcomes, &[], Path::new("."), None, None);
+        assert_eq!(e.survivor_ids, Some(vec![outcomes[1].mutant().id.clone()]));
+        assert_eq!(e.excluded_ids, Some(vec![outcomes[2].mutant().id.clone()]));
     }
 
     #[test]
     fn projects_round_trip_and_old_entries_still_parse() {
-        let mut r = Report::new(vec![]);
-        r.projects = vec![ProjectSummary {
+        let projects = vec![ProjectSummary {
             dir: "pkg/a".into(),
             config_hash: Some("h".into()),
-            counts: crate::report::Counts {
+            counts: Counts {
                 killed: 2,
                 ..Default::default()
             },
         }];
-        let e = HistoryEntry::from_report(&r, Path::new("."), None, None);
+        let e = HistoryEntry::from_outcomes(&[], &projects, Path::new("."), None, None);
         let back: HistoryEntry = serde_json::from_str(&serde_json::to_string(&e).unwrap()).unwrap();
         assert_eq!(back.projects[0].dir, "pkg/a");
         assert_eq!(back.projects[0].counts.killed, 2);
@@ -350,27 +344,27 @@ mod tests {
     }
 
     #[test]
-    fn from_report_marks_time_budget_run_partial() {
+    fn from_outcomes_marks_time_budget_run_partial() {
         // A run with any time-budget skip scored a truncated subset → partial,
         // so the regression gate/trend excludes it.
-        let report = Report::new(vec![
+        let outcomes = vec![
             MutantOutcome::killed(mutant("k")),
             MutantOutcome::skipped(mutant("s"), crate::filter::select::TIME_BUDGET_FILTER),
-        ]);
-        let e = HistoryEntry::from_report(&report, Path::new("."), None, None);
+        ];
+        let e = HistoryEntry::from_outcomes(&outcomes, &[], Path::new("."), None, None);
         assert!(e.partial, "time-budget skip must flag the entry partial");
         assert!(!e.is_comparable());
     }
 
     #[test]
-    fn from_report_full_run_is_not_partial() {
+    fn from_outcomes_full_run_is_not_partial() {
         // No time-budget skip (a plain coverage skip is not a budget cutoff) →
         // a full, comparable run.
-        let report = Report::new(vec![
+        let outcomes = vec![
             MutantOutcome::killed(mutant("k")),
             MutantOutcome::skipped(mutant("s"), "coverage"),
-        ]);
-        let e = HistoryEntry::from_report(&report, Path::new("."), None, None);
+        ];
+        let e = HistoryEntry::from_outcomes(&outcomes, &[], Path::new("."), None, None);
         assert!(!e.partial, "a non-budget skip must not flag partial");
         assert!(e.is_comparable());
     }

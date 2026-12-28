@@ -170,7 +170,7 @@ pub(crate) fn compute_baseline(args: BaselineArgs) -> Result<BaselineReport> {
     // source root, else a PATH-probed `python3`/`python`) so a `python3`-only
     // box doesn't silently drop the line-coverage headline.
     let interp = crate::runner::interpreter(
-        crate::runner::resolve_python(&loaded.base_dir, None).as_deref(),
+        crate::util::venv::resolve_python(&loaded.base_dir, None).as_deref(),
     );
     let line_coverage = read_line_coverage(&interp, &loaded.base_dir);
 
@@ -225,8 +225,9 @@ pub(crate) fn compute_baseline(args: BaselineArgs) -> Result<BaselineReport> {
     //    it ourselves (engine history is off above) so the flag survives.
     //    Best-effort: a read-only `.fermut/` shouldn't fail the report.
     {
-        let mut entry = crate::history::HistoryEntry::from_report(
-            &report,
+        let mut entry = crate::history::HistoryEntry::from_outcomes(
+            &report.outcomes,
+            &report.projects,
             &cfg.source_root,
             Some(elapsed_ms),
             None,

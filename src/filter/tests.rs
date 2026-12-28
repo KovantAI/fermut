@@ -18,7 +18,7 @@ mod chain_order_tests {
     use crate::config::{
         CacheScope, Config, CoverageConfig, ExecConfig, IsolationMode, RunnerKind, SidecarConfig,
     };
-    use crate::filter::coverage::CoverageContexts;
+    use crate::coverage::CoverageContexts;
     use crate::mutator::Operator;
     use std::collections::HashSet;
     use std::path::PathBuf;

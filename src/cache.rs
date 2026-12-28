@@ -13,7 +13,7 @@
 //! serving the pre-edit verdict.
 //!
 //! Pipeline code paths hash the AST via [`crate::ast_hash::hash_file_ast`].
-//! A legacy raw-byte hash survives as the test-only [`hash_file`].
+//! A legacy raw-byte hash survives as the test-only `hash_file`.
 //!
 //! Stored at `.fermut/cache.json` under the source root by default; one JSON
 //! file, atomic write on save.
@@ -68,7 +68,7 @@ use sha2::Sha256;
 use subtle::ConstantTimeEq;
 use tracing::warn;
 
-use crate::report::MutantOutcome;
+use crate::outcome::MutantOutcome;
 use crate::runner::Deselection;
 use crate::util::file::{atomic_write, load_or_quarantine};
 
@@ -563,7 +563,7 @@ impl Cache {
             .map(|(outcome, _)| outcome)
     }
 
-    /// Like [`lookup`], but also returns the entry's `equiv_checked` flag so
+    /// Like `lookup`, but also returns the entry's `equiv_checked` flag so
     /// the engine can tell an already-classified cached `Survived` (skip the
     /// pipeline, pure flip) from one written by a detector-off run (classify
     /// once, then rewrite).
@@ -750,7 +750,7 @@ pub fn hash_file(path: &Path) -> Result<String> {
 }
 
 /// Default cache location: `<root>/.fermut/cache.json`. `root` is the
-/// resolved project root (see [`crate::history::resolve_root`]), not the raw
+/// resolved project root (see [`crate::util::root::resolve_root`]), not the raw
 /// source dir — cache and history share that anchor so they co-locate and the
 /// documented `.fermut/cache.json` path is correct.
 pub fn default_cache_path(root: &Path) -> PathBuf {

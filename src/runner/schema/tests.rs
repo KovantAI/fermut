@@ -977,12 +977,9 @@ done"#,
                     "2":["tests/t.py::wide|run","tests/t.py::narrow|run"]}}}}"#,
         )
         .unwrap();
-        let ctx = crate::filter::coverage::CoverageContexts::from_json(
-            &dir.join("coverage.json"),
-            &dir,
-            &dir,
-        )
-        .unwrap();
+        let ctx =
+            crate::coverage::CoverageContexts::from_json(&dir.join("coverage.json"), &dir, &dir)
+                .unwrap();
         let mutant = Arc::new(Mutant {
             file: dir.join("foo.py"),
             line: 2,
@@ -1504,12 +1501,9 @@ done"#,
             r#"{"files":{"foo.py":{"contexts":{"1":["tests/t.py::wide|run"]}}}}"#,
         )
         .unwrap();
-        let ctx = crate::filter::coverage::CoverageContexts::from_json(
-            &dir.join("coverage.json"),
-            &dir,
-            &dir,
-        )
-        .unwrap();
+        let ctx =
+            crate::coverage::CoverageContexts::from_json(&dir.join("coverage.json"), &dir, &dir)
+                .unwrap();
         let mutant = Arc::new(Mutant {
             file: dir.join("foo.py"),
             ..(*some_mutant()).clone()

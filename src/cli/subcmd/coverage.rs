@@ -12,7 +12,7 @@
 //!    appends them, so a refresh costs a handful of test files, not the suite.
 //!
 //! fermut reads the `.coverage` SQLite directly (see
-//! [`crate::filter::coverage`]), so there is no `coverage json` export step.
+//! [`crate::coverage`]), so there is no `coverage json` export step.
 //!
 //! ## What "changed" means (content, and source-aware)
 //!
@@ -60,10 +60,10 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 
 use crate::config::loader::LoadedConfig;
-use crate::filter::coverage::db::{
+use crate::coverage::db::{
     prune_orphan_files, purge_contexts, purge_import_time, tests_covering_sources, Prune,
 };
-use crate::filter::coverage::fingerprints::{
+use crate::coverage::fingerprints::{
     changed_keys, changed_paths, current_fingerprints, deleted_keys, load_fingerprints,
     save_fingerprints, Fingerprints,
 };
@@ -165,7 +165,7 @@ fn session(opts: &CoverageArgs, loaded: &LoadedConfig) -> Session {
         .clone()
         .map(absolute)
         .or_else(|| loaded.file.tests.clone().map(|p| loaded.resolve_path(p)))
-        .unwrap_or_else(|| crate::config::default_tests_dir(&source));
+        .unwrap_or_else(|| crate::util::root::default_tests_dir(&source));
 
     // Absolute: pytest runs from `base_dir`, not our cwd, and gets this path
     // via `COVERAGE_FILE`, so a relative `--output` would resolve differently
@@ -186,7 +186,7 @@ fn session(opts: &CoverageArgs, loaded: &LoadedConfig) -> Session {
             .clone()
             .or_else(|| loaded.file.python.clone())
             .map(|p| loaded.resolve_path(p));
-        crate::runner::resolve_python(&source, explicit.as_deref())
+        crate::util::venv::resolve_python(&source, explicit.as_deref())
     };
     // rstest keeps per-test contexts through its parallel merge, so the full
     // rebuild runs on its worker pool instead of one pytest process
@@ -640,7 +640,7 @@ fn files_with_dead_ids(
     base_dir: &Path,
     tests: &Path,
 ) -> Result<(Vec<String>, Option<String>)> {
-    let contexts = crate::filter::coverage::db::contexts(db_path)?;
+    let contexts = crate::coverage::db::contexts(db_path)?;
     let mut files = std::collections::BTreeSet::new();
     let mut example = None;
     for ctx in &contexts {

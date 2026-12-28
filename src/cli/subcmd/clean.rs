@@ -105,7 +105,7 @@ fn resolve_history_path(
         .clone()
         .map(|p| loaded.resolve_path(p))
         .unwrap_or_else(|| {
-            crate::history::default_history_path(&crate::history::resolve_root(path))
+            crate::history::default_history_path(&crate::util::root::resolve_root(path))
         }))
 }
 

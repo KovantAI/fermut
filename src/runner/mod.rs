@@ -18,7 +18,6 @@ pub(crate) mod memory;
 mod mirror;
 pub(crate) mod pristine;
 pub(crate) mod process;
-pub(crate) mod process_group;
 pub mod pytest;
 pub(crate) mod pytest_result;
 pub mod python;
@@ -27,7 +26,7 @@ pub mod schema;
 pub(crate) mod stall;
 pub mod unittest;
 
-pub use python::{interpreter, resolve_python, resolve_tool};
+pub use python::interpreter;
 
 pub(crate) use env::*;
 pub(crate) use mirror::*;
@@ -40,7 +39,7 @@ use anyhow::{Context, Result};
 
 use crate::config::{Config, RunnerKind};
 use crate::mutator::Mutant;
-use crate::report::MutantOutcome;
+use crate::outcome::MutantOutcome;
 use crate::sync::lock_recover;
 
 pub trait Runner: Send + Sync {
@@ -232,7 +231,8 @@ pub(crate) fn tail_lines(s: &str, max_lines: usize) -> String {
 /// Child stdout/stderr are redirected to temp files (not OS pipes) so a large
 /// suite can't deadlock on a full pipe buffer, and so the tail is still
 /// readable after a timeout kill. `cmd` must already be configured with its
-/// process group via [`with_new_process_group`] so the kill reaches children.
+/// process group via [`crate::util::process_group::with_new_process_group`] so
+/// the kill reaches children.
 pub(crate) fn run_baseline_with_timeout(
     mut cmd: std::process::Command,
     timeout: Duration,
@@ -299,7 +299,7 @@ pub(crate) fn run_baseline_with_timeout(
             output: read_tail(),
         }),
         None => {
-            process_group::kill_group(&mut child);
+            crate::util::process_group::kill_group(&mut child);
             let _ = child.wait();
             Ok(BaselineStatus::TimedOut {
                 output: format!(

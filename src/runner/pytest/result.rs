@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
-use crate::report::Timing;
+use crate::outcome::Timing;
 use crate::runner::pytest_result::RunResult;
 use crate::runner::Mirror;
 
@@ -81,7 +81,7 @@ pub(super) fn run_output(
         .flatten()
         .collect::<Vec<_>>()
         .join("\n");
-    crate::report::output_tail(&text)
+    crate::util::output_tail(&text)
 }
 
 /// A result-file path unique across every run in this process.

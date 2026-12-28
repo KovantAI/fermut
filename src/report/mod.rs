@@ -1,7 +1,6 @@
 //! Mutation report types and outputs.
 //!
 //! - `Report` / `Summary` (this file) — the run report and its gates.
-//! - `outcome` — `MutantOutcome`, `Timing`, `Counts`, `OperatorStat`: verdicts and scoring.
 //! - `writers` — one writer per output format (json, junit, html, markdown, human).
 //! - `annotations` — GitHub Actions workflow-command emission.
 //! - `diff` — unified-diff regeneration for survivors (used by `show` and HTML).
@@ -10,7 +9,6 @@ pub mod annotations;
 pub mod diff;
 pub mod env;
 pub mod fold;
-mod outcome;
 pub mod suppressions;
 pub mod writers;
 
@@ -19,8 +17,8 @@ use std::collections::BTreeMap;
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize, Serializer};
 
+pub use crate::outcome::{Counts, MutantOutcome, OperatorStat, ProjectSummary};
 pub use diff::unified_diff_for;
-pub use outcome::{Counts, MutantOutcome, OperatorStat, Timing};
 pub use writers::ReportSinks;
 
 /// Read a JSON report (from `fermut run --json`) and apply the project's
@@ -30,7 +28,7 @@ pub use writers::ReportSinks;
 /// last.json` → `<root>`), as `fermut run` resolves it.
 pub fn load(path: &std::path::Path) -> Result<Report> {
     let mut report = load_raw(path)?;
-    let root = crate::history::resolve_root(path);
+    let root = crate::util::root::resolve_root(path);
     crate::ledger::apply(
         &crate::ledger::default_ledger_path(&root),
         &root,
@@ -45,19 +43,6 @@ pub(crate) fn load_raw(path: &std::path::Path) -> Result<Report> {
     let text = std::fs::read_to_string(path)
         .with_context(|| format!("reading report {}", path.display()))?;
     serde_json::from_str(&text).with_context(|| format!("parsing report {}", path.display()))
-}
-
-/// The last 15 lines of `text`, at most 1,500 characters (`--keep-output`;
-/// the pytest plugins cut a failure the same way). `None` when blank.
-pub(crate) fn output_tail(text: &str) -> Option<String> {
-    let lines: Vec<&str> = text.trim().lines().collect();
-    let tail = lines[lines.len().saturating_sub(15)..].join("\n");
-    let start = tail.len().saturating_sub(1500);
-    let start = (start..=tail.len())
-        .find(|&i| tail.is_char_boundary(i))
-        .unwrap_or(tail.len());
-    let tail = &tail[start..];
-    (!tail.is_empty()).then(|| tail.to_string())
 }
 
 #[derive(Copy, Clone, Debug)]
@@ -137,19 +122,6 @@ pub struct Shard {
     pub index: u32,
     /// Number of shards, `n` of `--shard i/n`.
     pub total: u32,
-}
-
-/// One project's slice of an aggregated (`fermut merge DIR=REPORT`) report.
-#[cfg_attr(test, derive(schemars::JsonSchema))]
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct ProjectSummary {
-    /// Repo-relative project root, as given on the merge command line.
-    pub dir: String,
-    /// The project's own `config_hash`, so its trend stays comparable when
-    /// another project's config changes.
-    pub config_hash: Option<String>,
-    #[serde(flatten)]
-    pub counts: Counts,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -390,23 +362,7 @@ impl Report {
     }
 
     pub fn counts(&self) -> Counts {
-        let mut c = Counts::default();
-        for o in &self.outcomes {
-            match o {
-                MutantOutcome::Killed { inferred_from, .. } => {
-                    c.killed += 1;
-                    if inferred_from.is_some() {
-                        c.inferred_killed += 1;
-                    }
-                }
-                MutantOutcome::Survived { .. } => c.survived += 1,
-                MutantOutcome::TimedOut { .. } => c.timed_out += 1,
-                MutantOutcome::Skipped { .. } => c.skipped += 1,
-                MutantOutcome::Error { .. } => c.errored += 1,
-                MutantOutcome::Equivalent { .. } => c.equivalent += 1,
-            }
-        }
-        c
+        Counts::of(&self.outcomes)
     }
 
     /// Skipped-mutant counts grouped by the filter that dropped each one

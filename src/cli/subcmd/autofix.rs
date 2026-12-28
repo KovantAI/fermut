@@ -175,7 +175,7 @@ pub fn autofix(opts: AutofixOpts) -> Result<()> {
     let cache_path = opts
         .cache_path
         .clone()
-        .unwrap_or_else(|| default_cache_path(&crate::history::resolve_root(&cfg.source_root)));
+        .unwrap_or_else(|| default_cache_path(&crate::util::root::resolve_root(&cfg.source_root)));
     let tests_dir = opts.tests.clone().or_else(|| cfg.tests.clone());
 
     let core = Core {

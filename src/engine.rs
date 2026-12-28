@@ -23,7 +23,7 @@ use crate::cov_identity::CovIdentity;
 use crate::equiv::EquivPipeline;
 use crate::filter::select::TIME_BUDGET_FILTER;
 use crate::filter::{self, Filter};
-use crate::history::HistoryEntry;
+use crate::history::{compute_scope_prefix, HistoryEntry};
 use crate::mutator::{self, Mutant};
 use crate::report::{MutantOutcome, Report};
 use crate::runner::{self, Runner};
@@ -39,10 +39,7 @@ pub mod probe;
 use audit::{audit_inferred, audit_killer_hits};
 use budget::{budgeted_timeout_secs, compute_test_deadline, memory_cap_bytes, preflight_baseline};
 use evaluate::{evaluate, evaluate_admitted, precheck, EvalCtx};
-use identity::{
-    compute_killer_scope, compute_mutant_scope, compute_scope_prefix, deselection_key,
-    mutant_identity_hash,
-};
+use identity::{compute_killer_scope, compute_mutant_scope, deselection_key, mutant_identity_hash};
 
 /// Reorder `mutants` in place, highest-value first, for a budgeted run.
 ///
@@ -109,7 +106,7 @@ pub fn run_cancellable(
     let started = Instant::now();
     // Before any test runs: an edit made during the run must count as one.
     let test_hashes = cfg.record_kill_sets.as_ref().map(|_| {
-        let root = crate::history::resolve_root(&cfg.source_root);
+        let root = crate::util::root::resolve_root(&cfg.source_root);
         crate::util::fingerprint_tree(&cfg.tests_path(), &root)
     });
     info!(path = %cfg.source_root.display(), "collecting mutations");
@@ -306,7 +303,7 @@ fn evaluate_with_dominators(
 }
 
 /// Read-only state assembled before the testing phase and borrowed by every
-/// mutant's [`evaluate`]. Owned here (not in [`run`]) so [`prepare`] can build
+/// mutant's [`evaluate()`]. Owned here (not in [`run`]) so [`prepare`] can build
 /// it in one place; [`EvalCtx`] holds borrows into it.
 struct RunState {
     filters: Vec<Box<dyn Filter>>,
@@ -391,7 +388,7 @@ fn prepare(cfg: &Config, mutants: &[Arc<Mutant>]) -> Result<RunState> {
         matches!(cfg.sidecars.cache_scope, CacheScope::Scope),
         cfg.equiv_detect,
     );
-    files.root = crate::history::resolve_root(&cfg.source_root);
+    files.root = crate::util::root::resolve_root(&cfg.source_root);
     if let (true, CacheScope::Coverage, Some(ctx)) = (
         cfg.sidecars.cache,
         cfg.sidecars.cache_scope,
@@ -764,8 +761,13 @@ fn persist(
 
     let entry = if cfg.sidecars.history {
         let hash = crate::history::config_hash(cfg);
-        let entry =
-            HistoryEntry::from_report(&report, &cfg.source_root, report.duration_ms, Some(hash));
+        let entry = HistoryEntry::from_outcomes(
+            &report.outcomes,
+            &report.projects,
+            &cfg.source_root,
+            report.duration_ms,
+            Some(hash),
+        );
         if let Err(e) = crate::history::append(&cfg.sidecars.history_path, &entry) {
             // Never let history-log IO sink the run — `fermut run` already
             // has a final report; trend tracking is observational. The

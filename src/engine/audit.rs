@@ -64,7 +64,7 @@ pub(super) fn audit_inferred_one(ctx: &EvalCtx, hit: &KillerHit) -> Option<Mutan
         // The runner can't audit (unittest): nothing to compare.
         Ok(None) => return None,
         Ok(Some(v)) => v,
-        Err(e) => MutantOutcome::error(hit.mutant.clone(), e.to_string()),
+        Err(e) => MutantOutcome::error(hit.mutant.clone(), format!("{e:#}")),
     };
     if matches!(verdict, MutantOutcome::Killed { .. }) {
         return None;
@@ -134,7 +134,7 @@ pub(super) fn audit_one(ctx: &EvalCtx, hit: &KillerHit) -> Option<MutantOutcome>
     let verdict = match ctx.runner.audit(&hit.mutant, &hit.killer) {
         Ok(None) => return None,
         Ok(Some(v)) => v,
-        Err(e) => MutantOutcome::error(hit.mutant.clone(), e.to_string()),
+        Err(e) => MutantOutcome::error(hit.mutant.clone(), format!("{e:#}")),
     };
     ctx.stats.audited.fetch_add(1, Ordering::Relaxed);
     if matches!(verdict, MutantOutcome::Killed { .. }) {
@@ -210,7 +210,7 @@ pub(super) fn reproduce_flaky_kill(
     );
     ctx.runner
         .run(mutant)
-        .unwrap_or_else(|e| MutantOutcome::error(mutant.clone(), e.to_string()))
+        .unwrap_or_else(|e| MutantOutcome::error(mutant.clone(), format!("{e:#}")))
 }
 
 /// Full hits are audited at this share of `cache_audit_rate` (1 % at the

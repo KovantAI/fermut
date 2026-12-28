@@ -38,7 +38,7 @@ use crate::mutator::Mutant;
 use crate::report::MutantOutcome;
 use crate::sync::lock_recover;
 use result::{next_result_path, read_reported, run_output, run_timing, ResultFile};
-use select::{fits_argv, select_args, Selection};
+use select::{argv_room, fits_argv, pass_args, select_args, Selection};
 
 pub struct PytestRunner {
     pub(super) tests: PathBuf,
@@ -330,6 +330,7 @@ impl PytestRunner {
         // never captured for it.
         let capture_killer = (self.smart_order || self.learn_killer) && !self.plugin;
         let mut ids = Vec::new();
+        let mut args_file = None;
         let (capture, sole) = match select_args(
             ordered.as_deref(),
             self.smart_order,
@@ -347,9 +348,8 @@ impl PytestRunner {
                 }
                 let sole = (!capture && args.len() == 1).then(|| args[0].clone());
                 ids = args.iter().filter(|a| *a != "-rfE").cloned().collect();
-                for a in &args {
-                    cmd.arg(mirror.id_into_mirror(a));
-                }
+                let args: Vec<String> = args.iter().map(|a| mirror.id_into_mirror(a)).collect();
+                args_file = pass_args(&mut cmd, &args, argv_room())?;
                 (capture, sole)
             }
             Selection::Sweep => {
@@ -403,6 +403,7 @@ impl PytestRunner {
             sole,
             result,
             log,
+            args_file,
         })
     }
 
@@ -463,6 +464,17 @@ impl PytestRunner {
         });
     }
 
+    /// Turn the kill just recorded for mutant `id` into an `error`: its tests
+    /// fail with no mutant applied, and `fermut subsume` would credit them
+    /// with a kill and call the real killers redundant.
+    fn reject_kill_set(&self, id: &str) {
+        let mut sink = lock_recover(&self.kill_set_sink);
+        if let Some(r) = sink.iter_mut().rev().find(|r| r.mutant_id == id) {
+            r.status = "error";
+            r.kill_set.clear();
+        }
+    }
+
     /// Re-run the mutant's exact selection with `--collect-only`, capturing
     /// stdout and stderr together, and report whether a selected module failed
     /// to collect ([`is_collection_failure`]) or project code raised while
@@ -485,7 +497,10 @@ impl PytestRunner {
     ) -> bool {
         let probe = || -> Result<bool> {
             let MutantCommand {
-                mut cmd, result, ..
+                mut cmd,
+                result,
+                args_file: _args_file,
+                ..
             } = self.build_mutant_command(mirror, mutant, key_file, key_op, None)?;
             let _cleanup = result.map(ResultFile);
             cmd.arg("--collect-only");
@@ -585,6 +600,9 @@ struct MutantCommand {
     result: Option<PathBuf>,
     /// `--keep-output`: the run's stderr, and its stdout unless captured.
     log: Option<tempfile::NamedTempFile>,
+    /// The selection, when it is too long for the command line (see
+    /// [`pass_args`]); deleted on drop, so keep it until the run ends.
+    args_file: Option<tempfile::NamedTempFile>,
 }
 
 /// The mirror's PYTHONPATH with the reporter plugin's directory appended, so
@@ -623,6 +641,7 @@ impl PytestRunner {
                     sole,
                     result,
                     log,
+                    args_file: _args_file,
                 } = self.build_mutant_command(mirror, mutant, &key_file, key_op, only)?;
                 let result = result.map(ResultFile);
                 let started = Instant::now();
@@ -730,6 +749,7 @@ impl PytestRunner {
         match (killed_by, outcome) {
             // The kill's failure text is what the error is about.
             (Some(ids), MutantOutcome::Killed { killer_output, .. }) if !self.confirms(&ids) => {
+                self.reject_kill_set(&mutant.id);
                 Ok(MutantOutcome::error(
                     mutant.clone(),
                     format!(
@@ -800,7 +820,8 @@ impl PytestRunner {
                 }
                 cmd.args(&self.extra_args);
                 single_worker(&mut cmd, self.exe, &self.extra_args);
-                cmd.args(ids.iter().map(|id| mirror.id_into_mirror(id)));
+                let ids: Vec<String> = ids.iter().map(|id| mirror.id_into_mirror(id)).collect();
+                let _args_file = pass_args(&mut cmd, &ids, argv_room())?;
                 configure_mirror_cmd(&mut cmd, mirror, self.private_home)?;
                 let log = tempfile::NamedTempFile::new().context("creating kill check log")?;
                 cmd.stdout(log.as_file().try_clone()?)
@@ -866,6 +887,7 @@ impl Runner for PytestRunner {
                     mut cmd,
                     sole,
                     result,
+                    args_file: _args_file,
                     ..
                 } =
                     self.build_mutant_command(mirror, mutant, &key_file, key_op, Some(&[killer]))?;

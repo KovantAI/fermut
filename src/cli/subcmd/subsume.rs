@@ -213,7 +213,9 @@ fn print_tests_human(rows: &[per_test::TestRow], with_coverage: bool) {
             }
         );
     }
-    if !with_coverage {
+    if with_coverage {
+        println!("covered line = a line in this .coverage: code it doesn't measure isn't guarded");
+    } else {
         println!(
             "(pass --coverage .coverage to list tests that kill nothing and keep line coverage)"
         );

@@ -12,6 +12,11 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
 - `fermut cache stats` ends with the score over every cached verdict that still
   holds, and how many mutants are pending, so runs on one folder at a time add
   up to a project-wide result. Under `verdicts` in `--format json`.
+- `fermut run --sarif <path>` and `fermut merge --sarif <path>` write a SARIF
+  2.1.0 report, so survived and errored mutants show as GitHub code scanning
+  alerts and in IDE SARIF viewers. Paths and fingerprints match
+  `--codequality`: a survivor inside a function stays the same alert when code
+  above it moves.
 
 ### Fixed
 - A `--max-time` run whose budget is spent now still reports cached verdicts. It

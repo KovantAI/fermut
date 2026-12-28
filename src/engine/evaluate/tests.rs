@@ -338,14 +338,7 @@ fn erroring_filter_admits_the_mutant() {
     let cfg = base_test_config();
     let filters: Vec<Box<dyn Filter>> = vec![Box::new(Broken)];
     let m = Arc::new(arith_mutant("x + 0", "+", "-"));
-    // A live subscriber so the `warn!` on the error arm is actually built.
-    let logs = Arc::new(Mutex::new(Vec::<u8>::new()));
-    let sink = logs.clone();
-    let sub = tracing_subscriber::fmt()
-        .with_ansi(false)
-        .with_writer(move || Capture(sink.clone()))
-        .finish();
-    tracing::subscriber::with_default(sub, || {
+    let logs = crate::util::logged(|| {
         with_ctx(&cfg, &KillRunner, None, Vec::new(), |ctx| {
             let ctx = EvalCtx {
                 filters: &filters,
@@ -355,23 +348,10 @@ fn erroring_filter_admits_the_mutant() {
             assert!(is_killed(&evaluate(&ctx, &m)));
         });
     });
-    let logs = String::from_utf8(logs.lock().unwrap().clone()).unwrap();
     assert!(
         logs.contains("filter errored; admitting mutant") && logs.contains("filter crashed"),
         "{logs}"
     );
-}
-
-/// `MakeWriter` target that appends into a shared buffer.
-struct Capture(Arc<Mutex<Vec<u8>>>);
-impl std::io::Write for Capture {
-    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        self.0.lock().unwrap().extend_from_slice(buf);
-        Ok(buf.len())
-    }
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
 }
 
 #[test]

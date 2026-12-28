@@ -9,6 +9,7 @@ use sha2::{Digest, Sha256};
 use crate::config::{
     Config, CoverageConfig, ExecConfig, MemoryCap, OperatorProfile, PathOverrides,
 };
+use crate::util::absolutize;
 
 /// Feed a length-delimited byte field. Prefixing each variable-length,
 /// user-controlled value with its length stops adjacent fields from
@@ -115,6 +116,10 @@ fn hash_with_shard(cfg: &Config, shard: Option<(u32, u32)>, mutants_from: Option
     } = coverage;
     // `roots` are absolute checkout paths.
     let PathOverrides { roots: _, entries } = overrides;
+    // Paths are fed relative to the project root: absolute ones would give
+    // every checkout its own history. `source_root` itself is not hashed
+    // (project identity, not shape).
+    let root = super::resolve_root(source_root);
     let mut h = Sha256::new();
     // v2: folds in the mutant-universe / comparability inputs the score
     // actually depends on but v1 ignored — parity operators, diff scope
@@ -130,7 +135,9 @@ fn hash_with_shard(cfg: &Config, shard: Option<(u32, u32)>, mutants_from: Option
     h.update(format!("{:?}", runner).as_bytes());
     h.update(b"|python=");
     match python {
-        Some(p) => feed(&mut h, p.as_os_str().as_encoded_bytes()),
+        // Not `interpreter_identity`: it names the base Python a venv links to,
+        // so every patch upgrade would start a new history.
+        Some(p) => feed(&mut h, rel_to(&root, p).as_bytes()),
         None => h.update(b"none"),
     }
     h.update(b"|timeout=");
@@ -182,15 +189,12 @@ fn hash_with_shard(cfg: &Config, shard: Option<(u32, u32)>, mutants_from: Option
         h.update(b"|ut_pattern=");
         feed(&mut h, p.as_bytes());
     }
-    // Relative to the project root, not `source_root`: both usually sit
-    // above or beside it (`.`, `Tests`).
     for (tag, dir) in [
         (&b"|ut_top="[..], unittest_top_level),
         (&b"|ut_cwd="[..], unittest_cwd),
     ] {
         if let Some(d) = dir {
             h.update(tag);
-            let root = super::resolve_root(source_root);
             feed(&mut h, rel_to(&root, d).as_bytes());
         }
     }
@@ -336,15 +340,15 @@ fn hash_with_shard(cfg: &Config, shard: Option<(u32, u32)>, mutants_from: Option
     });
     // Test-suite / coverage-file selection is run shape: pointing `--tests` at
     // a different suite (or `--coverage` at a different file) scores over a
-    // different mutant universe, so those runs are not comparable. Hashed
-    // relative to `source_root` so the digest stays stable across checkouts
-    // whose absolute paths differ; `source_root` itself is deliberately NOT
-    // hashed for the same reason (it's project/checkout identity, not shape).
+    // different mutant universe, so those runs are not comparable.
     h.update(b"|tests=");
-    feed(&mut h, rel_to(source_root, &cfg.tests_path()).as_bytes());
+    feed(
+        &mut h,
+        rel_to(&root, &absolutize(&cfg.tests_path())).as_bytes(),
+    );
     h.update(b"|covpath=");
     match coverage_path {
-        Some(p) => feed(&mut h, rel_to(source_root, p).as_bytes()),
+        Some(p) => feed(&mut h, rel_to(&root, &absolutize(p)).as_bytes()),
         None => h.update(b"none"),
     }
     hex::encode(h.finalize())
@@ -672,9 +676,9 @@ mod tests {
     }
 
     #[test]
-    fn config_hash_tests_path_is_relative_to_source_root() {
+    fn config_hash_tests_path_is_relative_to_the_project_root() {
         // Absolute paths vary per checkout; the hash must depend only on the
-        // suite's location relative to source_root, not the checkout prefix.
+        // suite's location in the project, not the checkout prefix.
         let a = config_hash(&Config {
             source_root: PathBuf::from("/checkout-a"),
             tests: Some(PathBuf::from("/checkout-a/tests")),

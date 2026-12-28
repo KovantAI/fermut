@@ -23,6 +23,13 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
 - `unittest_top_level` and `unittest_cwd` no longer put the checkout's absolute
   path in the cache key, so a shared cache now hits from another checkout.
   Projects that set either re-run their cached mutants once.
+- `config_hash` no longer contains the checkout's absolute path when the tests
+  dir, the coverage file or a `.venv` sits in the project but outside the
+  mutated directory (`src/` beside `tests/`). `fermut trend` and
+  `--fail-on-regression` ignored history recorded in a checkout at another path,
+  and `fermut merge` refused its shards. Projects with a `.venv` inside the
+  project, or that mutate a subdirectory such as `src/`, start a new trend
+  baseline once. Caches are unaffected.
 
 ## [0.11.0] - 2026-12-28
 

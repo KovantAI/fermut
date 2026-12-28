@@ -959,7 +959,7 @@ mod tests {
 
     /// Neither: speed, storage, output, gates and per-run measurements.
     const NEITHER: &[Change] = &[
-        // Which target, not how it's scored; `pkg/tests` exists.
+        // Which target, not how it's scored; the tests dir stays the same.
         ("source_root", |c| c.source_root = c.source_root.join("pkg")),
         ("jobs", |c| c.jobs = Some(3)),
         ("schemata", |c| c.exec.schemata = !c.exec.schemata),
@@ -1009,7 +1009,7 @@ mod tests {
             args: crate::cli::RunConfigArgs,
         }
         std::fs::write(root.join("pyproject.toml"), "").unwrap();
-        for dir in ["tests", "pkg/tests"] {
+        for dir in ["tests", "pkg"] {
             std::fs::create_dir_all(root.join(dir)).unwrap();
         }
         let args = <Run as clap::Parser>::parse_from(["fermut", "--python", "/pin/python"]).args;
@@ -1081,14 +1081,19 @@ mod tests {
     }
 
     #[test]
-    fn scope_prefix_is_the_same_in_another_checkout() {
+    fn hashes_are_the_same_in_another_checkout() {
+        // `tests/` and `.venv/` beside the target, as in a `src/` layout.
         let in_checkout = || {
             let tmp = tempfile::tempdir().unwrap();
             let root = tmp.path().canonicalize().unwrap();
             let mut c = default_config(&root);
+            c.source_root = root.join("pkg");
+            c.tests = Some(root.join("tests"));
+            c.coverage.path = Some(root.join(".coverage"));
+            c.exec.python = Some(root.join(".venv/bin/python"));
             c.unittest_top_level = Some(root.clone());
             c.unittest_cwd = Some(root.join("tests"));
-            compute_scope_prefix(&c)
+            (crate::history::config_hash(&c), compute_scope_prefix(&c))
         };
         assert_eq!(in_checkout(), in_checkout());
     }

@@ -26,8 +26,8 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
   With `--coverage .coverage` it also lists tests that cover recorded code but
   kill nothing. It also computes a cover: tests to keep so every kill
   survives, and which of the rest can be deleted together (JSON: `keep`).
-  With `--coverage`, the cover also keeps every line of the recorded files
-  that some test runs.
+  With `--coverage`, the cover also keeps every line in `.coverage` that some
+  test runs, including lines of files with no recorded mutant.
 - `fermut run --stryker <path>` and `fermut merge --stryker <path>` write the
   report in Stryker's `mutation-testing-elements` JSON format (schema 2), so
   any viewer for that format can browse it: file tree, source view, filters by
@@ -69,6 +69,13 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
   working logger, so these mutants always survived and nothing could kill them.
 
 ### Fixed
+- A mutant covered by so many tests that their ids overflow the OS argument
+  limit (1 MB on macOS) failed with "spawning test runner". Its selection now
+  goes to pytest in an `@file`, which needs pytest 8.2 or later, or rstest.
+- `--record-kill-sets` recorded a kill as `killed` even when the run then
+  rejected it because the same tests fail with no mutant applied. `fermut
+  subsume` credited the broken test with those kills and could report the real
+  killers as redundant. Such mutants are now recorded as `error`.
 - The `merge` and `trend` actions, and `sweep` with `leftovers: true`, failed
   with "No shard reports found" when only one sweep artifact existed (a single
   shard or project): download-artifact unpacks a lone match without its

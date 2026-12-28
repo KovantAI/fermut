@@ -157,3 +157,33 @@ fn select_args_learn_killer_captures_without_smart_order() {
     let sel = select_args(Some(&sids(&["t::only"])), false, true, &ko, "f", "op");
     assert_ids(sel, &["t::only"], false);
 }
+
+/// A selection goes in an `@file` only when the command line can't hold it.
+#[test]
+fn a_selection_over_the_room_goes_in_a_file() {
+    let args = sids(&["t.py::a[x y]", "t.py::b", "-rfE"]);
+    let passed = |args: &[String], room: usize| {
+        let mut cmd = Command::new("pytest");
+        let file = pass_args(&mut cmd, args, room).unwrap();
+        let argv: Vec<String> = cmd
+            .get_args()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        (argv, file)
+    };
+    let (argv, file) = passed(&args, 1024);
+    assert_eq!(argv, args);
+    assert!(file.is_none());
+
+    let (argv, file) = passed(&args, 10);
+    let file = file.unwrap();
+    assert_eq!(argv, [format!("@{}", file.path().display())]);
+    let body = std::fs::read_to_string(file.path()).unwrap();
+    assert_eq!(body, "t.py::a[x y]\nt.py::b\n-rfE");
+
+    // An id Python would split over two lines can't go in the file.
+    let odd = sids(&["t.py::a[x\u{2028}y]", "t.py::b"]);
+    let (argv, file) = passed(&odd, 10);
+    assert_eq!(argv, odd);
+    assert!(file.is_none());
+}

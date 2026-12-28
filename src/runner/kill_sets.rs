@@ -13,7 +13,8 @@
 //! plugin is off or failed to load. The engine drains the records after the
 //! run and writes them as JSONL to `path`.
 
-use std::path::Path;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use serde::Serialize;
@@ -61,9 +62,72 @@ pub fn write_jsonl(path: &Path, records: &[KillSetRecord]) -> Result<()> {
     Ok(())
 }
 
+/// `<kill-sets>.tests.json`: hashes of the test files as recorded, so
+/// `fermut subsume` can tell the recording from the tests it no longer matches.
+fn test_hashes_path(path: &Path) -> PathBuf {
+    let mut s = path.as_os_str().to_owned();
+    s.push(".tests.json");
+    PathBuf::from(s)
+}
+
+/// Write `hashes` (project-root-relative test file → sha256) beside `path`.
+pub(crate) fn save_test_hashes(path: &Path, hashes: &BTreeMap<String, String>) -> Result<()> {
+    let raw = serde_json::to_string_pretty(hashes).context("serializing test hashes")?;
+    crate::cache::atomic_write(&test_hashes_path(path), raw)
+}
+
+/// Test files edited or deleted since `path` was recorded. Files added since
+/// aren't listed: they take nothing away from the recorded kills. `None` when
+/// that can't be told: no readable sidecar (an older fermut), or none of its
+/// files under `root`.
+pub(crate) fn changed_tests(path: &Path, root: &Path) -> Option<Vec<String>> {
+    let raw = std::fs::read_to_string(test_hashes_path(path)).ok()?;
+    let recorded: BTreeMap<String, String> = serde_json::from_str(&raw).ok()?;
+    if !recorded.keys().any(|k| root.join(k).is_file()) {
+        return None;
+    }
+    let same = |k: &str, hash: &str| {
+        std::fs::read(root.join(k)).is_ok_and(|b| crate::util::sha256_hex(&b) == hash)
+    };
+    Some(
+        recorded
+            .into_iter()
+            .filter(|(k, hash)| !same(k, hash))
+            .map(|(k, _)| k)
+            .collect(),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn changed_tests_lists_edited_and_deleted_files() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let ks = root.join("ks.jsonl");
+        std::fs::create_dir(root.join("tests")).unwrap();
+        for f in ["same", "edited", "gone"] {
+            std::fs::write(root.join(format!("tests/test_{f}.py")), "x = 1\n").unwrap();
+        }
+        assert_eq!(changed_tests(&ks, root), None, "no sidecar");
+        let hashes = crate::util::fingerprint_tree(&root.join("tests"), root);
+        save_test_hashes(&ks, &hashes).unwrap();
+        assert_eq!(changed_tests(&ks, root), Some(vec![]));
+
+        std::fs::write(root.join("tests/test_edited.py"), "x = 2\n").unwrap();
+        std::fs::remove_file(root.join("tests/test_gone.py")).unwrap();
+        std::fs::write(root.join("tests/test_added.py"), "x = 1\n").unwrap();
+        assert_eq!(
+            changed_tests(&ks, root),
+            Some(vec![
+                "tests/test_edited.py".to_string(),
+                "tests/test_gone.py".to_string()
+            ])
+        );
+        assert_eq!(changed_tests(&ks, &root.join("elsewhere")), None);
+    }
 
     #[test]
     fn writes_one_json_object_per_line() {

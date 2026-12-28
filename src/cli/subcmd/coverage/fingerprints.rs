@@ -7,9 +7,8 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 
-use crate::util::rel_to;
+use crate::util::{fingerprint_tree, rel_to};
 
 /// Current fingerprint-sidecar schema version. `load_fingerprints` rejects any
 /// sidecar not stamped with exactly this value, so bumping it here genuinely
@@ -165,52 +164,6 @@ pub(crate) fn recorded_source(db_path: &Path, base_dir: &Path) -> Option<PathBuf
     } else {
         base_dir.join(key)
     })
-}
-
-/// Hash every `.py` file under `dir`, keyed by base-dir-relative forward-slash
-/// path. Uses the gitignore-aware walker (same as the engine's test-suite
-/// fingerprint): a `source_root` of `.` must not drag in `.venv`/site-packages
-/// or `__pycache__` — those are gitignored/pruned, never part of the run.
-fn fingerprint_tree(dir: &Path, base_dir: &Path) -> BTreeMap<String, String> {
-    let mut out = BTreeMap::new();
-    if !dir.exists() {
-        return out;
-    }
-    let walker = ignore::WalkBuilder::new(dir)
-        .hidden(false) // .gitignore handles `.venv`; keep non-ignored dotfiles
-        .git_ignore(true)
-        .git_global(false)
-        .require_git(false)
-        .parents(false)
-        .filter_entry(|entry| {
-            if entry.depth() == 0 {
-                return true;
-            }
-            let is_dir = entry.file_type().is_some_and(|t| t.is_dir());
-            let name = entry.file_name().to_str();
-            !(is_dir && name.is_some_and(crate::util::is_pruned_dir_name))
-        })
-        .build();
-    for entry in walker.flatten() {
-        let p = entry.path();
-        if !entry.file_type().is_some_and(|t| t.is_file()) {
-            continue;
-        }
-        if p.extension().and_then(|e| e.to_str()) != Some("py") {
-            continue;
-        }
-        let Ok(bytes) = std::fs::read(p) else {
-            continue;
-        };
-        let Some(rel) = rel_to(p, base_dir) else {
-            continue;
-        };
-        let key = rel.to_string_lossy().replace('\\', "/");
-        let mut h = Sha256::new();
-        h.update(&bytes);
-        out.insert(key, hex::encode(h.finalize()));
-    }
-    out
 }
 
 /// Keys whose value differs between `current` and `prior` (new or modified).

@@ -111,6 +111,11 @@ pub fn run_cancellable(
     cancel: Option<&AtomicBool>,
 ) -> Result<(Report, Option<HistoryEntry>)> {
     let started = Instant::now();
+    // Before any test runs: an edit made during the run must count as one.
+    let test_hashes = cfg.record_kill_sets.as_ref().map(|_| {
+        let root = crate::history::resolve_root(&cfg.source_root);
+        crate::util::fingerprint_tree(&cfg.tests_path(), &root)
+    });
     info!(path = %cfg.source_root.display(), "collecting mutations");
     // Wrap each mutant in an `Arc` once, here, so the per-mutant testing loop
     // (and the outcomes it embeds them in) shares them by refcount instead of
@@ -201,6 +206,11 @@ pub fn run_cancellable(
         state.deadline,
         outcomes,
     );
+    if let (Some(path), Some(hashes)) = (&cfg.record_kill_sets, &test_hashes) {
+        if let Err(e) = runner::kill_sets::save_test_hashes(path, hashes) {
+            warn!(path = %path.display(), error = %e, "failed to write the kill-sets' test hashes");
+        }
+    }
     report.inferred_audit_failures = audit_failures;
     Ok((report, entry))
 }

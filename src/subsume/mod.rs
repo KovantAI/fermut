@@ -69,6 +69,9 @@ pub struct Record {
     pub status: String,
     #[serde(default)]
     pub kill_set: Vec<String>,
+    /// 1-based line of the mutated token; 0 when the recording lacks it.
+    #[serde(default)]
+    pub line: u32,
 }
 
 /// Read a kill-set JSONL. Blank lines are skipped; a malformed line is an
@@ -566,6 +569,7 @@ mod tests {
             mutant_id: id.into(),
             status: status.into(),
             kill_set: kills.iter().map(|s| s.to_string()).collect(),
+            line: 0,
         }
     }
 

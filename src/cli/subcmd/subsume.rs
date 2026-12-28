@@ -12,7 +12,7 @@ use std::path::PathBuf;
 use anyhow::Result;
 
 use crate::cli::Format;
-use crate::subsume::per_test::{self, Verdict};
+use crate::subsume::per_test::{self, Unproven, Verdict};
 use crate::subsume::{self, DominatorStore, Stats};
 
 /// `fermut subsume` arguments.
@@ -53,16 +53,18 @@ pub(crate) fn run(args: SubsumeArgs) -> Result<()> {
     if let Some(w) = mostly_errors(&records) {
         tracing::warn!("{w}");
     }
+    let root = crate::history::resolve_root(&std::env::current_dir().unwrap_or_default());
+    let changed = crate::runner::kill_sets::changed_tests(&kill_sets, &root);
+    if let Some(w) = stale_tests(&changed.unwrap_or_default()) {
+        tracing::warn!("{w}");
+    }
     if tests {
         return run_tests(&records, coverage.as_deref(), format);
     }
     let hashes = subsume::file_hashes(&records);
     let store = DominatorStore::new(subsume::analyze(&records), &kill_sets, hashes);
 
-    let output = output.unwrap_or_else(|| {
-        let root = crate::history::resolve_root(&std::env::current_dir().unwrap_or_default());
-        subsume::default_dominators_path(&root)
-    });
+    let output = output.unwrap_or_else(|| subsume::default_dominators_path(&root));
     store.save(&output)?;
 
     match format {
@@ -85,11 +87,18 @@ fn run_tests(
     coverage: Option<&std::path::Path>,
     format: Format,
 ) -> Result<()> {
-    let lines = match coverage {
-        Some(db) => per_test::coverage_lines(db, records)?,
-        None => Vec::new(),
+    let cov = match coverage {
+        Some(db) => per_test::read_coverage(db, records)?,
+        None => per_test::Coverage::default(),
     };
-    let rows = per_test::per_test(records, &lines);
+    let rows = per_test::per_test(records, &cov);
+    let broad = coverage.map(|_| per_test::broad_unresolved(&cov, rows.len()));
+    if let Some(note) = unresolved_note(records, broad) {
+        tracing::warn!("{note}");
+    }
+    if let Some(note) = uncredited_note(cov.uncredited) {
+        tracing::warn!("{note}");
+    }
     match format {
         Format::Json => println!("{}", serde_json::to_string_pretty(&rows)?),
         Format::Human => {
@@ -132,6 +141,30 @@ fn mostly_errors(records: &[subsume::Record]) -> Option<String> {
     })
 }
 
+/// A warning when test files changed after the recording: their kills, and
+/// every verdict resting on them, may no longer hold.
+fn stale_tests(changed: &[String]) -> Option<String> {
+    changed.first().map(|first| {
+        format!(
+            "test files edited or deleted since this recording: {} (e.g. {first}); \
+             re-record before acting on it",
+            changed.len()
+        )
+    })
+}
+
+/// A warning for covered lines no test is credited with: the cover can't keep
+/// a test for them.
+fn uncredited_note(lines: usize) -> Option<String> {
+    (lines > 0).then(|| {
+        format!(
+            "{lines} lines inside functions ran with no test credited (in a child process or \
+             at import), so dropping tests may lose them; `fermut coverage --full --subprocess` \
+             credits child processes to their test"
+        )
+    })
+}
+
 /// Split `file::func[case]` into `(file::func, [case])`; `None` when not
 /// parametrized.
 fn split_case(test: &str) -> Option<(&str, &str)> {
@@ -139,10 +172,14 @@ fn split_case(test: &str) -> Option<(&str, &str)> {
     test.ends_with(']').then(|| test.split_at(open))
 }
 
-/// Report lines for the tests outside the cover. Parametrized cases are
-/// grouped under their function: pytest's `argname<index>` ids renumber once
-/// an earlier case is deleted, so a function's cases must go in one pass.
-fn droppable_lines(rows: &[per_test::TestRow]) -> Vec<String> {
+/// Report lines for `listed`, some of `rows`. Parametrized cases are grouped
+/// under their function: pytest's `argname<index>` ids renumber once an
+/// earlier case is deleted, so a function's cases must go in one pass.
+fn test_lines(
+    rows: &[per_test::TestRow],
+    listed: impl Fn(&per_test::TestRow) -> bool,
+    noun: &str,
+) -> Vec<String> {
     let line = |name: &str, r: &per_test::TestRow| match r.verdict {
         Verdict::NoKills => format!("no kills   {name}"),
         _ => format!("redundant  {name} ({} kills, all shared)", r.kills),
@@ -153,7 +190,7 @@ fn droppable_lines(rows: &[per_test::TestRow]) -> Vec<String> {
     }
     let mut out = Vec::new();
     let mut groups: BTreeMap<&str, Vec<String>> = BTreeMap::new();
-    for r in rows.iter().filter(|r| !r.keep) {
+    for r in rows.iter().filter(|r| listed(r)) {
         match split_case(&r.test) {
             Some((func, case)) => groups.entry(func).or_default().push(line(case, r)),
             None => out.push(format!("  {}", line(&r.test, r))),
@@ -161,20 +198,85 @@ fn droppable_lines(rows: &[per_test::TestRow]) -> Vec<String> {
     }
     for (func, lines) in &groups {
         out.push(format!(
-            "  {func}: {}/{} cases can go",
+            "  {func}: {}/{} cases {noun}",
             lines.len(),
             cases[func]
         ));
         out.extend(lines.iter().map(|l| format!("    {l}")));
     }
-    if !groups.is_empty() {
+    out
+}
+
+/// The tests that can go, then the ones that only look like it, by reason.
+fn report_lines(rows: &[per_test::TestRow], with_coverage: bool) -> Vec<String> {
+    let guarded = if with_coverage {
+        "recorded kill or covered line"
+    } else {
+        "recorded kill"
+    };
+    let mut out = vec![format!(
+        "droppable: {} tests can go together without losing a {guarded}",
+        rows.iter().filter(|r| !r.keep).count()
+    )];
+    let droppable = test_lines(rows, |r| !r.keep, "can go");
+    let grouped = droppable.iter().any(|l| l.ends_with("cases can go"));
+    out.extend(droppable);
+    if grouped {
         out.push(
             "  (delete each function's cases in one pass: index-based ids like `kind2` \
              renumber after the first deletion)"
                 .to_string(),
         );
     }
+    let unproven = rows.iter().filter(|r| r.unproven.is_some()).count();
+    if unproven > 0 {
+        out.push(format!(
+            "unproven: {unproven} more tests look droppable, but this recording can't tell; keep them"
+        ));
+    }
+    for (why, text) in [
+        (
+            Unproven::NotRun,
+            "never ran (skipped, or setup failed): fix that and re-record",
+        ),
+        (
+            Unproven::NoOwnKills,
+            "no kill of its own: a weak test, or one checking what no mutant changes",
+        ),
+        (
+            Unproven::UnresolvedMutants,
+            "runs a line whose mutant errored or timed out: it may be the only one to catch it",
+        ),
+    ] {
+        let lines = test_lines(rows, |r| r.unproven == Some(why), "unproven");
+        if !lines.is_empty() {
+            out.push(format!("  {text}:"));
+            out.extend(lines.iter().map(|l| format!("  {l}")));
+        }
+    }
     out
+}
+
+/// What errored and timed-out mutants leave unsaid even after the per-test
+/// marks: all of them without `.coverage`, else those most tests reach.
+fn unresolved_note(records: &[subsume::Record], cov: Option<usize>) -> Option<String> {
+    match cov {
+        None => {
+            let n = count(records, "error") + count(records, "timed_out");
+            (n > 0).then(|| {
+                format!(
+                    "{n} mutants errored or timed out; pass --coverage to hold back the tests \
+                     that reach them"
+                )
+            })
+        }
+        Some(n) => (n > 0).then(|| {
+            format!(
+                "{n} errored or timed-out mutants sit on lines most tests run, so no test is \
+                 held back for them (is the test runner itself being measured?)"
+            )
+        }),
+    }
 }
 
 fn print_tests_human(rows: &[per_test::TestRow], with_coverage: bool) {
@@ -186,32 +288,8 @@ fn print_tests_human(rows: &[per_test::TestRow], with_coverage: bool) {
         n(Verdict::Redundant),
         n(Verdict::NoKills)
     );
-    let kept = rows.iter().filter(|r| r.keep).count();
-    println!(
-        "cover: keep {kept} to keep every kill{}; the other {} can go together:",
-        if with_coverage {
-            " and covered line"
-        } else {
-            ""
-        },
-        rows.len() - kept
-    );
-    for line in droppable_lines(rows) {
+    for line in report_lines(rows, with_coverage) {
         println!("{line}");
-    }
-    let kept_redundant = rows
-        .iter()
-        .filter(|r| r.keep && r.verdict == Verdict::Redundant)
-        .count();
-    if kept_redundant > 0 {
-        println!(
-            "  ({kept_redundant} redundant tests kept: dropping them too would lose {})",
-            if with_coverage {
-                "kills or lines"
-            } else {
-                "kills"
-            }
-        );
     }
     if with_coverage {
         println!("covered line = a line in this .coverage: code it doesn't measure isn't guarded");
@@ -220,7 +298,7 @@ fn print_tests_human(rows: &[per_test::TestRow], with_coverage: bool) {
             "(pass --coverage .coverage to list tests that kill nothing and keep line coverage)"
         );
     }
-    println!("redundant for mutation, not proof a test can go: re-record after tests change");
+    println!("droppable for mutation only: re-run with the tests deselected before deleting");
 }
 
 fn print_human(s: &Stats, output: &std::path::Path) {
@@ -262,6 +340,7 @@ mod tests {
                 mutant_id: "a.py@1:x:a->b".into(),
                 status: s.to_string(),
                 kill_set: Vec::new(),
+                line: 0,
             })
             .collect()
     }
@@ -278,34 +357,71 @@ mod tests {
     }
 
     #[test]
-    fn droppable_lines_group_parametrized_cases_per_function() {
-        let row = |test: &str, verdict, keep| per_test::TestRow {
+    fn report_separates_droppable_from_unproven() {
+        let row = |test: &str, verdict, keep, unproven| per_test::TestRow {
             test: test.into(),
             kills: if verdict == Verdict::NoKills { 0 } else { 2 },
             sole_kills: 0,
             verdict,
             keep,
+            unproven,
         };
+        let why = Some(Unproven::UnresolvedMutants);
         let rows = [
-            row("t.py::test_plain", Verdict::NoKills, false),
-            row("t.py::test_p[kind2]", Verdict::NoKills, false),
-            row("t.py::test_p[kind0]", Verdict::Redundant, false),
-            row("t.py::test_p[kind1]", Verdict::SoleKiller, true),
-            row("t.py::test_q[a-b]", Verdict::SoleKiller, true),
+            row(
+                "t.py::test_idle",
+                Verdict::NoKills,
+                true,
+                Some(Unproven::NoOwnKills),
+            ),
+            row("t.py::test_plain", Verdict::Redundant, false, None),
+            row("t.py::test_p[kind0]", Verdict::Redundant, false, None),
+            row("t.py::test_p[kind2]", Verdict::Redundant, true, why),
+            row("t.py::test_p[kind1]", Verdict::SoleKiller, true, None),
         ];
         assert_eq!(
-            droppable_lines(&rows),
+            report_lines(&rows, true),
             [
-                "  no kills   t.py::test_plain",
-                "  t.py::test_p: 2/3 cases can go",
-                "    no kills   [kind2]",
+                "droppable: 2 tests can go together without losing a recorded kill or covered line",
+                "  redundant  t.py::test_plain (2 kills, all shared)",
+                "  t.py::test_p: 1/3 cases can go",
                 "    redundant  [kind0] (2 kills, all shared)",
                 "  (delete each function's cases in one pass: index-based ids like `kind2` \
                  renumber after the first deletion)",
+                "unproven: 2 more tests look droppable, but this recording can't tell; keep them",
+                "  no kill of its own: a weak test, or one checking what no mutant changes:",
+                "    no kills   t.py::test_idle",
+                "  runs a line whose mutant errored or timed out: it may be the only one to \
+                 catch it:",
+                "    t.py::test_p: 1/3 cases unproven",
+                "      redundant  [kind2] (2 kills, all shared)",
             ]
+        );
+        assert_eq!(
+            report_lines(&rows[4..], false),
+            ["droppable: 0 tests can go together without losing a recorded kill"]
         );
         assert_eq!(split_case("t.py::f[x[1]]"), Some(("t.py::f", "[x[1]]")));
         assert_eq!(split_case("t.py::f"), None);
+    }
+
+    #[test]
+    fn stale_and_uncredited_warn_only_when_there_is_something() {
+        assert_eq!(stale_tests(&[]), None);
+        let w = stale_tests(&["tests/a.py".to_string(), "tests/b.py".to_string()]).unwrap();
+        assert!(w.contains("recording: 2 (e.g. tests/a.py)"), "{w}");
+        assert_eq!(uncredited_note(0), None);
+        assert!(uncredited_note(3).unwrap().starts_with("3 lines"));
+    }
+
+    #[test]
+    fn unresolved_note_only_when_something_is_unsaid() {
+        let r = recs(&["killed", "error", "timed_out"]);
+        let note = unresolved_note(&r, None).unwrap();
+        assert!(note.starts_with("2 mutants errored or timed out; pass --coverage"));
+        assert_eq!(unresolved_note(&r, Some(0)), None);
+        assert!(unresolved_note(&r, Some(1)).unwrap().starts_with("1 "));
+        assert_eq!(unresolved_note(&recs(&["killed"]), None), None);
     }
 
     #[test]

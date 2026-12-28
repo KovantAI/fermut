@@ -48,7 +48,10 @@ What that buys:
   tests.
 
 Kill-sets describe the suite as it was recorded. Re-record after the tests
-change.
+change. The recording run writes the test files' hashes to
+`<kill-sets>.tests.json`; `subsume` warns when a recorded test file has since
+been edited or deleted. Keep the two files together (CI artifacts included):
+without the hashes there is no warning.
 
 ## What it computes
 
@@ -103,11 +106,13 @@ fermut subsume kill-sets.jsonl --tests --coverage .coverage
 ```text
 kill-sets: 9 mutants (6 killed, 2 survived, 0 errored, 1 timed out)
 tests: 5 (2 sole killers, 2 redundant, 1 no kills)
-cover: keep 3 to keep every kill and covered line; the other 2 can go together:
-  no kills   tests/test_calc.py::test_label_smoke
+droppable: 1 tests can go together without losing a recorded kill or covered line
   redundant  tests/test_calc.py::test_add_again (2 kills, all shared)
-  (1 redundant tests kept: dropping them too would lose kills or lines)
+unproven: 1 more tests look droppable, but this recording can't tell; keep them
+  no kill of its own: a weak test, or one checking what no mutant changes:
+    no kills   tests/test_calc.py::test_label_smoke
 covered line = a line in this .coverage: code it doesn't measure isn't guarded
+droppable for mutation only: re-run with the tests deselected before deleting
 ```
 
 - **sole killer**: kills at least one mutant no other test kills.
@@ -119,7 +124,7 @@ covered line = a line in this .coverage: code it doesn't measure isn't guarded
 
 Because verdicts are one test at a time, the report also computes a
 **cover**: a small set of tests that still kills every attributed mutant.
-Every test outside it can go *together*. If m1 is killed by `{a, b}` and m2
+Tests outside it can go *together*, unless they are [unproven](#unproven-tests). If m1 is killed by `{a, b}` and m2
 by `{b, c}`, all three are redundant, but the cover keeps only `b`. It is a
 greedy set cover over the dominator kill-sets (covering a dominator covers
 every mutant it subsumes): close to the smallest, not guaranteed minimal, and
@@ -141,10 +146,36 @@ Lines only import time runs are left out: no test owns them. Without
 match whether either is absolute or relative; if no recorded file matches,
 fermut warns that it can't list tests that kill nothing.
 
-Errored mutants carry no kill-set. When more than half the records errored,
-fermut warns: the verdicts rest on the few kills left, and code only errored
-mutants touched no longer counts toward **no kills**. Fix the errors and
-re-record.
+### Unproven tests
+
+A test outside the cover is **droppable** only if the recording says something
+about it. Otherwise it is listed as **unproven** and kept, for one of these
+reasons (JSON `unproven` value in brackets):
+
+- **It never ran** (`not-run`): `.coverage` has its setup or teardown but no
+  run phase, because it was skipped or its setup failed. It also doesn't count
+  as covering for other tests. A test that skips inside its own body still has
+  a run phase, so it isn't caught here.
+- **It has no kill of its own** (`no-own-kills`): it kills nothing, or only
+  mutants that more than half the suite kills (in suites of 20 tests or more).
+  It may be weak, or it may check what no mutant changes, such as docs or a
+  file in another language.
+- **It runs a line whose mutant errored or timed out** (`unresolved-mutants`):
+  that mutant has no kill-set, and this test may be the only one to catch it.
+  Needs `--coverage`.
+
+An errored mutant on a line that more than half the suite runs holds no test
+back, or it would hold back all of them; fermut warns with the count. That
+mostly happens when the test runner itself is in the measured source: record
+`.coverage` with a different runner.
+
+Lines a test runs in a child process are credited to no test, so the cover
+can't keep one for them. fermut warns with the count of such lines inside
+functions; `fermut coverage --full --subprocess` credits them. Lines run only
+while importing count too, and stay uncredited.
+
+When more than half the records errored, fermut also warns that the verdicts
+rest on the few kills left. Fix the errors and re-record.
 
 Parametrized cases outside the cover are grouped under their test function
 (`tests/t.py::test_parse: 3/7 cases can go`, counted over the cases the
@@ -153,8 +184,9 @@ report saw). Delete a function's cases in one pass: pytest's generated ids
 the list stops matching after the first edit.
 
 `--format json` prints one object per test: `test`, `kills`, `sole_kills`,
-`verdict` (`sole-killer`, `redundant`, `no-kills`), `keep` (in the cover),
-weakest first.
+`verdict` (`sole-killer`, `redundant`, `no-kills`), `keep` (false when
+droppable) and, for a test kept only for lack of evidence, `unproven`.
+Weakest first.
 
 Before deleting, confirm: re-run `fermut run` with the dropped tests
 deselected and check the killed count holds.

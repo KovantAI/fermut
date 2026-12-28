@@ -102,7 +102,8 @@ journal into its cache.
 
 The smart-ordering history (`kill-order.json`) and flaky-test record
 (`flaky.json`) beside each input are merged beside `OUT` too: kill counts
-keep the larger per test, flaky tests their latest sighting.
+keep the larger per test, flaky tests their latest sighting. In both, a test
+not seen to kill, or flake, for 90 days is dropped.
 
 The [sharded sweep](../../guides/github-action.md#sharded-full-sweep) uses
 it to pool its shards' caches into one that every shard restores next run.

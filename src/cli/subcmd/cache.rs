@@ -811,21 +811,30 @@ mod tests {
     #[test]
     fn merge_combines_kill_order_and_flaky_beside_inputs() {
         let tmp = tempfile::tempdir().unwrap();
+        // Recent dates: old ones are dropped on load.
+        let new = crate::util::unix_now();
+        let old = new - 1000;
         let (a, b) = (tmp.path().join("a"), tmp.path().join("b"));
         std::fs::create_dir_all(&a).unwrap();
         std::fs::create_dir_all(&b).unwrap();
         std::fs::write(
             a.join("kill-order.json"),
-            r#"{"f.py":{"op":{"t1":3,"t2":1}}}"#,
+            format!(r#"{{"f.py":{{"op":{{"t1":[3,{old}],"t2":[1,{old}]}}}}}}"#),
         )
         .unwrap();
         std::fs::write(
             b.join("kill-order.json"),
-            r#"{"f.py":{"op":{"t1":2,"t3":5}},"g.py":{"op":{"t4":1}}}"#,
+            format!(
+                r#"{{"f.py":{{"op":{{"t1":[2,{new}],"t3":[5,{new}]}}}},"g.py":{{"op":{{"t4":[1,{new}]}}}}}}"#
+            ),
         )
         .unwrap();
-        std::fs::write(a.join("flaky.json"), r#"{"t1":10,"t2":30}"#).unwrap();
-        std::fs::write(b.join("flaky.json"), r#"{"t1":20}"#).unwrap();
+        std::fs::write(
+            a.join("flaky.json"),
+            format!(r#"{{"t1":{old},"t2":{new}}}"#),
+        )
+        .unwrap();
+        std::fs::write(b.join("flaky.json"), format!(r#"{{"t1":{new}}}"#)).unwrap();
 
         let out = tmp.path().join("out");
         let inputs = [a.join("cache.json"), b.join("cache.json")];
@@ -835,12 +844,15 @@ mod tests {
                 .unwrap();
         assert_eq!(
             ko,
-            serde_json::json!({"f.py":{"op":{"t1":3,"t2":1,"t3":5}},"g.py":{"op":{"t4":1}}})
+            serde_json::json!({
+                "f.py": {"op": {"t1": [3, new], "t2": [1, old], "t3": [5, new]}},
+                "g.py": {"op": {"t4": [1, new]}},
+            })
         );
         let flaky: serde_json::Value =
             serde_json::from_str(&std::fs::read_to_string(out.join("flaky.json")).unwrap())
                 .unwrap();
-        assert_eq!(flaky, serde_json::json!({"t1":20,"t2":30}));
+        assert_eq!(flaky, serde_json::json!({"t1":new,"t2":new}));
 
         let bare = tmp.path().join("bare");
         merge_sidecars(

@@ -17,7 +17,7 @@ Precedence is the standard **CLI flag > env var > config file > built-in default
 | `FERMUT_NO_CONFIG`         | When truthy (`1` / `true` / `yes` / `on`), skip `fermut.toml` / `pyproject.toml` discovery entirely and run on built-in defaults plus CLI flags only. Opt-out switch for hosts that audit before trusting a discovered config. |
 | `FERMUT_BASELINE_SECS`     | Default for `--baseline-secs`. `pytest --fermut` sets it to a whole-suite session's duration. See [Timeout budgets](cli/run.md#timeout-budgets). |
 | `FERMUT_BIN`               | Read by the [pytest plugin](../guides/pytest-plugin.md): the `fermut` binary to call. Defaults to the one installed beside the plugin, then `PATH`. |
-| `FERMUT_CACHE_KEY`         | Secret that namespaces **and** HMAC-signs the result cache. Set it (e.g. in CI) to segment or bust the cache by an external key. Setting it empty disables signing (warns); keys shorter than 16 bytes warn but still apply. |
+| `FERMUT_CACHE_KEY`         | Secret that namespaces **and** HMAC-signs the result cache and the ty verdict cache. Set it (e.g. in CI) to segment or bust the cache by an external key. Setting it empty disables signing (warns); keys shorter than 16 bytes warn but still apply. |
 
 ## Set by fermut for your tests
 

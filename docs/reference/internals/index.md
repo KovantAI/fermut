@@ -236,6 +236,8 @@ Invalidation:
 - `ty_version` (probed via `ty --version`) drops the cache wholesale
   on binary upgrade.
 - `CACHE_SCHEMA` constant bumps drop the cache wholesale.
+- With `FERMUT_CACHE_KEY` set, one `mac` signs the whole file; a file that
+  fails verification is dropped wholesale.
 
 Cache is loaded on construction in `filter::build_chain` and saved
 from `TyFilter::drop`. Save errors are logged and swallowed —

@@ -24,6 +24,16 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
   alerts and in IDE SARIF viewers. Paths and fingerprints match
   `--codequality`: a survivor inside a function stays the same alert when code
   above it moves.
+- With `FERMUT_CACHE_KEY` set, the ty verdict cache (`.fermut/ty-cache.json`) is
+  signed too, and ignored when it fails verification. A forged entry could skip
+  a mutant without testing it. An existing unsigned file is rebuilt once.
+
+### Changed
+- fermut forgets a flaky test (`flaky.json`) that hasn't flaked for 90 days, so
+  a fixed one stops costing re-checks, and a test's kill history
+  (`kill-order.json`) 90 days after its last kill. Existing files keep working.
+  `kill-order.json` now stores `[kills, last kill]` per test; 0.11.0 and older
+  can't read that and start their history over.
 
 ### Fixed
 - The PR gate action, and `sweep` without `shard`, save their verdict cache on

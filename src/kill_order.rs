@@ -12,6 +12,7 @@
 //! relative to the run's `source_root`, robust to line shifts so a normal edit
 //! doesn't discard the history. Value is a per-node-id kill count;
 //! ordering is count-descending, ties keeping the caller's (coverage) order.
+//! A count whose last kill is older than [`TEST_MEMORY_SECS`] is dropped on load.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -19,17 +20,51 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
+use crate::util::{unix_now, TEST_MEMORY_SECS};
+
 /// Default kill-order sidecar location, beside the cache/history under
 /// `<artifact_root>/.fermut/`. Overridable via `kill_order_path` in config.
 pub fn default_kill_order_path(artifact_root: &Path) -> PathBuf {
     artifact_root.join(".fermut").join("kill-order.json")
 }
 
-/// `{ file : { operator : { test_nodeid : kill_count } } }`. Serialized
+/// Kills by one test, and when the last one was (Unix seconds). In JSON
+/// `[kills, last]`; a bare `kills`, from before the date, counts as just seen.
+#[derive(Debug, Default, Clone, Copy, Serialize, Deserialize)]
+#[serde(from = "TallyIn", into = "(u64, u64)")]
+struct Tally {
+    kills: u64,
+    last: u64,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum TallyIn {
+    Dated(u64, u64),
+    Undated(u64),
+}
+
+impl From<TallyIn> for Tally {
+    fn from(t: TallyIn) -> Self {
+        let (kills, last) = match t {
+            TallyIn::Dated(kills, last) => (kills, last),
+            TallyIn::Undated(kills) => (kills, unix_now()),
+        };
+        Self { kills, last }
+    }
+}
+
+impl From<Tally> for (u64, u64) {
+    fn from(t: Tally) -> Self {
+        (t.kills, t.last)
+    }
+}
+
+/// `{ file : { operator : { test_nodeid : [kills, last] } } }`. Serialized
 /// transparently, so the JSON is the bare nested map.
 #[derive(Debug, Default, Serialize, Deserialize)]
 #[serde(transparent)]
-pub struct KillOrder(HashMap<String, HashMap<String, HashMap<String, u64>>>);
+pub struct KillOrder(HashMap<String, HashMap<String, HashMap<String, Tally>>>);
 
 /// One learned kill: test `nodeid` killed a `operator` mutant in `file`.
 /// Accumulated in a shared sink during a run, folded into the on-disk
@@ -46,10 +81,23 @@ impl KillOrder {
     /// empty store — the history is advisory, so a bad file must never fail a
     /// run, only forfeit ordering until the next save rewrites it.
     pub fn load(path: &Path) -> Self {
-        std::fs::read_to_string(path)
+        let mut ko: Self = std::fs::read_to_string(path)
             .ok()
             .and_then(|raw| serde_json::from_str(&raw).ok())
-            .unwrap_or_default()
+            .unwrap_or_default();
+        ko.forget_before(unix_now().saturating_sub(TEST_MEMORY_SECS));
+        ko
+    }
+
+    /// Drop counts whose last kill is before `cutoff`, and maps left empty.
+    fn forget_before(&mut self, cutoff: u64) {
+        self.0.retain(|_, ops| {
+            ops.retain(|_, tests| {
+                tests.retain(|_, t| t.last >= cutoff);
+                !tests.is_empty()
+            });
+            !ops.is_empty()
+        });
     }
 
     pub fn save(&self, path: &Path) -> Result<()> {
@@ -57,16 +105,17 @@ impl KillOrder {
         crate::util::file::atomic_write(path, raw)
     }
 
-    /// Fold in another store, keeping the larger count per test. Shards start
+    /// Fold in another store, keeping the larger count and later date per test. Shards start
     /// from the same history, so summing would count it once per shard.
     pub fn absorb(&mut self, other: KillOrder) {
         for (file, ops) in other.0 {
             let mine = self.0.entry(file).or_default();
             for (op, tests) in ops {
                 let mine = mine.entry(op).or_default();
-                for (test, n) in tests {
-                    let c = mine.entry(test).or_insert(0);
-                    *c = (*c).max(n);
+                for (test, theirs) in tests {
+                    let t = mine.entry(test).or_default();
+                    t.kills = t.kills.max(theirs.kills);
+                    t.last = t.last.max(theirs.last);
                 }
             }
         }
@@ -74,14 +123,16 @@ impl KillOrder {
 
     /// Increment the kill count for `(file, operator, nodeid)`.
     pub fn record(&mut self, file: &str, operator: &str, nodeid: &str) {
-        *self
+        let t = self
             .0
             .entry(file.to_string())
             .or_default()
             .entry(operator.to_string())
             .or_default()
             .entry(nodeid.to_string())
-            .or_insert(0) += 1;
+            .or_default();
+        t.kills += 1;
+        t.last = unix_now();
     }
 
     /// Fold a batch of records (from a run's shared sink) into the store.
@@ -99,8 +150,8 @@ impl KillOrder {
         let counts = self.0.get(file).and_then(|ops| ops.get(operator));
         let mut indexed: Vec<(usize, &String)> = ids.iter().enumerate().collect();
         indexed.sort_by(|a, b| {
-            let ca = counts.and_then(|c| c.get(a.1)).copied().unwrap_or(0);
-            let cb = counts.and_then(|c| c.get(b.1)).copied().unwrap_or(0);
+            let kills = |id| counts.and_then(|c| c.get(id)).map_or(0, |t| t.kills);
+            let (ca, cb) = (kills(a.1), kills(b.1));
             // Count descending; ties broken by original index (stable).
             cb.cmp(&ca).then_with(|| a.0.cmp(&b.0))
         });
@@ -504,6 +555,34 @@ FAILED tests/t.py::test_add - AssertionError\n";
         // Counts survived the roundtrip: t::a killed twice → sorts first.
         let out = loaded.order(&ids(&["t::z", "t::a"]), "src/f.py", "op");
         assert_eq!(out, ids(&["t::a", "t::z"]));
+    }
+
+    #[test]
+    fn load_drops_old_counts_and_dates_undated_ones_now() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("ko.json");
+        let now = unix_now();
+        let old = now - TEST_MEMORY_SECS - 60;
+        let recent = now - TEST_MEMORY_SECS + 60;
+        std::fs::write(
+            &path,
+            format!(
+                r#"{{"f":{{"op":{{"t::old":[9,{old}],"t::recent":[2,{recent}],"t::undated":3}}}},
+                    "gone":{{"op":{{"t::old":[1,{old}]}}}}}}"#
+            ),
+        )
+        .unwrap();
+        let ko = KillOrder::load(&path);
+        assert_eq!(
+            ko.order(&ids(&["t::old", "t::recent", "t::undated"]), "f", "op"),
+            ids(&["t::undated", "t::recent", "t::old"])
+        );
+        assert!(!ko.0.contains_key("gone"), "emptied maps go too");
+        assert!(ko.0["f"]["op"]["t::undated"].last >= now);
+
+        ko.save(&path).unwrap();
+        let again = KillOrder::load(&path);
+        assert_eq!(again.0["f"]["op"]["t::recent"].last, recent);
     }
 
     #[test]

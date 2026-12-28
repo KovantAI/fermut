@@ -75,7 +75,8 @@ To defend against this, set `FERMUT_CACHE_KEY` to a CI-secret value:
 
 - When set, every cache entry is signed with HMAC-SHA256 on insert and
   verified on load. Entries with a missing or mismatching MAC are
-  dropped (with a warning).
+  dropped (with a warning). The ty verdict cache (`.fermut/ty-cache.json`) is
+  signed as a whole: if it fails verification, all of it is dropped.
 - When unset, the cache behaves as it always has — no signing, no
   verification. Local-dev workflows that don't share cache between
   untrusted contributors don't need to opt in.

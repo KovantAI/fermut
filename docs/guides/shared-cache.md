@@ -192,8 +192,9 @@ reads as a kill. So:
   signatures and relies on who can write the store.
 
 - **Share only the files in the table above** through a store others can
-  write to. `ty-cache.json`, which remembers the mutants `ty` rejects, isn't
-  signed: a forged entry skips a mutant without testing it.
+  write to. `ty-cache.json`, which remembers the mutants `ty` rejects, is
+  checked only by a job that has `FERMUT_CACHE_KEY`: without the key, a forged
+  entry skips a mutant without testing it.
 
 The cache holds file paths, test node ids and hashes, not source code.
 

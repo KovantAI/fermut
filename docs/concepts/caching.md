@@ -34,7 +34,8 @@ After every successful mutant evaluation, fermut writes one entry to
     - `coverage` (default): the functions and methods the mutant's
       covering tests ran in the coverage DB, in **any** file, plus the
       import-time code (imports, module constants, decorators, class
-      fields) of every source file. Editing a function or method re-runs
+      fields) of every source file the DB measured, whichever part of
+      the project the run mutates. Editing a function or method re-runs
       only the mutants whose tests run it, wherever they sit; editing import-time code re-runs
       everything. Without coverage it acts as `file`.
     - `file`: the whole file containing the mutant. Edits to other

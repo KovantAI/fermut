@@ -15,7 +15,7 @@ fermut cache merge -o <OUTPUT> <INPUT>...
 
 | Subcommand | Effect |
 |------------|--------|
-| `stats`    | Cache size, entries by status, orphan count, and how the next run would serve each mutant: `hit`, `killer_hit`, `survivor_delta`, `miss` (with a count per cause) or `filtered`. |
+| `stats`    | Cache size, entries by status, orphan count, and how the next run would serve each mutant: `hit`, `killer_hit`, `survivor_delta`, `miss` (with a count per cause) or `filtered`. Ends with the score [so far](#score-so-far). |
 | `why`      | One line per matching mutant: its lookup, the stored entry's status, and the cause. `<SELECTOR>` is a key, id, glob or substring, as in `run --mutant`. |
 | `merge`    | Combine cache files, say one per CI shard, into `<OUTPUT>`. Takes no run flags. See [Merging caches](#merging-caches). |
 | `prune`    | Drop orphan entries: keys no current mutant has because their file was deleted, or the file no longer yields that mutant. Entries for files this run doesn't mutate (other packages, `exclude`d) are kept. `--dry-run` only lists them. |
@@ -38,6 +38,30 @@ $ fermut cache why boundary-shift
 pkg/__init__.py::lt@27:boundary-shift:<-><=
   survivor_delta (cached survived): re-runs 1 of 2 covering tests: tests/test_m.py::test_lt
 ```
+
+## Score so far
+
+A project too big for one run can be mutated a folder at a time
+(`fermut run src/billing`, later `fermut run src/auth`). The verdicts add up
+in the cache, and `fermut cache stats` on the whole source root scores them
+together:
+
+```console
+$ fermut cache stats src
+...
+so far: score 76.0% over 25 of 25 mutants (killed 19, survived 6, timed_out 0, equivalent 0); 0 pending
+```
+
+Only verdicts that still hold count (`hit` and `killer_hit`), with the
+[mutant ledger](ledger.md) applied. The rest are `pending`: never run, or
+stale since an edit. Read the score together with that count. An edit to
+import-time code makes every verdict pending. `--format json` has the same
+numbers under `verdicts`; its `mutation_score` is `null` when nothing is
+scored.
+
+Build the coverage database over the whole source root first (`fermut
+coverage`). A run outside the tree the database measured rebuilds it over the
+nearest directory containing both, which makes earlier verdicts pending once.
 
 ## Merging caches
 

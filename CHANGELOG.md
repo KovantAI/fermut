@@ -8,7 +8,22 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
 
 ## [Unreleased]
 
+### Added
+- `fermut cache stats` ends with the score over every cached verdict that still
+  holds, and how many mutants are pending, so runs on one folder at a time add
+  up to a project-wide result. Under `verdicts` in `--format json`.
+
 ### Fixed
+- Runs on different parts of a project now share cached verdicts. If any source
+  file was never credited to a test, a run on `src/billing` and one on `src`
+  keyed the same mutants differently and re-ran all of them. A run on one folder
+  also missed edits to such a file outside it, for example one that only a
+  `conftest.py` imports, and could serve a stale verdict. Projects with such
+  files outside what they mutate (`exclude`d ones, say) re-run their cached
+  mutants once.
+- A run outside the tree `.coverage` was measured over rebuilds it over the
+  nearest directory containing both, instead of over the new path alone.
+  Alternating between two folders rebuilt it, and re-ran every mutant, each time.
 - `config_hash` now covers `unittest_pattern`, `unittest_top_level` and
   `unittest_cwd`. Runs that discovered different tests could share a hash, so
   `fermut trend` compared their scores. Projects that set one of them start a

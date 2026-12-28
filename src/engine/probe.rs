@@ -22,6 +22,7 @@ use crate::cov_identity::CovIdentity;
 use crate::filter;
 use crate::history::compute_scope_prefix;
 use crate::mutator::{self, Mutant};
+use crate::report::{Counts, MutantOutcome};
 use crate::test_tree::TestTree;
 
 /// How the next run would serve a mutant.
@@ -79,6 +80,10 @@ pub struct CacheProbe {
     /// mutated but no longer yields that mutant. Entries for files outside
     /// this run (other packages, `exclude`d) are never orphans.
     pub orphans: Vec<String>,
+    /// Tally of the verdicts still valid as they are ([`Lookup::Hit`],
+    /// [`Lookup::KillerHit`]), the mutant ledger applied: what every run so
+    /// far adds up to.
+    pub verdicts: Counts,
 }
 
 /// Probe the cache at `cfg.sidecars.cache_path` against the mutants `cfg` generates.
@@ -126,7 +131,7 @@ pub fn probe(cfg: &Config, select: Option<&Selection>) -> Result<CacheProbe> {
         .map(|m| m.id.clone())
         .collect();
 
-    let probes = mutants
+    let probes: Vec<Probe> = mutants
         .iter()
         .map(|m| {
             if admitted.contains(&m.id) {
@@ -143,10 +148,18 @@ pub fn probe(cfg: &Config, select: Option<&Selection>) -> Result<CacheProbe> {
             }
         })
         .collect();
+    let mut valid: Vec<MutantOutcome> = mutants
+        .iter()
+        .zip(&probes)
+        .filter(|(_, p)| matches!(p.lookup, Lookup::Hit | Lookup::KillerHit))
+        .filter_map(|(m, p)| Some(cache.get(&p.key)?.outcome.clone().rebind(m.clone())))
+        .collect();
+    crate::ledger::apply(&cfg.sidecars.ledger_path, &files.root, &mut valid, false)?;
     Ok(CacheProbe {
         cache,
         probes,
         orphans,
+        verdicts: Counts::of(&valid),
     })
 }
 
@@ -312,7 +325,6 @@ fn list(tests: &[String]) -> String {
 mod tests {
     use super::*;
     use crate::config::SidecarConfig;
-    use crate::report::MutantOutcome;
 
     #[test]
     fn orphans_are_dead_keys_in_mutated_or_deleted_files_only() {
@@ -580,6 +592,8 @@ mod tests {
         cache.save(&cfg.sidecars.cache_path).unwrap();
 
         let p = probe(&cfg, None).unwrap();
+        // Only the hit and the killer hit still hold; a delta has tests to re-run.
+        assert_eq!((p.verdicts.killed, p.verdicts.total()), (2, 2));
         assert_eq!(p.cache.len(), 10);
         assert_eq!(p.orphans, [gone]);
         let got: HashMap<&str, (Lookup, &str, Option<&str>)> = p

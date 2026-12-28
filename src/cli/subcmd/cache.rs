@@ -227,6 +227,8 @@ fn stats(cache_path: &Path, p: &CacheProbe, format: Format, out: &mut impl Write
     }
     let looked_up = p.probes.len() - by_lookup.get(&Lookup::Filtered).copied().unwrap_or(0);
     let served = looked_up - by_lookup.get(&Lookup::Miss).copied().unwrap_or(0);
+    // What earlier runs, each perhaps on part of the project, add up to.
+    let valid = p.verdicts.total();
     let size = file_size(cache_path);
     let journal = file_size(&crate::cache::journal_path(cache_path));
     if let Format::Json = format {
@@ -241,6 +243,16 @@ fn stats(cache_path: &Path, p: &CacheProbe, format: Format, out: &mut impl Write
             "mutants": p.probes.len(),
             "by_lookup": by_lookup,
             "miss_causes": misses,
+            "verdicts": {
+                "valid": valid,
+                "pending": looked_up - valid,
+                "killed": p.verdicts.killed,
+                "survived": p.verdicts.survived,
+                "timed_out": p.verdicts.timed_out,
+                "equivalent": p.verdicts.equivalent,
+                "scored": p.verdicts.scored(),
+                "mutation_score": p.verdicts.mutation_score_opt().map(crate::report::round1),
+            },
         });
         writeln!(out, "{}", serde_json::to_string_pretty(&v)?)?;
         return Ok(());
@@ -293,6 +305,17 @@ fn stats(cache_path: &Path, p: &CacheProbe, format: Format, out: &mut impl Write
             counts(&misses, |c| c.to_string())
         )?;
     }
+    writeln!(
+        out,
+        "so far: score {} over {valid} of {looked_up} mutants (killed {}, survived {}, \
+         timed_out {}, equivalent {}); {} pending",
+        p.verdicts.score_label(),
+        p.verdicts.killed,
+        p.verdicts.survived,
+        p.verdicts.timed_out,
+        p.verdicts.equivalent,
+        looked_up - valid
+    )?;
     Ok(())
 }
 
@@ -341,6 +364,7 @@ mod tests {
     use crate::cache::Cache;
     use crate::cli::{Cli, Cmd};
     use crate::mutator::{self, Mutant};
+    use crate::outcome::Counts;
     use crate::report::MutantOutcome;
 
     fn args(argv: &[&str]) -> CacheArgs {
@@ -379,6 +403,11 @@ mod tests {
                 pr(Lookup::Filtered, "filtered"),
             ],
             orphans: vec!["gone.py::f".into()],
+            verdicts: Counts {
+                killed: 2,
+                survived: 1,
+                ..Counts::default()
+            },
         }
     }
 
@@ -438,6 +467,9 @@ mod tests {
             serde_json::json!({"hit": 3, "miss": 2, "filtered": 1})
         );
         assert_eq!(v["miss_causes"], serde_json::json!({"no_entry": 2}));
+        assert_eq!(v["verdicts"]["valid"], 3);
+        assert_eq!(v["verdicts"]["pending"], 2);
+        assert_eq!(v["verdicts"]["mutation_score"], 66.7);
 
         let human = text(|o| stats(&path, &p, Format::Human, o));
         assert_eq!(
@@ -448,7 +480,9 @@ mod tests {
                  orphans: 1 (`fermut cache prune` drops them)\n\
                  next run: 5 mutants looked up, 3 served from cache (60.0%)\n  \
                  hit 3, miss 2, filtered 1\n  \
-                 misses by cause: no_entry 2 (`fermut cache why <key>` for one)\n",
+                 misses by cause: no_entry 2 (`fermut cache why <key>` for one)\n\
+                 so far: score 66.7% over 3 of 5 mutants (killed 2, survived 1, \
+                 timed_out 0, equivalent 0); 2 pending\n",
                 path.display()
             )
         );
@@ -466,6 +500,7 @@ mod tests {
             cache: Cache::load_with_key(&path, Some(b"b".to_vec())),
             probes: vec![],
             orphans: vec![],
+            verdicts: Counts::default(),
         };
         let human = text(|o| stats(&path, &p, Format::Human, o));
         assert!(!human.contains("by status"), "{human}");

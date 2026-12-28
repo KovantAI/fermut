@@ -146,6 +146,7 @@ impl CoverageContexts {
             .unwrap_or_else(|_| project_root.to_path_buf());
 
         let mut map: HashMap<PathBuf, HashMap<u32, Vec<String>>> = HashMap::new();
+        let mut uncredited = Vec::new();
         let mut any_contexts = false;
         let mut rebase_cache: HashMap<String, Option<String>> = HashMap::new();
         let mut dropped_outside = 0usize;
@@ -174,6 +175,8 @@ impl CoverageContexts {
             if !per_line.is_empty() {
                 widen_import_time(&mut per_line);
                 map.insert(p, per_line);
+            } else if p.is_file() {
+                uncredited.push(p);
             }
         }
 
@@ -225,7 +228,7 @@ impl CoverageContexts {
             );
         }
 
-        Ok(Arc::new(Self::from_map(map, canonical_project)))
+        Ok(Arc::new(Self::from_map(map, uncredited, canonical_project)))
     }
 
     /// Index a built `file → line → node ids` map: computes the per-test
@@ -234,6 +237,7 @@ impl CoverageContexts {
     /// own (narrowed) breadth.
     pub(super) fn from_map(
         map: HashMap<PathBuf, HashMap<u32, Vec<String>>>,
+        uncredited: Vec<PathBuf>,
         node_root: PathBuf,
     ) -> Self {
         // Per-test breadth: count the `(file, line)` cells each node id covers,
@@ -254,6 +258,7 @@ impl CoverageContexts {
 
         Self {
             map,
+            uncredited,
             canonical_cache: RwLock::new(HashMap::new()),
             test_breadth,
             file_test_breadth,

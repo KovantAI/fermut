@@ -93,7 +93,7 @@ when navigating an unfamiliar area.
      in TABLE` loop in `visitor.rs` picks it up.
    - **Bespoke**: add a new arm to `visit_stmt` or `visit_expr` and call
      `self.push(Operator::Yours, range, "replacement")`.
-6. Add a test in `src/mutator/visitor.rs::operator_emission_tests` proving
+6. Add a test in `operator_emission_tests` (`src/mutator/visitor/tests.rs`) proving
    the new operator fires on a representative Python snippet.
 7. Add a row to `docs/reference/operators/stable.md` (or `experimental.md` /
    `parity.md`) and bump the operator counts; the

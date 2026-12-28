@@ -1,0 +1,527 @@
+use super::*;
+
+mod chain_order_tests {
+    //! `build_chain` must emit filters cheap-to-expensive. The order is the
+    //! whole point of the filter chain — running `ty` (slow, spawns a
+    //! subprocess per mutant) before `shard` (a constant-time hash modulo)
+    //! would scale terribly. These tests freeze that invariant so a
+    //! refactor or accidental insertion can't silently reorder.
+    //!
+    //! Filters that need a binary on PATH (`ruff`, `ty`) or a git repo
+    //! (`diff-only`, `since`) aren't easy to construct in a unit test, so
+    //! we cover the subset that builds without system deps and separately
+    //! assert that the canonical order itself is correctly documented.
+
+    use std::sync::Arc;
+
+    use super::{build_chain, CANONICAL_ORDER};
+    use crate::config::{
+        CacheScope, Config, CoverageConfig, ExecConfig, IsolationMode, RunnerKind, SidecarConfig,
+    };
+    use crate::filter::coverage::CoverageContexts;
+    use crate::mutator::Operator;
+    use std::collections::HashSet;
+    use std::path::PathBuf;
+
+    fn empty_config() -> Config {
+        Config {
+            source_root: PathBuf::from("."),
+            tests: None,
+            jobs: None,
+            exec: ExecConfig {
+                timeout_secs: 30,
+                timeout_explicit: false,
+                schemata: false,
+                runner: RunnerKind::Pytest,
+                python: None,
+                isolation: IsolationMode::Auto,
+                verify_baseline: false,
+                private_home: true,
+                keep_output: false,
+                baseline_timeout_secs: 300,
+                max_time_secs: None,
+                timeout_factor: None,
+                baseline_secs: None,
+                max_memory: crate::config::MemoryCap::Auto,
+            },
+            ty_filter: false,
+            ruff_filter: false,
+            tce: false,
+            experimental: false,
+            mutate_migrations: false,
+            parity: false,
+            ops_allow: None,
+            ops_deny: HashSet::new(),
+            overrides: Default::default(),
+            diff_base: None,
+            since: None,
+            coverage: CoverageConfig {
+                path: None,
+                contexts: None,
+                unselected: None,
+                note: None,
+            },
+            hypothesis_seed: None,
+            pytest_args: Vec::new(),
+            sidecars: SidecarConfig {
+                cache: false,
+                cache_audit_rate: 0.0,
+                cache_path: PathBuf::from(".fermut/cache.json"),
+                kill_order_path: PathBuf::from(".fermut/kill-order.json"),
+                dominators_path: PathBuf::from(".fermut/dominators.json"),
+                ledger_path: PathBuf::from(".fermut/ledger.toml"),
+                history: false,
+                history_path: PathBuf::from(".fermut/history.jsonl"),
+                cache_scope: CacheScope::File,
+            },
+            smart_order: false,
+            pytest_plugin: false,
+            operator_profile: crate::config::OperatorProfile::Classic,
+            only_dominators: false,
+            inferred_audit_rate: 0.0,
+            sample_ratio: None,
+            sample_seed: None,
+            shard: None,
+            mutants_from: None,
+            select: None,
+            unittest_pattern: None,
+            unittest_top_level: None,
+            unittest_cwd: None,
+            equiv_detect: false,
+            fail_under: None,
+            stryker_thresholds: Default::default(),
+            exclude: Vec::new(),
+            ignore_patterns: Vec::new(),
+            record_kill_sets: None,
+        }
+    }
+
+    fn names(cfg: &Config) -> Vec<&'static str> {
+        build_chain(cfg)
+            .expect("build_chain succeeds for system-dep-free config")
+            .iter()
+            .map(|f| f.name())
+            .collect()
+    }
+
+    fn is_subsequence(short: &[&str], long: &[&str]) -> bool {
+        let mut li = 0;
+        for s in short {
+            while li < long.len() && long[li] != *s {
+                li += 1;
+            }
+            if li == long.len() {
+                return false;
+            }
+            li += 1;
+        }
+        true
+    }
+
+    #[test]
+    fn empty_config_only_includes_operator_gates() {
+        // The experimental, parity and profile gates are unconditionally first in the
+        // chain — that's how the build distinguishes stable from gated ops
+        // regardless of any flags. The rest of the chain is opt-in. If this
+        // test fails because another filter became unconditional, the design
+        // changed and both the chain semantics and CANONICAL_ORDER should be
+        // reviewed together.
+        assert_eq!(
+            names(&empty_config()),
+            vec!["experimental", "migrations", "parity", "profile"]
+        );
+    }
+
+    #[test]
+    fn overrides_alone_add_the_operator_filter() {
+        let mut cfg = empty_config();
+        cfg.overrides.entries.push(crate::config::PathOverride {
+            paths: vec!["legacy/**".into()],
+            globs: globset::GlobSet::empty(),
+            operator_profile: Default::default(),
+            ops_allow: None,
+            ops_deny: Default::default(),
+        });
+        assert_eq!(names(&cfg).last(), Some(&"operator"));
+    }
+
+    #[test]
+    fn all_system_dep_free_filters_in_canonical_order() {
+        // Enable every filter that builds without needing git, ruff, or
+        // ty on PATH. Asserts the exact emitted order, which catches both
+        // misordering and an accidental skip.
+        let mut cfg = empty_config();
+        cfg.experimental = true;
+        cfg.ops_allow = Some(HashSet::from([Operator::ArithOpSwap]));
+        cfg.shard = Some((1, 4));
+        cfg.sample_ratio = Some(0.5);
+        cfg.coverage.contexts = Some(Arc::new(CoverageContexts::default()));
+
+        assert_eq!(
+            names(&cfg),
+            vec![
+                "experimental",
+                "migrations",
+                "parity",
+                "profile",
+                "operator",
+                "shard",
+                "sample",
+                "coverage"
+            ],
+        );
+    }
+
+    #[test]
+    fn enabled_subset_is_a_canonical_subsequence() {
+        // Property-style: for any partial-enable config, the emitted
+        // names appear as a subsequence of CANONICAL_ORDER. Exhaustively
+        // tries each combination of the opt-in flags (the experimental
+        // gate is always-on so it's not in the toggle list).
+        let flag_setters: Vec<fn(&mut Config)> = vec![
+            |c| c.ops_allow = Some(HashSet::from([Operator::ArithOpSwap])),
+            |c| c.shard = Some((1, 2)),
+            |c| c.sample_ratio = Some(0.5),
+            |c| c.coverage.contexts = Some(Arc::new(CoverageContexts::default())),
+        ];
+
+        let n = flag_setters.len();
+        for mask in 0..(1u32 << n) {
+            let mut cfg = empty_config();
+            for (i, setter) in flag_setters.iter().enumerate() {
+                if mask & (1 << i) != 0 {
+                    setter(&mut cfg);
+                }
+            }
+            let got = names(&cfg);
+            assert!(
+                is_subsequence(&got, CANONICAL_ORDER),
+                "mask={mask:#b}: emitted {got:?} is not a subsequence of \
+                 canonical order {CANONICAL_ORDER:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn canonical_order_is_strictly_decreasing_in_cost_category() {
+        // Documentation invariant: the canonical list itself must group
+        // filters by cost category — cheap selection (experimental,
+        // operator, shard, sample), then git/coverage-driven (diff,
+        // since, coverage), then external-process (ruff, ty), then tce
+        // (a `compile()` subprocess per mutant — the most expensive, so it
+        // runs after ty's cull). If someone edits CANONICAL_ORDER, this
+        // asserts they kept the buckets in the right order.
+        fn bucket(name: &str) -> u8 {
+            match name {
+                "experimental" | "migrations" | "parity" | "profile" | "operator" | "shard"
+                | "sample" => 0,
+                "diff-only" | "since" | "coverage" => 1,
+                "ruff" | "ty" => 2,
+                "tce" => 3,
+                _ => panic!("unknown filter name in canonical order: {name}"),
+            }
+        }
+        let mut last = 0u8;
+        for name in CANONICAL_ORDER {
+            let b = bucket(name);
+            assert!(
+                b >= last,
+                "canonical order regresses at `{name}`: bucket {b} after bucket {last}"
+            );
+            last = b;
+        }
+    }
+
+    #[test]
+    fn is_subsequence_rejects_out_of_order() {
+        assert!(!is_subsequence(&["ty", "ruff"], CANONICAL_ORDER));
+    }
+
+    fn git(cwd: &std::path::Path, args: &[&str]) {
+        let ok = std::process::Command::new("git")
+            .args(args)
+            .current_dir(cwd)
+            .output()
+            .expect("git on PATH")
+            .status
+            .success();
+        assert!(ok, "git {args:?} failed");
+    }
+
+    /// Every filter on, including the git-, ruff- and ty-backed ones: the
+    /// chain is exactly CANONICAL_ORDER. A fake `.venv` supplies `ruff`.
+    #[cfg(unix)]
+    #[test]
+    fn full_chain_matches_canonical_order() {
+        use std::os::unix::fs::PermissionsExt;
+        if std::env::var_os("VIRTUAL_ENV").is_some() {
+            return; // an active venv would shadow the fake `.venv` ruff
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        git(root, &["init", "-q", "-b", "main"]);
+        git(root, &["config", "user.email", "t@t"]);
+        git(root, &["config", "user.name", "t"]);
+        std::fs::write(root.join("f.py"), "a = 1\n").unwrap();
+        git(root, &["add", "."]);
+        git(root, &["commit", "-qm", "base"]);
+        let bin = root.join(".venv/bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        for exe in ["python", "ruff"] {
+            std::fs::write(bin.join(exe), "#!/bin/sh\n").unwrap();
+            std::fs::set_permissions(bin.join(exe), std::fs::Permissions::from_mode(0o755))
+                .unwrap();
+        }
+
+        let mut cfg = empty_config();
+        cfg.source_root = root.to_path_buf();
+        cfg.ops_allow = Some(HashSet::from([Operator::ArithOpSwap]));
+        cfg.shard = Some((1, 2));
+        cfg.sample_ratio = Some(0.5);
+        cfg.diff_base = Some("main".into());
+        cfg.since = Some("HEAD".into());
+        cfg.coverage.contexts = Some(Arc::new(CoverageContexts::default()));
+        cfg.ruff_filter = true;
+        cfg.ty_filter = true;
+        cfg.jobs = Some(1);
+        cfg.tce = true;
+        assert_eq!(names(&cfg), CANONICAL_ORDER);
+    }
+
+    #[test]
+    fn diff_base_outside_git_is_an_error() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut cfg = empty_config();
+        cfg.source_root = tmp.path().to_path_buf();
+        cfg.diff_base = Some("main".into());
+        assert!(build_chain(&cfg).is_err());
+    }
+
+    #[test]
+    fn canonical_order_has_no_duplicates() {
+        let mut seen = HashSet::new();
+        for name in CANONICAL_ORDER {
+            assert!(
+                seen.insert(name),
+                "duplicate filter name in CANONICAL_ORDER: {name}"
+            );
+        }
+    }
+    /// Every filter, including the git/ruff/ty/tce ones, in a throwaway
+    /// git repo with a fake venv `ruff` — the full chain stays canonical.
+    #[cfg(unix)]
+    #[test]
+    fn full_chain_with_system_deps_is_canonical() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        git(&root, &["init", "-q", "-b", "main"]);
+        git(&root, &["config", "user.email", "t@t"]);
+        git(&root, &["config", "user.name", "t"]);
+        std::fs::write(
+            root.join("pyproject.toml"),
+            "[project]\nname = \"fx\"\nversion = \"0\"\n",
+        )
+        .unwrap();
+        std::fs::write(root.join("m.py"), "x = 1\n").unwrap();
+        git(&root, &["add", "."]);
+        git(&root, &["commit", "-qm", "base"]);
+        let venv_bin = root.join(".venv").join("bin");
+        std::fs::create_dir_all(&venv_bin).unwrap();
+        std::fs::write(venv_bin.join("python"), "").unwrap();
+        std::fs::write(venv_bin.join("ruff"), "#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(
+            venv_bin.join("ruff"),
+            std::fs::Permissions::from_mode(0o755),
+        )
+        .unwrap();
+
+        let mut cfg = empty_config();
+        cfg.source_root = root.clone();
+        cfg.diff_base = Some("HEAD".into());
+        cfg.since = Some("HEAD".into());
+        cfg.coverage.unselected = Some(Arc::new(CoverageContexts::default()));
+        cfg.coverage.contexts = Some(Arc::new(CoverageContexts::default()));
+        // The venv `ruff` only wins when no VIRTUAL_ENV overrides discovery.
+        cfg.ruff_filter = std::env::var_os("VIRTUAL_ENV").is_none();
+        cfg.ty_filter = !super::ty::env_disables_embedded();
+        cfg.tce = true;
+
+        let chain = build_chain(&cfg).unwrap();
+        let got: Vec<&str> = chain.iter().map(|f| f.name()).collect();
+        let mut want = vec![
+            "experimental",
+            "migrations",
+            "parity",
+            "profile",
+            "diff-only",
+            "since",
+            "coverage",
+            "selection",
+        ];
+        if cfg.ruff_filter {
+            want.push("ruff");
+        }
+        if cfg.ty_filter {
+            want.push("ty");
+        }
+        want.push("tce");
+        assert_eq!(got, want);
+        // The default `cached_verdict` is "unknown" for pure filters.
+        let m = crate::mutator::Mutant {
+            id: "t".into(),
+            file: root.join("m.py"),
+            operator: Operator::NumberShift,
+            range: ruff_text_size::TextRange::default(),
+            original: "1".into(),
+            replacement: "2".into(),
+            line: 1,
+            stmt_line: 1,
+            body_line: 0,
+            key: String::new(),
+            site: None,
+        };
+        assert_eq!(chain[0].cached_verdict(&m), None);
+    }
+
+    #[test]
+    fn diff_base_outside_a_repo_fails_the_build() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut cfg = empty_config();
+        cfg.source_root = tmp.path().to_path_buf();
+        cfg.diff_base = Some("main".into());
+        assert!(build_chain(&cfg).is_err());
+        cfg.diff_base = None;
+        cfg.since = Some("HEAD".into());
+        assert!(build_chain(&cfg).is_err());
+    }
+}
+
+mod filter_timeout_tests {
+    use super::*;
+
+    #[test]
+    #[cfg(unix)]
+    fn fast_command_returns_captured_output() {
+        // A command that finishes well under the timeout returns Some(Output)
+        // with its stdout captured — the happy path the filters depend on.
+        let mut cmd = Command::new("sh");
+        cmd.args(["-c", "printf hello"]);
+        let out = run_filter_with_timeout(cmd)
+            .expect("helper must not error")
+            .expect("fast command must not time out");
+        assert!(out.status.success());
+        assert_eq!(String::from_utf8_lossy(&out.stdout), "hello");
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn nonzero_exit_is_still_some() {
+        // ty/ruff exit non-zero when they find diagnostics; the helper must
+        // return Some (not None), since None is reserved for a timeout bypass.
+        let mut cmd = Command::new("sh");
+        cmd.args(["-c", "exit 1"]);
+        let out = run_filter_with_timeout(cmd).unwrap();
+        assert!(
+            out.is_some(),
+            "non-timeout exit must yield Some, not a bypass"
+        );
+        assert!(!out.unwrap().status.success());
+    }
+}
+
+mod patched_tempfile_tests {
+    use super::*;
+
+    /// True iff `stem` is a valid Python module name: first char a letter or
+    /// underscore, rest alphanumeric or underscore. A hyphen fails this — which
+    /// is the whole point of the check (ruff N999 / ty module-name lints).
+    fn is_valid_module_name(stem: &str) -> bool {
+        let mut chars = stem.chars();
+        match chars.next() {
+            Some(c) if c.is_ascii_alphabetic() || c == '_' => {}
+            _ => return false,
+        }
+        chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+    }
+
+    #[test]
+    fn module_name_check_rejects_leading_digit_and_hyphen() {
+        assert!(!is_valid_module_name("1mod"));
+        assert!(!is_valid_module_name("my-mod"));
+        assert!(is_valid_module_name("_my_mod2"));
+    }
+
+    #[test]
+    fn default_trait_methods_are_cheap_and_uncached() {
+        let f = experimental::ExperimentalFilter::new(true);
+        let m = Mutant {
+            id: "t".into(),
+            file: "x.py".into(),
+            operator: Operator::ArithOpSwap,
+            range: ruff_text_size::TextRange::new(0u32.into(), 1u32.into()),
+            original: "+".into(),
+            replacement: "-".into(),
+            line: 1,
+            stmt_line: 1,
+            body_line: 0,
+            key: String::new(),
+            site: None,
+        };
+        assert!(!f.costly());
+        assert_eq!(f.cached_verdict(&m), None);
+    }
+
+    #[test]
+    fn temp_lands_next_to_original() {
+        let dir = tempfile::tempdir().unwrap();
+        let original = dir.path().join("mymod.py");
+        let tmp = patched_tempfile(&original, "x = 1\n").unwrap();
+        assert_eq!(
+            tmp.path().parent().unwrap(),
+            dir.path(),
+            "temp file must sit in the original's directory for config/import symmetry"
+        );
+        assert_eq!(std::fs::read_to_string(tmp.path()).unwrap(), "x = 1\n");
+    }
+
+    #[test]
+    fn temp_filename_is_a_valid_python_module_name() {
+        // Regression guard: a hyphenated temp name trips module-name lints on
+        // the mutant but not the baseline, asymmetrically inflating the count.
+        let dir = tempfile::tempdir().unwrap();
+        let original = dir.path().join("mymod.py");
+        let tmp = patched_tempfile(&original, "x = 1\n").unwrap();
+        let stem = tmp.path().file_stem().unwrap().to_str().unwrap();
+        assert!(
+            is_valid_module_name(stem),
+            "temp module name `{stem}` is not a valid Python identifier"
+        );
+        assert!(
+            stem.starts_with("mymod_fermut_"),
+            "temp stem `{stem}` should derive from the original's stem"
+        );
+    }
+
+    #[test]
+    fn falls_back_when_source_dir_unwritable() {
+        // Regression guard: a non-existent parent dir stands in for a
+        // read-only source tree (installed package, ro mount, CI cache).
+        // The old `.tempfile_in(parent)?` aborted the whole filter phase;
+        // now we degrade to the system temp dir instead.
+        let original = Path::new("/no/such/fermut/dir/mymod.py");
+        let tmp = patched_tempfile(original, "y = 2\n")
+            .expect("must fall back to system temp dir, not error");
+        assert_eq!(std::fs::read_to_string(tmp.path()).unwrap(), "y = 2\n");
+        let stem = tmp.path().file_stem().unwrap().to_str().unwrap();
+        assert!(is_valid_module_name(stem), "fallback name `{stem}` invalid");
+    }
+
+    #[test]
+    fn handles_bare_relative_filename() {
+        // `Path::new("bare.py").parent()` is `Some("")` — the empty-parent
+        // guard must route this to `.` (or fallback) without panicking.
+        let tmp = patched_tempfile(Path::new("bare.py"), "z = 3\n").unwrap();
+        assert_eq!(std::fs::read_to_string(tmp.path()).unwrap(), "z = 3\n");
+    }
+}

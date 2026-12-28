@@ -8,6 +8,8 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-28
+
 ### Added
 - `fermut run --watch` also watches the tests dir. Each pass refreshes an
   auto-discovered `.coverage` for the tests that changed, so the verdict cache
@@ -1037,7 +1039,8 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
 
 Baseline release. Earlier history is recorded in the git log and release notes.
 
-[Unreleased]: https://github.com/KovantAI/fermut/compare/v0.10.0...HEAD
+[Unreleased]: https://github.com/KovantAI/fermut/compare/v0.11.0...HEAD
+[0.11.0]: https://github.com/KovantAI/fermut/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/KovantAI/fermut/compare/v0.9.3...v0.10.0
 [0.9.3]: https://github.com/KovantAI/fermut/compare/v0.9.2...v0.9.3
 [0.9.2]: https://github.com/KovantAI/fermut/compare/v0.9.1...v0.9.2

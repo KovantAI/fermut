@@ -27,7 +27,7 @@ fermut:
     paths: [.fermut/] # verdict cache: MRs start from the default branch's verdicts
   script:
     # Add your project's test dependencies here.
-    - pip install fermut==0.10.0 pytest pytest-cov -e .
+    - pip install fermut==0.11.0 pytest pytest-cov -e .
     - git fetch origin "$CI_MERGE_REQUEST_TARGET_BRANCH_NAME"
     - fermut coverage # per-test coverage; also proves the suite is green
     - fermut run

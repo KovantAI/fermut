@@ -414,44 +414,55 @@ fn a_kill_the_tests_cause_without_the_mutant_is_an_error() {
         let mut r = runner(false, breadth_ctx(&proj));
         r.tests = proj.join("tests");
         r.python = Some(py);
+        r.record_kill_sets = true;
         let ids = ["tests/t.py::a".to_string(), "tests/t.py::b".to_string()];
         let m = Arc::new(mutant_in(&proj));
         let first = r.run_tests(&m, &ids).unwrap().unwrap();
         let second = r.run_tests(&m, &ids).unwrap().unwrap();
         let log = std::fs::read_to_string(&calls).unwrap();
         let runs = log.lines().filter(|l| l.starts_with("-m pytest")).count();
-        (first, second, runs)
+        let sets: Vec<_> = r
+            .take_kill_sets()
+            .into_iter()
+            .map(|k| (k.status, k.kill_set))
+            .collect();
+        (first, second, runs, sets)
     };
+    let killed = vec![("killed", vec!["tests/t.py::b".to_string()]); 2];
     // Fails whether or not `foo.py` is patched (`a` → `-`).
-    let (o, again, runs) = run("echo FAILED tests/t.py::b\nexit 1\n");
+    let (o, again, runs, sets) = run("echo FAILED tests/t.py::b\nexit 1\n");
     let MutantOutcome::Error { message, .. } = &o else {
         panic!("{o:?}")
     };
     assert!(message.contains("tests/t.py::a tests/t.py::b"), "{message}");
     assert!(matches!(again, MutantOutcome::Error { .. }), "{again:?}");
+    // The recorded kill-sets agree, so `subsume` credits no test.
+    assert_eq!(sets, vec![("error", Vec::new()); 2]);
     assert_eq!(
         runs, 4,
         "two mutant runs, the check and its retry, then cached"
     );
     // Fails only on the patched file: a real kill.
-    let (o, _, runs) =
+    let (o, _, runs, sets) =
         run("if head -c1 foo.py | grep -q -- -; then echo FAILED tests/t.py::b; exit 1; fi\n");
     assert!(matches!(o, MutantOutcome::Killed { .. }), "{o:?}");
     assert_eq!(runs, 3);
+    assert_eq!(sets, killed);
     // The re-check can't collect the ids (exit 4) while the patched run
     // failed: no evidence against the kill.
-    let (o, _, _) = run(
+    let (o, _, _, _) = run(
         "if head -c1 foo.py | grep -q -- -; then echo FAILED tests/t.py::b; exit 1; fi\nexit 4\n",
     );
     assert!(matches!(o, MutantOutcome::Killed { .. }), "{o:?}");
     // The check fails once (a flaky test), then passes: the kill stands.
-    let (o, _, runs) = run(
+    let (o, _, runs, sets) = run(
             "if head -c1 foo.py | grep -q -- -; then echo FAILED tests/t.py::b; exit 1; fi\n\
              case \"$*\" in *pytest*) ;; *) exit 0;; esac\n\
              f=\"$(dirname \"$0\")/flaked\"\nif [ -e \"$f\" ]; then exit 0; fi\ntouch \"$f\"\nexit 1\n",
         );
     assert!(matches!(o, MutantOutcome::Killed { .. }), "{o:?}");
     assert_eq!(runs, 4, "two mutant runs, the check and its retry");
+    assert_eq!(sets, killed);
 }
 
 /// `--keep-output` puts an errored run's captured stdout and logged

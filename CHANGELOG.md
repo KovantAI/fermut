@@ -69,6 +69,10 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
   working logger, so these mutants always survived and nothing could kill them.
 
 ### Fixed
+- `--record-kill-sets` recorded a kill as `killed` even when the run then
+  rejected it because the same tests fail with no mutant applied. `fermut
+  subsume` credited the broken test with those kills and could report the real
+  killers as redundant. Such mutants are now recorded as `error`.
 - The `merge` and `trend` actions, and `sweep` with `leftovers: true`, failed
   with "No shard reports found" when only one sweep artifact existed (a single
   shard or project): download-artifact unpacks a lone match without its

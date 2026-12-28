@@ -265,12 +265,14 @@ pub(super) fn coverage_exe(
 /// turned errors) and leave a near-empty DB: click and flask both did. So
 /// `auto` keeps pytest there; `coverage_runner = "rstest"` still forces it.
 pub(super) fn pre9_pytest(python: Option<&Path>) -> bool {
-    let out = Command::new(crate::runner::python::interpreter(python))
-        .args([
-            "-c",
-            "import importlib.metadata as m; print(m.version('pytest'))",
-        ])
-        .output();
+    let out = crate::util::retry_etxtbsy(|| {
+        Command::new(crate::runner::python::interpreter(python))
+            .args([
+                "-c",
+                "import importlib.metadata as m; print(m.version('pytest'))",
+            ])
+            .output()
+    });
     let version = out.map(|o| String::from_utf8_lossy(&o.stdout).into_owned());
     let old = version.as_deref().is_ok_and(major_below_9);
     if old {

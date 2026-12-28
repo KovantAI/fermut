@@ -267,7 +267,9 @@ mod tests {
     fn widen_to_keeps_both_trees_inside_the_project() {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path().join("proj");
-        for dir in ["src/app/billing", "src/app/auth", "tools"] {
+        // `../other` must exist: a missing path keeps its `..` and reads as
+        // inside the project.
+        for dir in ["src/app/billing", "src/app/auth", "tools", "../other"] {
             std::fs::create_dir_all(root.join(dir)).unwrap();
         }
         std::fs::write(root.join("src/app/auth/m.py"), "").unwrap();

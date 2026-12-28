@@ -884,3 +884,298 @@ fn full_rebuild_measures_source_outside_project_root() {
         "outside-root sources have no rel key"
     );
 }
+
+#[test]
+fn a_full_rebuild_says_why() {
+    let tmp = tempfile::tempdir().unwrap();
+    let missing = tmp.path().join("missing");
+    let db = tmp.path().join("db");
+    std::fs::write(&db, "").unwrap();
+    let plain = "Running full test suite under coverage…";
+    let other = Some(("lib", "src"));
+    assert_eq!(rebuild_notice(&db, true, true, other, true), plain);
+    assert_eq!(rebuild_notice(&missing, false, false, None, true), plain);
+    let why = rebuild_notice(&db, false, true, other, false);
+    assert!(why.contains("measured without --subprocess"), "{why}");
+    let why = rebuild_notice(&db, false, false, other, false);
+    assert!(why.contains("measured over lib, not src"), "{why}");
+    let why = rebuild_notice(&db, false, false, None, true);
+    assert!(
+        why.contains("no current fermut fingerprint sidecar"),
+        "{why}"
+    );
+}
+
+#[test]
+fn a_refresh_announces_only_the_parts_it_has() {
+    let plan = |sources: &[&str], reimported: &[&str], rerun: &[&str]| IncrementalPlan {
+        changed_sources: sources.iter().map(|s| s.to_string()).collect(),
+        deleted_tests: Vec::new(),
+        deleted_sources: Vec::new(),
+        tests_for_sources: Vec::new(),
+        reimported: reimported.iter().map(|s| s.to_string()).collect(),
+        rerun: rerun.iter().map(PathBuf::from).collect(),
+        purge: Vec::new(),
+    };
+    let db = Path::new("/x/.coverage");
+    assert!(refresh_notices(&plan(&["a.py"], &["a.py"], &[]), db).is_empty());
+
+    let got = refresh_notices(&plan(&["a.py", "b.py", "c.py"], &["a.py"], &[]), db);
+    assert_eq!(got.len(), 1, "{got:?}");
+    assert!(
+        got[0].starts_with("warning: 2 source file(s) changed but no re-runnable test"),
+        "{got:?}"
+    );
+    assert!(got[0].contains("/x/.coverage"), "{got:?}");
+
+    let mut p = plan(&["a.py"], &["a.py"], &["/x/t1.py", "/x/t2.py"]);
+    p.deleted_sources = vec!["d.py".into(), "e.py".into()];
+    p.tests_for_sources = vec!["/x/t1.py".into()];
+    p.deleted_tests = vec!["t3.py".into()];
+    assert_eq!(
+        refresh_notices(&p, db),
+        [
+            "3 changed or removed source file(s); re-measuring the 1 test file(s) that cover them.",
+            "appending coverage for 2 test path(s):\n  /x/t1.py\n  /x/t2.py",
+            "purging contexts for 1 removed test file(s).",
+        ]
+    );
+}
+
+#[test]
+fn purges_and_prunes_are_announced_when_there_were_any() {
+    assert_eq!(purged_notice(0), None);
+    assert_eq!(
+        purged_notice(1).as_deref(),
+        Some("Purged 1 stale context(s).")
+    );
+
+    let paths = |n: usize| -> Vec<String> { (0..n).map(|i| format!("m{i}.py")).collect() };
+    assert_eq!(pruned_notice(&[], true), None);
+    let short = pruned_notice(&paths(10), false).unwrap();
+    assert!(short.starts_with("dropping 10 removed source file(s):\n  m0.py"));
+    assert!(short.ends_with("\n  m9.py"));
+    assert_eq!(
+        pruned_notice(&paths(11), false).unwrap(),
+        "dropping 11 removed source file(s):",
+        "a long list stays out of a log"
+    );
+    assert!(pruned_notice(&paths(11), true).unwrap().contains("m10.py"));
+}
+
+#[test]
+fn the_summary_names_what_a_refresh_did() {
+    let cwd = std::env::current_dir().unwrap();
+    let db = cwd.join("sub/.coverage");
+    let sub = Path::new("sub").join(".coverage").display().to_string();
+    assert_eq!(done_notice(&db, &Done::Full), format!("Wrote {sub}."));
+    let outside = cwd.parent().unwrap().join(".coverage");
+    assert_eq!(shown(&outside), outside.display().to_string());
+
+    let done = |reran, removed, pruned_files| {
+        done_notice(
+            &db,
+            &Done::Incremental {
+                reran,
+                removed,
+                pruned_files,
+            },
+        )
+    };
+    assert_eq!(
+        done(0, 0, 0),
+        "Coverage baseline updated (nothing to re-run)."
+    );
+    assert_eq!(
+        done(1, 2, 3),
+        "Refreshed coverage — re-ran 1 test file(s), dropped 2 removed test file(s), \
+         dropped 3 removed source file(s)."
+    );
+    assert_eq!(
+        done(0, 1, 0),
+        "Refreshed coverage — dropped 1 removed test file(s)."
+    );
+}
+
+/// A project whose DB and sidecar are current: `src/foo.py` covered by
+/// `tests/test_foo.py`. `script` becomes the stand-in interpreter afterwards.
+#[cfg(unix)]
+fn measured_project(script: &str) -> (tempfile::TempDir, PathBuf, impl Fn() -> Result<Refreshed>) {
+    let tmp = tempfile::tempdir().unwrap();
+    let base = tmp.path().canonicalize().unwrap();
+    std::fs::write(
+        base.join("fermut.toml"),
+        "source_root = \"src\"\ntests = \"tests\"\n",
+    )
+    .unwrap();
+    make_db_with_files(&base);
+    write_sources(&base, false);
+    std::fs::create_dir(base.join("tests")).unwrap();
+    std::fs::write(base.join("tests/test_foo.py"), "def t(): pass\n").unwrap();
+    let py = base.join("python");
+    fake_python(&py, 0);
+    let path = base.clone();
+    let run = move |full: bool| {
+        coverage(CoverageArgs {
+            path: path.clone(),
+            source: None,
+            tests: None,
+            full,
+            output: None,
+            python: Some(path.join("python")),
+            pytest_args: vec![],
+            runner: None,
+            subprocess: false,
+        })
+    };
+    assert!(run(true).unwrap().passed);
+    std::fs::write(
+        &py,
+        format!("#!/bin/sh\ncd '{}'\n{script}\n", base.display()),
+    )
+    .unwrap();
+    (tmp, base, move || run(false))
+}
+
+/// Nothing changed on disk, but pytest now collects other ids from a file
+/// (parametrized from data): that file is measured again.
+#[cfg(unix)]
+#[test]
+fn a_file_whose_recorded_ids_are_gone_is_remeasured() {
+    let script = |live: &str| {
+        format!(
+            r#"case "$*" in
+  *--collect-only*) echo "$FERMUT_COLLECT_CONTEXT $*" > collect.txt; echo '{live}' > "$FERMUT_COLLECTED";;
+  *--cov=*) echo "$FERMUT_COLLECT_CONTEXT $*" > run.txt;;
+esac"#
+        )
+    };
+    let (_tmp, base, refresh) = measured_project(&script("tests/test_foo.py::t"));
+    assert!(refresh().unwrap().passed);
+    assert!(
+        !base.join("run.txt").exists(),
+        "every id is still collected"
+    );
+    let collected = std::fs::read_to_string(base.join("collect.txt")).unwrap();
+    let plugin = format!("-p {}", crate::runner::pytest_result::REPORTER_MODULE);
+    assert!(
+        collected.starts_with("1 ") && collected.contains(&plugin),
+        "loads the reporter: {collected}"
+    );
+
+    let (_tmp, base, refresh) = measured_project(&script("tests/test_foo.py::renamed"));
+    assert!(refresh().unwrap().passed);
+    let ran = std::fs::read_to_string(base.join("run.txt")).unwrap();
+    assert!(ran.contains("--cov-append"), "{ran}");
+    assert!(ran.trim_end().ends_with(" tests/test_foo.py"), "{ran}");
+    assert!(ran.starts_with("1 ") && ran.contains(&plugin), "{ran}");
+
+    // A failed collection says nothing about which ids are gone.
+    let failing = format!("{}\nexit 1", script("tests/test_foo.py::renamed"));
+    let (_tmp, base, refresh) = measured_project(&failing);
+    assert!(refresh().unwrap().passed);
+    assert!(!base.join("run.txt").exists());
+}
+
+/// A re-imported source loses its old import-time lines (the `""` context);
+/// an untouched one keeps them.
+#[cfg(unix)]
+#[test]
+fn a_refresh_drops_import_time_lines_of_the_changed_source_only() {
+    let (_tmp, base, refresh) = measured_project("exit 0");
+    let conn = Connection::open(base.join(".coverage")).unwrap();
+    conn.execute_batch(
+        "INSERT INTO context (id, context) VALUES (9, '');
+         INSERT INTO line_bits VALUES (10, 9, x'02'), (11, 9, x'02');",
+    )
+    .unwrap();
+    std::fs::write(base.join("src/foo.py"), "x = 2\n").unwrap();
+    assert!(refresh().unwrap().passed);
+    let left = |file: u32| {
+        count(
+            &conn,
+            &format!("SELECT count(*) FROM line_bits WHERE context_id = 9 AND file_id = {file}"),
+        )
+    };
+    assert_eq!((left(10), left(11)), (0, 1));
+}
+
+/// A source root that is the project root measures `.`: `--cov=` alone means
+/// "nothing" to pytest-cov.
+#[cfg(unix)]
+#[test]
+fn a_source_that_is_the_project_root_is_measured_as_dot() {
+    let tmp = tempfile::tempdir().unwrap();
+    let proj = tmp.path().canonicalize().unwrap();
+    layout(&proj);
+    let (got, log) = run_in_project(&proj, proj.clone(), Some(proj.clone()), 0);
+    assert!(got.unwrap().passed);
+    assert!(log.contains(" --cov=. "), "{log}");
+}
+
+/// rstest measures when the venv has it, on its worker pool for a full run
+/// and one process for an append; a pytest older than 9 keeps pytest unless
+/// the project runs on rstest anyway.
+#[cfg(unix)]
+#[test]
+fn the_venvs_rstest_measures_unless_pytest_is_older_than_nine() {
+    for (pytest, config, by_rstest) in [
+        ("9.1.0", "", true),
+        ("8.4.2", "", false),
+        ("8.4.2", "runner = \"rstest\"\n", true),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let proj = tmp.path().canonicalize().unwrap();
+        layout(&proj);
+        std::fs::write(proj.join("fermut.toml"), config).unwrap();
+        let make_db = proj.join("seed");
+        std::fs::create_dir(&make_db).unwrap();
+        let seed = make_db_with_files(&make_db);
+        let bin = proj.join("venv/bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        for exe in ["python", "rstest"] {
+            fake_python(&bin.join(exe), 0);
+            std::fs::write(
+                bin.join(exe),
+                format!(
+                    r#"#!/bin/sh
+case "$*" in
+  *"version('pytest')"*) echo {pytest};;
+  *--cov=*) echo "{exe} $*" >> '{log}'; [ -e "$COVERAGE_FILE" ] || cp '{seed}' "$COVERAGE_FILE";;
+esac
+"#,
+                    log = proj.join("runs.txt").display(),
+                    seed = seed.display()
+                ),
+            )
+            .unwrap();
+        }
+        let run = || {
+            let got = coverage(CoverageArgs {
+                path: proj.clone(),
+                source: Some(proj.join("src")),
+                tests: Some(proj.join("tests")),
+                full: false,
+                output: None,
+                python: Some(bin.join("python")),
+                pytest_args: vec![],
+                runner: None,
+                subprocess: false,
+            });
+            assert!(got.unwrap().passed);
+            let runs = std::fs::read_to_string(proj.join("runs.txt")).unwrap();
+            runs.lines().last().unwrap().to_string()
+        };
+        let exe = if by_rstest { "rstest " } else { "python " };
+        let full = run();
+        assert!(full.starts_with(exe), "pytest {pytest} {config}: {full}");
+        assert!(!full.contains("--cov-append"), "{full}");
+        assert!(!full.contains("-n 0"), "{full}");
+
+        std::fs::write(proj.join("tests/test_a.py"), "def test_b(): pass\n").unwrap();
+        let append = run();
+        assert!(append.starts_with(exe), "{append}");
+        assert!(append.contains("--cov-append"), "{append}");
+        assert_eq!(append.contains("-n 0"), by_rstest, "{append}");
+    }
+}

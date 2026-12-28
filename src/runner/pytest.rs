@@ -63,13 +63,13 @@ pub struct PytestRunner {
     /// Immutable kill-order history, read to order selected tests (no lock).
     pub(super) kill_order: Arc<crate::kill_order::KillOrder>,
     /// Kills learned this run, folded into the sidecar by the engine afterward.
-    kill_sink: Arc<Mutex<Vec<crate::kill_order::KillRecord>>>,
+    pub(super) kill_sink: Arc<Mutex<Vec<crate::kill_order::KillRecord>>>,
     /// Kill-set recording on (the higher-order-mutant experiment). When set, the
     /// per-mutant command drops `-x` and always captures stdout, and every
     /// mutant's full kill-set is pushed to `kill_set_sink`.
     pub(super) record_kill_sets: bool,
     /// Per-mutant kill-sets recorded this run, drained by the engine to JSONL.
-    kill_set_sink: Arc<Mutex<Vec<super::kill_sets::KillSetRecord>>>,
+    pub(super) kill_set_sink: Arc<Mutex<Vec<super::kill_sets::KillSetRecord>>>,
     /// Name the killing test on each `Killed` outcome (for the killer-keyed
     /// cache), capturing output when several tests are selected. On whenever
     /// the verdict cache is.
@@ -83,7 +83,7 @@ pub struct PytestRunner {
     /// stdout. Off → the exit-code + `-rfE` path only.
     plugin: bool,
     /// What the last green baseline deselected (needs the plugin).
-    deselection: Mutex<Option<super::Deselection>>,
+    pub(super) deselection: Mutex<Option<super::Deselection>>,
     /// A private `HOME` per mirror (and per schemata fork).
     pub(super) private_home: bool,
     /// `--keep-output`: put the killer's failure text and an errored run's

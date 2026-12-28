@@ -1,4 +1,4 @@
-use super::collect;
+use super::{collect, line_start_offsets, Collector};
 
 mod operator_emission_tests {
     use super::collect;
@@ -107,6 +107,116 @@ mod operator_emission_tests {
             .filter(|m| m.operator == op)
             .map(|m| (u32::from(m.range.start()), m.original, m.replacement))
             .collect()
+    }
+
+    #[test]
+    fn dropped_elements_take_exactly_one_comma() {
+        let drops = |src: &str, op| -> Vec<String> {
+            sites(src, op)
+                .into_iter()
+                .map(|(_, orig, _)| orig)
+                .collect()
+        };
+        // The comma before; only the first element takes the one after, with
+        // the whitespace up to the next element.
+        assert_eq!(
+            drops("x = [a , b,\n  c]\n", Operator::PositionalDrop),
+            ["a , ", ", b", ",\n  c"]
+        );
+        assert_eq!(
+            drops("f(k=1,  j=2)\n", Operator::KeywordArgDrop),
+            ["k=1,  ", ",  j=2"]
+        );
+        // No comma on either side.
+        assert_eq!(drops("f(k=1 )\n", Operator::KeywordArgDrop), ["k=1"]);
+        assert_eq!(
+            drops("x = {a, b}\n", Operator::PositionalDrop),
+            ["a, ", ", b"]
+        );
+        for single in ["x = [a]\n", "x = {a}\n"] {
+            assert!(drops(single, Operator::PositionalDrop).is_empty());
+        }
+    }
+
+    #[test]
+    fn decorator_drop_takes_the_whole_line() {
+        let src = "class C:\n    @prop  # why\n    def f(self):\n        pass\n";
+        assert_eq!(
+            sites(src, Operator::RemoveDecorator),
+            [(9, "    @prop  # why\n".into(), String::new())]
+        );
+        assert_eq!(
+            sites("@reg\nclass C:\n    pass\n", Operator::RemoveDecorator),
+            [(0, "@reg\n".into(), String::new())]
+        );
+    }
+
+    #[test]
+    fn async_strip_takes_the_keyword_and_its_whitespace() {
+        let src = "async def f():\n    async  with a:\n        pass\n    async for x in y:\n        pass\n";
+        assert_eq!(
+            sites(src, Operator::AsyncWithToSync),
+            [(19, "async  ".into(), String::new())]
+        );
+        assert_eq!(
+            sites(src, Operator::AsyncForToSync)[0].1,
+            "async ",
+            "just the keyword"
+        );
+    }
+
+    #[test]
+    fn swaps_name_the_exact_token_and_its_replacement() {
+        let one = |src: &str, op| {
+            let mut s = sites(src, op);
+            assert_eq!(s.len(), 1, "{src}: {s:?}");
+            let (_, orig, repl) = s.remove(0);
+            format!("{orig} -> {repl}")
+        };
+        assert_eq!(one("x = 1 * -y\n", Operator::UnaryOpSwap), "- -> +");
+        assert_eq!(one("x = 1 * +y\n", Operator::UnaryOpSwap), "+ -> -");
+        assert_eq!(
+            one("x = True\n", Operator::ConstantReplace),
+            "True -> False"
+        );
+        assert_eq!(
+            one("x = False\n", Operator::ConstantReplace),
+            "False -> True"
+        );
+        assert_eq!(
+            one("x = \"\"\n", Operator::ConstantReplace),
+            "\"\" -> \"fermut\""
+        );
+        assert!(!contains("x = 'hi'\n", Operator::ConstantReplace));
+        assert_eq!(
+            one("while x:\n    break\n", Operator::BreakContinueSwap),
+            "break -> continue"
+        );
+        assert_eq!(
+            one("while x:\n    continue\n", Operator::BreakContinueSwap),
+            "continue -> break"
+        );
+    }
+
+    /// 2^53: `v + 1.0` rounds back to `v`, `v - 1.0` doesn't.
+    #[test]
+    fn float_at_the_precision_edge_only_shifts_down() {
+        assert_eq!(
+            repls_for("x = 9_007_199_254_740_992.0\n", Operator::NumberShift),
+            ["9007199254740991.0"]
+        );
+    }
+
+    #[test]
+    fn only_a_bitor_annotation_is_a_union() {
+        assert!(contains(
+            "def f(x: int | None): pass\n",
+            Operator::OptionalTypeDrop
+        ));
+        assert!(!contains(
+            "def f(x: int & None): pass\n",
+            Operator::OptionalTypeDrop
+        ));
     }
 
     #[test]
@@ -1378,6 +1488,26 @@ mod region_emission_tests {
     }
 
     #[test]
+    fn operand_drops_need_a_truth_position() {
+        for src in [
+            "x = [i for i in y if a and b]\n",
+            "x = {i for i in y if a and b}\n",
+            "x = {i: 1 for i in y if a and b}\n",
+            "x = f(i for i in y if a and b)\n",
+            "x = not (a and b)\n",
+        ] {
+            assert_eq!(
+                by_op(src, Operator::BoolOperandDrop),
+                ["(a)", "(b)"],
+                "{src}"
+            );
+        }
+        for src in ["x = -(a and b)\n", "x = ~(a and b)\n", "x = a and b\n"] {
+            assert!(by_op(src, Operator::BoolOperandDrop).is_empty(), "{src}");
+        }
+    }
+
+    #[test]
     fn region_mutants_parse_with_parens_and_multiline_operands() {
         for src in [
             "if (a) < b:\n    pass\n",
@@ -1508,6 +1638,48 @@ mod region_emission_tests {
             let Some(site) = m.site else { continue };
             let expect_minimal = matches!(m.replacement.as_str(), "<=" | "!=" | "False");
             assert_eq!(site.minimal, expect_minimal, "{}", m.describe());
+        }
+    }
+}
+
+mod helper_tests {
+    use super::{line_start_offsets, Collector};
+    use crate::mutator::ignore::collect_from_tokens;
+    use ruff_python_parser::parse_module;
+
+    #[test]
+    fn line_starts_are_just_past_each_newline() {
+        assert_eq!(line_start_offsets("a\n\nbc\n"), [0, 2, 3, 6]);
+    }
+
+    /// The gap handed to `op_range_between` always holds an operator in
+    /// practice; these are its "not here" answers.
+    #[test]
+    fn an_operator_missing_from_the_gap_is_none() {
+        let find = |gap: &str, lexeme: &str| {
+            let parsed = parse_module("").unwrap();
+            let c = Collector {
+                file: "t.py".into(),
+                source: gap,
+                tokens: parsed.tokens(),
+                line_starts: Vec::new(),
+                out: Vec::new(),
+                ignores: collect_from_tokens("", parsed.tokens()),
+                annotation_ranges: Vec::new(),
+                stmt_line: 0,
+                body_line: 0,
+                truth_positions: Default::default(),
+                identity_operands: Default::default(),
+            };
+            c.op_range_between(0.into(), (gap.len() as u32).into(), lexeme)
+                .map(|r| (u32::from(r.start()), u32::from(r.end())))
+        };
+        assert_eq!(find(" ) and ", "and"), Some((3, 6)));
+        assert_eq!(find("  ", "+"), None, "only trivia");
+        assert_eq!(find(" # + ", "+"), None, "an unterminated comment");
+        assert_eq!(find(" # +\n+ ", "+"), Some((5, 6)));
+        for glued in [" andx", " and1", " and_"] {
+            assert_eq!(find(glued, "and"), None, "{glued}");
         }
     }
 }

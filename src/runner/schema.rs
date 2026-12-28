@@ -689,19 +689,11 @@ impl<R: SchemaInner> SchemaRunner<R> {
     /// run to run, and both count as detected.
     fn audit_normal(&self, mutant: &Arc<Mutant>, served: Served) -> Result<MutantOutcome> {
         self.audited.fetch_add(1, Ordering::Relaxed);
-        let fork = if served.status.is_none() {
-            "timeout"
-        } else {
-            "survived"
-        };
+        let timed_out = served.status.is_none();
         drop(served);
         let normal = self.inner.run(mutant)?;
-        let detected = matches!(
-            normal,
-            MutantOutcome::Killed { .. } | MutantOutcome::TimedOut { .. }
-        );
-        let survived = matches!(normal, MutantOutcome::Survived { .. });
-        if (fork == "survived" && detected) || (fork == "timeout" && survived) {
+        if disagrees(timed_out, &normal) {
+            let fork = if timed_out { "timeout" } else { "survived" };
             self.disagreed.fetch_add(1, Ordering::Relaxed);
             warn!(
                 "--schemata: {} is {fork} in a fork but {} in a normal run; using the normal run. \
@@ -812,10 +804,10 @@ fn verify(template: &Template, chunk: (usize, usize), timeout: Duration) -> bool
         Ok(()) => true,
         Err(why) => {
             // Once: with the check split across workers, several slices can fail.
-            static WARNED: AtomicBool = AtomicBool::new(false);
-            if !WARNED.swap(true, Ordering::Relaxed) {
-                warn!("--schemata: the schema helper failed checking the suite ({why}); running every mutant normally. Please report this.");
-            }
+            warn_once(&format!(
+                "the schema helper failed checking the suite ({why}); running every mutant \
+                 normally. Please report this."
+            ));
             false
         }
     }
@@ -872,6 +864,16 @@ impl Chunks {
     }
 }
 
+/// Whether a normal run contradicts a fork's survivor (or timeout): see
+/// [`SchemaRunner::audit_normal`].
+fn disagrees(timed_out: bool, normal: &MutantOutcome) -> bool {
+    match normal {
+        MutantOutcome::Survived { .. } => timed_out,
+        MutantOutcome::Killed { .. } | MutantOutcome::TimedOut { .. } => !timed_out,
+        _ => false,
+    }
+}
+
 /// Timed out (the child was killed) while running a test.
 fn hung_in_a_test(served: &Served) -> bool {
     served.status.is_none() && served.error.is_none() && served.result.unfinished.is_some()
@@ -902,25 +904,31 @@ fn drifted(schema: &Schema) -> bool {
     true
 }
 
+/// [`put_back`]'s answer when there is nothing to do: serving is off for good,
+/// or no drift is waiting.
+fn settled(schema: &Schema) -> Option<bool> {
+    if schema.drift_off.load(Ordering::Acquire) {
+        return Some(false);
+    }
+    (!schema.drifted.load(Ordering::Acquire)).then_some(true)
+}
+
 /// Put drift in the shared mirror back once no fork is running, so one test
 /// that skipped its cleanup under one mutant doesn't cost every later mutant
 /// the schema. False when it can't be (a schematized file drifted, the
 /// restore failed, or [`MAX_RESTORES`] or [`MAX_EMPTY_PAUSES`] ran out): the
 /// rest run normally.
 fn put_back(schema: &Schema) -> bool {
-    if schema.drift_off.load(Ordering::Acquire) {
-        return false;
-    }
-    if !schema.drifted.load(Ordering::Acquire) {
-        return true;
+    if let Some(ok) = settled(schema) {
+        return ok;
     }
     // Waits out every request in flight; none starts meanwhile.
     let _quiet = schema
         .serving
         .write()
         .unwrap_or_else(PoisonError::into_inner);
-    if !schema.drifted.load(Ordering::Acquire) || schema.drift_off.load(Ordering::Acquire) {
-        return !schema.drift_off.load(Ordering::Acquire); // another worker got here first
+    if let Some(ok) = settled(schema) {
+        return ok; // another worker got here first
     }
     // A confirmation that failed may have failed on the drift: ask again.
     lock_recover(&schema.confirmed).retain(|_, ok| *ok);

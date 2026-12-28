@@ -1001,6 +1001,86 @@ mod tests {
         assert!(html.contains("<code>other</code>"));
     }
 
+    fn runs(scores: &[f64]) -> Vec<HistoryEntry> {
+        let ts = |i| format!("2026-01-0{}T00:00:00Z", i + 1);
+        let run = |(i, s): (usize, &f64)| entry(&ts(i), *s, Some(&["a"]));
+        scores.iter().enumerate().map(run).collect()
+    }
+
+    #[test]
+    fn dashboard_limit_keeps_the_newest_runs() {
+        let html = render_dashboard(&runs(&[50.0; 5]), 2, None, Path::new("h"));
+        assert!(html.contains("History (last 2)"));
+        assert!(!html.contains("2026-01-03") && html.contains("2026-01-04"));
+    }
+
+    #[test]
+    fn dashboard_sparkline_spans_the_plot_area() {
+        // 720x120 with 8 of padding: 0% on the bottom edge, 100% on the top.
+        let html = render_sparkline(&runs(&[0.0, 25.0, 100.0]));
+        assert!(
+            html.contains("points='8.0,112.0 360.0,86.0 712.0,8.0'"),
+            "{html}"
+        );
+        assert!(html.contains("x2='712' y2='112'"), "{html}");
+        let html = render_sparkline(&runs(&[50.0]));
+        assert!(html.contains("points='360.0,60.0'"), "a lone run: {html}");
+    }
+
+    #[test]
+    fn dashboard_deltas_are_flat_only_within_a_twentieth_of_a_point() {
+        // (from, to, summary pill, table cell). ±0.05 is the edge: the pill
+        // still calls it flat, the table doesn't.
+        for (from, to, pill, cell) in [
+            (80.0, 90.0, "up'>+10.0 pts", "up'>+10.0<"),
+            (90.0, 80.0, "down'>-10.0 pts", "down'>-10.0<"),
+            (80.0, 80.0, "flat'>+0.0 pts", "flat'>0.0<"),
+            (0.0, 0.05, "flat'>+0.1 pts", "up'>+0.1<"),
+            (0.05, 0.0, "flat'>-0.1 pts", "down'>-0.1<"),
+        ] {
+            let window = runs(&[from, to]);
+            let summary = render_summary(&window);
+            assert!(
+                summary.contains(&format!("<span class='delta {pill}</span>")),
+                "{from} -> {to}: {summary}"
+            );
+            let table = render_trend_table(&window);
+            assert!(
+                table.contains(&format!("<td class='{cell}/td>")),
+                "{from} -> {to}: {table}"
+            );
+        }
+    }
+
+    #[test]
+    fn dashboard_names_branch_and_commit_together() {
+        let mut window = runs(&[80.0]);
+        window[0].git_branch = Some("main".into());
+        window[0].git_sha = Some("def456".into());
+        assert!(render_summary(&window).contains("<span class='aux'>· main@def456</span>"));
+        assert!(render_trend_table(&window).contains("<td class='git'>main@def456</td>"));
+    }
+
+    #[test]
+    fn dashboard_bars_are_shares_of_the_worst_file() {
+        let ids = ["a.py@1:x->y", "a.py@2:x->y", "b.py@1:x->y"];
+        let html = render_by_file(&[entry("2026-01-01T00:00:00Z", 50.0, Some(&ids))]);
+        assert!(html.contains("style='width:100%'"), "{html}");
+        assert!(html.contains("style='width:50%'"), "{html}");
+    }
+
+    #[test]
+    fn dashboard_age_badge_grades_fresh_and_repeat_survivors() {
+        let old = entry("2026-01-01T00:00:00Z", 50.0, Some(&["a"]));
+        let new = entry("2026-01-02T00:00:00Z", 50.0, Some(&["a", "b"]));
+        let html = render_survivors(&[old, new], None);
+        assert!(html.contains("<span class='age'>age 2</span>"), "{html}");
+        assert!(
+            html.contains("<span class='age fresh'>age 1</span>"),
+            "{html}"
+        );
+    }
+
     #[test]
     fn dashboard_errors_on_unreadable_report() {
         let tmp = tempfile::tempdir().unwrap();

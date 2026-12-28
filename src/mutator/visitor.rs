@@ -339,37 +339,17 @@ impl<'a> Collector<'a> {
     }
 
     fn extend_to_consume_comma(&self, inner: TextRange, outer: TextRange) -> TextRange {
-        let bytes = self.source.as_bytes();
-        let inner_start: usize = inner.start().into();
-        let inner_end: usize = inner.end().into();
-        let outer_start: usize = outer.start().into();
-        let outer_end: usize = outer.end().into();
-
-        let mut i = inner_start;
-        while i > outer_start {
-            i -= 1;
-            let b = bytes[i];
-            if b == b',' {
-                return TextRange::new((i as u32).into(), (inner_end as u32).into());
-            }
-            if !b.is_ascii_whitespace() {
-                break;
-            }
+        let (outer_start, outer_end) = (outer.start().to_usize(), outer.end().to_usize());
+        let is_space = |c: char| c.is_ascii_whitespace();
+        let before = self.source[outer_start..inner.start().to_usize()].trim_end_matches(is_space);
+        if let Some(kept) = before.strip_suffix(',') {
+            let comma = outer_start + kept.len();
+            return TextRange::new((comma as u32).into(), inner.end());
         }
-        let mut j = inner_end;
-        while j < outer_end {
-            let b = bytes[j];
-            if b == b',' {
-                j += 1;
-                while j < outer_end && bytes[j].is_ascii_whitespace() {
-                    j += 1;
-                }
-                return TextRange::new((inner_start as u32).into(), (j as u32).into());
-            }
-            if !b.is_ascii_whitespace() {
-                break;
-            }
-            j += 1;
+        let after = self.source[inner.end().to_usize()..outer_end].trim_start_matches(is_space);
+        if let Some(rest) = after.strip_prefix(',') {
+            let end = outer_end - rest.trim_start_matches(is_space).len();
+            return TextRange::new(inner.start(), (end as u32).into());
         }
         inner
     }
@@ -458,21 +438,13 @@ impl<'a> Collector<'a> {
     }
 
     fn handle_decorators(&mut self, decs: &[ast::Decorator]) {
-        let bytes = self.source.as_bytes();
         for d in decs {
-            let r_start: usize = d.range().start().into();
-            let r_end: usize = d.range().end().into();
-            let mut s = r_start;
-            while s > 0 && bytes[s - 1] != b'\n' {
-                s -= 1;
-            }
-            let mut e = r_end;
-            while e < bytes.len() && bytes[e] != b'\n' {
-                e += 1;
-            }
-            if e < bytes.len() {
-                e += 1;
-            }
+            // The whole lines, indentation and newline included.
+            let (start, end) = (d.range().start().to_usize(), d.range().end().to_usize());
+            let s = self.source[..start].rfind('\n').map_or(0, |i| i + 1);
+            let e = self.source[end..]
+                .find('\n')
+                .map_or(self.source.len(), |i| end + i + 1);
             let range = TextRange::new((s as u32).into(), (e as u32).into());
             self.push(Operator::RemoveDecorator, range, "");
         }
@@ -493,19 +465,12 @@ impl<'a> Collector<'a> {
     /// Range covering a leading `async` keyword plus the whitespace up to the
     /// following keyword (`for` / `with`), so replacing it with `""` turns an
     /// `async for` / `async with` into its sync form. `None` when the statement
-    /// doesn't actually start with `async` (defensive — `is_async` should have
-    /// gated the call). The statement range starts at the `async` token.
+    /// is already sync. The statement range starts at the `async` token.
     fn async_kw_range(&self, stmt_range: TextRange) -> Option<TextRange> {
-        let s: usize = stmt_range.start().into();
-        if !self.source[s..].starts_with("async") {
-            return None;
-        }
-        let bytes = self.source.as_bytes();
-        let mut e = s + "async".len();
-        while e < bytes.len() && bytes[e].is_ascii_whitespace() {
-            e += 1;
-        }
-        Some(TextRange::new((s as u32).into(), (e as u32).into()))
+        let rest = self.source[stmt_range.start().to_usize()..].strip_prefix("async")?;
+        let kw = rest.trim_start_matches(|c: char| c.is_ascii_whitespace());
+        let end = self.source.len() - kw.len();
+        Some(TextRange::new(stmt_range.start(), (end as u32).into()))
     }
 
     fn handle_match(&mut self, m: &ast::StmtMatch) {
@@ -884,10 +849,8 @@ impl<'a> Collector<'a> {
         let r = n.range();
         let lex = &self.source[r];
         // Imaginary literals (`1j`, `2.5J`) are complex; shifting to a real
-        // literal would change the type. Leave them alone.
-        if lex.ends_with('j') || lex.ends_with('J') {
-            return;
-        }
+        // literal would change the type. Neither parser below accepts the
+        // suffix, so they are left alone.
         // Python allows `_` digit separators (`1_000`) that Rust's parsers
         // reject; strip them before parsing.
         let cleaned = lex.replace('_', "");
@@ -1176,7 +1139,7 @@ impl<'ast, 'a> SourceOrderVisitor<'ast> for Collector<'a> {
                     self.handle_for(f);
                 }
             }
-            Stmt::With(w) if w.is_async => {
+            Stmt::With(w) => {
                 // `async with` → `with`: a sync context-manager protocol on an
                 // async CM raises at runtime.
                 if let Some(r) = self.async_kw_range(w.range()) {
@@ -1188,7 +1151,8 @@ impl<'ast, 'a> SourceOrderVisitor<'ast> for Collector<'a> {
             // Variable annotation (`x: int = 0`): mutate the annotation only;
             // the value (if any) is handled by the generic expr pass.
             Stmt::AnnAssign(a) => self.annotate(&a.annotation),
-            Stmt::Assign(a) if !matches!(a.value.as_ref(), Expr::NoneLiteral(_)) => {
+            // `x = None` → `None` is an identity mutant, which `push` drops.
+            Stmt::Assign(a) => {
                 self.push(Operator::AssignValueToNone, a.value.range(), "None");
             }
             _ => {}
@@ -1219,7 +1183,7 @@ impl<'ast, 'a> SourceOrderVisitor<'ast> for Collector<'a> {
             Expr::BytesLiteral(b) => self.emit_bytes(b),
             Expr::BooleanLiteral(b) => self.emit_boolean(b),
             Expr::Await(a) => self.emit_await(a),
-            Expr::Lambda(l) if !matches!(l.body.as_ref(), Expr::NoneLiteral(_)) => {
+            Expr::Lambda(l) => {
                 self.push(Operator::LambdaBodyToNone, l.body.range(), "None");
             }
             Expr::NoneLiteral(_) => {

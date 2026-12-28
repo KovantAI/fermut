@@ -178,27 +178,17 @@ pub(crate) fn coverage(opts: CoverageArgs) -> Result<Refreshed> {
     let full =
         opts.full || !db_path.exists() || prior.is_none() || other_source.is_some() || turned_on;
     if full {
-        if turned_on && prior.is_some() && !opts.full {
-            eprintln!(
-                "{} was measured without --subprocess; rebuilding fully.",
-                shown(&db_path)
-            );
-        } else if let (Some(recorded), false) = (other_source, opts.full) {
-            eprintln!(
-                "{} was measured over {recorded}, not {}; rebuilding fully.",
-                shown(&db_path),
-                current.source.as_deref().unwrap_or("?")
-            );
-        } else if db_path.exists() && prior.is_none() && !opts.full {
-            eprintln!(
-                "{} has no current fermut fingerprint sidecar (missing, or written by \
-                 another fermut version); rebuilding fully to establish an incremental \
-                 baseline.",
-                shown(&db_path)
-            );
-        } else {
-            eprintln!("Running full test suite under coverage…");
-        }
+        let sources = other_source.zip(current.source.as_deref().or(Some("?")));
+        eprintln!(
+            "{}",
+            rebuild_notice(
+                &db_path,
+                opts.full,
+                prior.is_some() && turned_on,
+                sources,
+                prior.is_none()
+            )
+        );
         let ran_ok = run_pytest(
             &base_dir,
             &cov_target,
@@ -267,56 +257,16 @@ pub(crate) fn coverage(opts: CoverageArgs) -> Result<Refreshed> {
             passed: true,
         });
     };
+    for notice in refresh_notices(&plan, &db_path) {
+        eprintln!("{notice}");
+    }
     let IncrementalPlan {
-        changed_sources,
         deleted_tests,
-        deleted_sources,
-        tests_for_sources,
         reimported,
         rerun,
         purge,
+        ..
     } = plan;
-
-    let touched_sources = changed_sources.len() + deleted_sources.len();
-    if touched_sources > 0 {
-        // A changed source that nothing in the DB covers re-runnably (covered
-        // only by an untracked test — a root conftest, a test outside the tests
-        // dir — or its coverers were deleted). We can't refresh that coverage
-        // incrementally; the baseline still advances so the change isn't
-        // re-detected forever. A pure deletion with no coverer is fine — its
-        // rows are pruned below, nothing goes stale.
-        let uncovered = changed_sources
-            .iter()
-            .filter(|s| !reimported.contains(*s))
-            .count();
-        if uncovered > 0 {
-            eprintln!(
-                "warning: {uncovered} source file(s) changed but no re-runnable test covers \
-                 them in {} — their coverage may be stale. Run `fermut coverage --full` \
-                 to rebuild.",
-                shown(&db_path)
-            );
-        }
-        if !tests_for_sources.is_empty() {
-            eprintln!(
-                "{touched_sources} changed or removed source file(s); re-measuring the {} \
-                 test file(s) that cover them.",
-                tests_for_sources.len()
-            );
-        }
-    }
-    if !rerun.is_empty() {
-        eprintln!("appending coverage for {} test path(s):", rerun.len());
-        for f in &rerun {
-            eprintln!("  {}", shown(f));
-        }
-    }
-    if !deleted_tests.is_empty() {
-        eprintln!(
-            "purging contexts for {} removed test file(s).",
-            deleted_tests.len()
-        );
-    }
 
     // Purge stale contexts for every file we're about to re-run (a modified test
     // covering fewer lines must not keep old bits) plus removed tests.
@@ -324,8 +274,8 @@ pub(crate) fn coverage(opts: CoverageArgs) -> Result<Refreshed> {
     prefixes.extend(deleted_tests.iter().cloned());
     let purged = purge_contexts(&db_path, &prefixes)
         .with_context(|| format!("purging stale contexts from {}", db_path.display()))?;
-    if purged > 0 {
-        eprintln!("Purged {purged} stale context(s).");
+    if let Some(notice) = purged_notice(purged) {
+        eprintln!("{notice}");
     }
 
     // Import-time lines (module bodies, `def`/`class` headers) are recorded
@@ -351,13 +301,8 @@ pub(crate) fn coverage(opts: CoverageArgs) -> Result<Refreshed> {
         .with_context(|| format!("pruning removed source files from {}", db_path.display()))?
     {
         Prune::Pruned(paths) => {
-            if !paths.is_empty() {
-                eprintln!("dropping {} removed source file(s):", paths.len());
-                if paths.len() <= 10 || std::io::stdout().is_terminal() {
-                    for p in &paths {
-                        eprintln!("  {p}");
-                    }
-                }
+            if let Some(notice) = pruned_notice(&paths, std::io::stdout().is_terminal()) {
+                eprintln!("{notice}");
             }
             paths.len()
         }
@@ -413,6 +358,104 @@ pub(crate) fn coverage(opts: CoverageArgs) -> Result<Refreshed> {
         path: db_path,
         passed: ran_ok,
     })
+}
+
+/// Why the whole suite is about to run. `turned_on`: `--subprocess` is new to
+/// a DB measured without it. `other_source`: the source the DB was measured
+/// over and the one asked for, when they differ. `unknown`: no usable sidecar.
+fn rebuild_notice(
+    db_path: &Path,
+    forced: bool,
+    turned_on: bool,
+    other_source: Option<(&str, &str)>,
+    unknown: bool,
+) -> String {
+    let db = shown(db_path);
+    if forced {
+        "Running full test suite under coverage…".into()
+    } else if turned_on {
+        format!("{db} was measured without --subprocess; rebuilding fully.")
+    } else if let Some((recorded, now)) = other_source {
+        format!("{db} was measured over {recorded}, not {now}; rebuilding fully.")
+    } else if unknown && db_path.exists() {
+        format!(
+            "{db} has no current fermut fingerprint sidecar (missing, or written by \
+             another fermut version); rebuilding fully to establish an incremental \
+             baseline."
+        )
+    } else {
+        "Running full test suite under coverage…".into()
+    }
+}
+
+/// What an incremental refresh is about to do, one message per part.
+fn refresh_notices(plan: &IncrementalPlan, db_path: &Path) -> Vec<String> {
+    let mut out = Vec::new();
+    // A changed source that nothing in the DB covers re-runnably (covered
+    // only by an untracked test — a root conftest, a test outside the tests
+    // dir — or its coverers were deleted). We can't refresh that coverage
+    // incrementally; the baseline still advances so the change isn't
+    // re-detected forever. A pure deletion with no coverer is fine — its
+    // rows are pruned later, nothing goes stale.
+    let uncovered = plan
+        .changed_sources
+        .iter()
+        .filter(|s| !plan.reimported.contains(*s))
+        .count();
+    if uncovered > 0 {
+        out.push(format!(
+            "warning: {uncovered} source file(s) changed but no re-runnable test covers \
+             them in {} — their coverage may be stale. Run `fermut coverage --full` \
+             to rebuild.",
+            shown(db_path)
+        ));
+    }
+    if !plan.tests_for_sources.is_empty() {
+        out.push(format!(
+            "{} changed or removed source file(s); re-measuring the {} \
+             test file(s) that cover them.",
+            plan.changed_sources.len() + plan.deleted_sources.len(),
+            plan.tests_for_sources.len()
+        ));
+    }
+    if !plan.rerun.is_empty() {
+        let paths: String = plan
+            .rerun
+            .iter()
+            .map(|f| format!("\n  {}", shown(f)))
+            .collect();
+        out.push(format!(
+            "appending coverage for {} test path(s):{paths}",
+            plan.rerun.len()
+        ));
+    }
+    if !plan.deleted_tests.is_empty() {
+        out.push(format!(
+            "purging contexts for {} removed test file(s).",
+            plan.deleted_tests.len()
+        ));
+    }
+    out
+}
+
+fn purged_notice(purged: usize) -> Option<String> {
+    (purged > 0).then(|| format!("Purged {purged} stale context(s)."))
+}
+
+/// The removed source files, listed unless a long list would fill a log.
+fn pruned_notice(paths: &[String], terminal: bool) -> Option<String> {
+    if paths.is_empty() {
+        return None;
+    }
+    let list: String = if paths.len() <= 10 || terminal {
+        paths.iter().map(|p| format!("\n  {p}")).collect()
+    } else {
+        String::new()
+    };
+    Some(format!(
+        "dropping {} removed source file(s):{list}",
+        paths.len()
+    ))
 }
 
 /// What an incremental refresh has to do, derived from the fingerprint diff and
@@ -877,18 +920,24 @@ fn run_pytest(
                     && !r.conftest_error
                     && r.config_error.is_none()
             });
-        if !passed {
-            eprintln!("warning: tests failed; coverage was still recorded for the tests that ran.");
-        }
-        return Ok(passed);
+        return Ok(warn_failed(
+            passed,
+            "tests failed; coverage was still recorded for the tests that ran.",
+        ));
     }
-    if !status.success() {
-        eprintln!(
-            "warning: pytest exited with a failure status; coverage was still \
-             recorded for the tests that ran."
-        );
+    Ok(warn_failed(
+        status.success(),
+        "pytest exited with a failure status; coverage was still \
+         recorded for the tests that ran.",
+    ))
+}
+
+/// `passed`, after printing `warning` when it's false.
+fn warn_failed(passed: bool, warning: &str) -> bool {
+    if !passed {
+        eprintln!("warning: {warning}");
     }
-    Ok(status.success())
+    passed
 }
 
 /// Combine the parallel data files pytest-cov failed to combine into `db_path`
@@ -1011,34 +1060,8 @@ enum Done {
 /// Print a short "what now" footer. If the loaded config doesn't already wire
 /// coverage, tell the user the one thing they need to do.
 fn report_done(loaded: &LoadedConfig, db_path: &Path, done: Done) {
-    match done {
-        Done::Full => eprintln!("\nWrote {}.", shown(db_path)),
-        Done::Incremental {
-            reran,
-            removed,
-            pruned_files,
-        } => {
-            let mut parts: Vec<String> = Vec::new();
-            if reran > 0 {
-                parts.push(format!("re-ran {reran} test file(s)"));
-            }
-            if removed > 0 {
-                parts.push(format!("dropped {removed} removed test file(s)"));
-            }
-            if pruned_files > 0 {
-                parts.push(format!("dropped {pruned_files} removed source file(s)"));
-            }
-            if parts.is_empty() {
-                // Source changed but no coverer was re-runnable (see the warning
-                // above); the baseline advanced but the DB is otherwise unchanged.
-                eprintln!("\nCoverage baseline updated (nothing to re-run).");
-            } else {
-                eprintln!("\nRefreshed coverage — {}.", parts.join(", "));
-            }
-        }
-    }
-    let configured = loaded.file.coverage.is_some();
-    if configured {
+    eprintln!("\n{}", done_notice(db_path, &done));
+    if loaded.file.coverage.is_some() {
         eprintln!("`fermut run` will use it.");
     } else {
         // The config resolves paths from its own directory.
@@ -1048,6 +1071,34 @@ fn report_done(loaded: &LoadedConfig, db_path: &Path, done: Done) {
             shown(db_path),
             display_rel(db_path, &loaded.base_dir)
         );
+    }
+}
+
+fn done_notice(db_path: &Path, done: &Done) -> String {
+    let Done::Incremental {
+        reran,
+        removed,
+        pruned_files,
+    } = done
+    else {
+        return format!("Wrote {}.", shown(db_path));
+    };
+    let parts: Vec<String> = [
+        (reran, "re-ran", "test"),
+        (removed, "dropped", "removed test"),
+        (pruned_files, "dropped", "removed source"),
+    ]
+    .into_iter()
+    .filter(|(n, ..)| **n > 0)
+    .map(|(n, did, what)| format!("{did} {n} {what} file(s)"))
+    .collect();
+    if parts.is_empty() {
+        // Source changed but no coverer was re-runnable (see
+        // [`refresh_notices`]); the baseline advanced but the DB is otherwise
+        // unchanged.
+        "Coverage baseline updated (nothing to re-run).".into()
+    } else {
+        format!("Refreshed coverage — {}.", parts.join(", "))
     }
 }
 

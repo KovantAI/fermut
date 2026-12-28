@@ -286,6 +286,10 @@ pub enum MemoryCap {
 /// Default for [`SidecarConfig::cache_audit_rate`].
 pub const DEFAULT_CACHE_AUDIT_RATE: f64 = 0.05;
 
+/// Default wall-clock cap for the baseline (full-suite) run. Generous because
+/// the whole suite runs once; raise with `--baseline-timeout` for big suites.
+pub const DEFAULT_BASELINE_TIMEOUT_SECS: u64 = 300;
+
 /// Default `--timeout-factor`. On schemata runs it cut wall time 1.2–3.4× on
 /// repos with hung mutants and flipped only 2 slow survivors (more-itertools)
 /// to timed out across 6 repos (benchmarks/schemata/results/tf/).
@@ -512,6 +516,13 @@ impl Config {
         } else {
             self.exec.baseline_timeout_secs.max(self.exec.timeout_secs)
         }
+    }
+
+    /// [`Self::timeout_ceiling_secs`] for `config_hash` and the cache scope.
+    /// `None` at the default, which isn't fed so default runs keep their
+    /// history and cache.
+    pub(crate) fn hashed_timeout_ceiling(&self) -> Option<u64> {
+        Some(self.timeout_ceiling_secs()).filter(|s| *s != DEFAULT_BASELINE_TIMEOUT_SECS)
     }
 }
 

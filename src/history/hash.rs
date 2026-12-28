@@ -23,7 +23,7 @@ fn feed(h: &mut Sha256, bytes: &[u8]) {
 /// Render `p` relative to `root` when it sits under it, else the path as-is.
 /// Keeps the hash stable across checkouts (absolute paths vary per machine)
 /// while still distinguishing a run pointed at a *different* suite/file.
-fn rel_to(root: &Path, p: &Path) -> String {
+pub(crate) fn rel_to(root: &Path, p: &Path) -> String {
     p.strip_prefix(root)
         .unwrap_or(p)
         .to_string_lossy()
@@ -97,10 +97,8 @@ fn hash_with_shard(cfg: &Config, shard: Option<(u32, u32)>, mutants_from: Option
         python,
         isolation: _,
         timeout_secs,
-        // The two below move only the ceiling of a mutant's timeout. Not fed
-        // so far; feeding them would split existing history.
-        timeout_explicit: _,
-        baseline_timeout_secs: _,
+        timeout_explicit: _,      // fed through `hashed_timeout_ceiling`
+        baseline_timeout_secs: _, // same
         timeout_factor,
         baseline_secs: _, // a measurement, differs every run
         max_time_secs: _, // a leftover wave must share its first run's hash
@@ -137,6 +135,12 @@ fn hash_with_shard(cfg: &Config, shard: Option<(u32, u32)>, mutants_from: Option
     }
     h.update(b"|timeout=");
     h.update(timeout_secs.to_le_bytes());
+    // The same `--timeout` caps a slow mutant at 30 s when explicit and at
+    // `--baseline-timeout` when it's the default.
+    if let Some(secs) = cfg.hashed_timeout_ceiling() {
+        h.update(b"|timeout_ceiling=");
+        h.update(secs.to_le_bytes());
+    }
     // Scores under a budgeted timeout aren't comparable with flat-timeout
     // ones. Fed only when set, so existing hashes are unchanged.
     if let Some(f) = timeout_factor {

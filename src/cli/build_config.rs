@@ -26,9 +26,6 @@ mod coverage;
 use coverage::{resolve_coverage, CoverageFlags};
 
 pub(super) const DEFAULT_TIMEOUT_SECS: u64 = 30;
-/// Default wall-clock cap for the baseline (full-suite) run. Generous because
-/// the whole suite runs once; raise with `--baseline-timeout` for big suites.
-pub(super) const DEFAULT_BASELINE_TIMEOUT_SECS: u64 = 300;
 
 /// Resolve smart test ordering from the CLI force-off/force-on flags and the
 /// config value. Pure so the precedence is unit-tested.
@@ -525,7 +522,7 @@ fn resolve_runner(
     let baseline_timeout_secs = cli
         .baseline_timeout
         .or(file.baseline_timeout)
-        .unwrap_or(DEFAULT_BASELINE_TIMEOUT_SECS);
+        .unwrap_or(crate::config::DEFAULT_BASELINE_TIMEOUT_SECS);
     let max_time_secs = cli.max_time.or(file.max_time);
     if let Some(s) = cli.baseline_secs {
         anyhow::ensure!(

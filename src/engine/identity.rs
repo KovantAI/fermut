@@ -827,7 +827,7 @@ mod tests {
         let base = default_config(&tmp.path().canonicalize().unwrap());
         let hashes = |c: &Config| (crate::history::config_hash(c), compute_scope_prefix(c));
         let before = hashes(&base);
-        let mut wrong = Vec::new();
+        let (mut got, mut wanted) = (Vec::new(), Vec::new());
         let mut listed = Vec::new();
         for (changes, want) in [
             (BOTH, (true, true)),
@@ -840,16 +840,15 @@ mod tests {
                 change(&mut c);
                 assert_ne!(format!("{c:?}"), format!("{base:?}"), "{name}: no change");
                 let after = hashes(&c);
-                let got = (after.0 != before.0, after.1 != before.1);
-                if got != want {
-                    wrong.push(format!(
-                        "{name}: changes (config_hash, cache scope) {got:?}, want {want:?}"
-                    ));
-                }
+                got.push((name, after.0 != before.0, after.1 != before.1));
+                wanted.push((name, want.0, want.1));
                 listed.push(name.to_string());
             }
         }
-        assert!(wrong.is_empty(), "{wrong:#?}");
+        assert_eq!(
+            got, wanted,
+            "(setting, changes config_hash, changes cache scope)"
+        );
 
         // Every setting is listed. `{:#?}` prints fields of `Config` indented
         // by 4 and those of the structs grouped in it by 8.

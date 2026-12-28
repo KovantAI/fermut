@@ -17,15 +17,22 @@ use std::path::{Path, PathBuf};
 /// to have pytest: the active `VIRTUAL_ENV`, then a `.venv` found walking up
 /// from `scope` (stopping at a repo root). Returns `None` when none is found.
 pub fn resolve_python(scope: &Path, explicit: Option<&Path>) -> Option<PathBuf> {
+    let active = std::env::var_os("VIRTUAL_ENV").map(PathBuf::from);
+    resolve_python_in(scope, explicit, active.as_deref())
+}
+
+/// Env-free core of [`resolve_python`]; `active` is the `VIRTUAL_ENV` value.
+fn resolve_python_in(
+    scope: &Path,
+    explicit: Option<&Path>,
+    active: Option<&Path>,
+) -> Option<PathBuf> {
     if let Some(p) = explicit {
         return Some(resolve_explicit(p));
     }
-    if let Some(venv) = std::env::var_os("VIRTUAL_ENV") {
-        if let Some(py) = venv_python(Path::new(&venv)) {
-            return Some(py);
-        }
-    }
-    discover_dot_venv(scope)
+    active
+        .and_then(venv_python)
+        .or_else(|| discover_dot_venv(scope))
 }
 
 /// Resolve an executable `name` (e.g. `ty`, `ruff`) to an absolute path,
@@ -171,6 +178,22 @@ mod tests {
     }
 
     #[test]
+    fn active_venv_wins_over_dot_venv_but_not_over_explicit() {
+        let root = tmp("active");
+        let dot = make_venv(&root.join(".venv"));
+        let active = root.join("active");
+        let py = make_venv(&active);
+        let other = Path::new("/opt/py/bin/python3.12");
+
+        let got = |explicit, active| resolve_python_in(&root, explicit, active);
+        assert_eq!(got(None, Some(&active)), Some(py));
+        assert_eq!(got(Some(other), Some(&active)), Some(other.to_path_buf()));
+        // A stale `VIRTUAL_ENV` (venv since deleted) falls back to `.venv`.
+        assert_eq!(got(None, Some(&root.join("gone"))), Some(dot));
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
     fn discovers_dot_venv_walking_up_and_stops_at_repo_root() {
         let root = tmp("walk");
         let repo = root.join("repo");
@@ -206,12 +229,7 @@ mod tests {
         let bin = root.join("bin");
         fs::create_dir_all(&bin).unwrap();
         // On Windows `which` needs the executable extension.
-        let exe = if cfg!(windows) {
-            "faketool.exe"
-        } else {
-            "faketool"
-        };
-        let tool = bin.join(exe);
+        let tool = bin.join(format!("faketool{}", std::env::consts::EXE_SUFFIX));
         make_exe(&tool);
 
         assert_eq!(resolve_tool_in("faketool", Some(&bin)), Some(tool));

@@ -11,8 +11,8 @@
 //! kills every attributed mutant (`keep`). Everything outside it can go
 //! together. Greedy set cover over the dominator kill-sets: a test killing a
 //! dominator also kills every mutant it subsumes, so covering the dominators
-//! covers all kills. With `.coverage`, every recorded-file line some test
-//! runs joins the cover too, so dropping the rest loses no line either.
+//! covers all kills. With `.coverage`, every measured line some test runs
+//! joins the cover too, so dropping the rest loses no measured line either.
 //! - **no kills**: covers a recorded file (from `.coverage` contexts) yet
 //!   kills nothing. Kill-sets list only failing tests, so this class needs
 //!   the coverage join.
@@ -115,10 +115,14 @@ fn cover(mut open: Vec<Vec<String>>) -> BTreeSet<String> {
     keep
 }
 
-/// For each line (and, under branch coverage, each arc) of a file the
-/// recording scored (killed or survived mutants) that some test runs, the
-/// sorted pytest node ids running it; identical sets collapse into one. Files outside the recording are left out, so a test of
-/// unrecorded code isn't reported as killing nothing.
+/// For each line (and, under branch coverage, each arc) that some test runs,
+/// the sorted pytest node ids running it; identical sets collapse into one.
+///
+/// Lines of files the recording scored (killed or survived mutants) all
+/// count. A line of any other file counts only when every test running it is
+/// already reported, through a kill or a scored file: a test of unrecorded
+/// code alone isn't reported as killing nothing, and since it is never listed
+/// for removal, the lines it runs are safe.
 pub fn coverage_lines(coverage: &Path, records: &[Record]) -> Result<Vec<Vec<String>>> {
     let files: BTreeSet<String> = records
         .iter()
@@ -139,28 +143,40 @@ pub fn coverage_lines(coverage: &Path, records: &[Record]) -> Result<Vec<Vec<Str
                 .map(|(f, by_arc)| (f, by_arc.into_values().collect())),
         );
     let mut out: BTreeSet<Vec<String>> = BTreeSet::new();
+    let mut unrecorded: BTreeSet<Vec<String>> = BTreeSet::new();
     let mut matched = false;
     for (stored, sets) in per_file {
         let stored = stored.replace('\\', "/");
-        if !files.iter().any(|f| same_file(&stored, f)) {
-            continue;
-        }
-        matched = true;
+        let recorded = files.iter().any(|f| same_file(&stored, f));
+        matched |= recorded;
+        let into = if recorded { &mut out } else { &mut unrecorded };
         for contexts in sets {
             let tests: BTreeSet<String> = contexts.iter().filter_map(|c| test_id(c)).collect();
             if !tests.is_empty() {
-                out.insert(tests.into_iter().collect());
+                into.insert(tests.into_iter().collect());
             }
         }
     }
     if !matched && !files.is_empty() {
         tracing::warn!(
             "no file in {} matches a recorded mutant's file (e.g. {}); \
-             the cover uses kill-sets only",
+             tests that kill nothing can't be listed",
             coverage.display(),
             files.first().expect("non-empty")
         );
     }
+    let reported: BTreeSet<String> = records
+        .iter()
+        .filter(|r| r.status == "killed")
+        .flat_map(|r| &r.kill_set)
+        .chain(out.iter().flatten())
+        .cloned()
+        .collect();
+    out.extend(
+        unrecorded
+            .into_iter()
+            .filter(|tests| tests.iter().all(|t| reported.contains(t))),
+    );
     Ok(out.into_iter().collect())
 }
 
@@ -292,7 +308,7 @@ mod tests {
         ];
         let got = coverage_lines(&db, &records).unwrap();
         // Line 1: phases folded, `./` stripped, collect/import-time dropped.
-        // Line 2: `b` alone. Line 3 (import-time only) can't be lost. b.py out.
+        // Line 2: `b` alone. Line 3 (import-time only) can't be lost.
         assert_eq!(
             got,
             vec![
@@ -300,6 +316,32 @@ mod tests {
                 vec!["tests/t.py::b".to_string()],
             ]
         );
+    }
+
+    /// b.py has no recorded mutant. `x` and `y` share every kill in a.py, so
+    /// kills alone keep `x`; only `y` runs b.py line 1, so `y` stays instead.
+    /// b.py line 2 is also run by `z`, which has no row: no set, no row for it.
+    #[test]
+    fn cover_keeps_the_only_test_running_a_line_of_an_unrecorded_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db = tmp.path().join(".coverage");
+        let conn = rusqlite::Connection::open(&db).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE context (id integer primary key, context text);
+             CREATE TABLE file (id integer primary key, path text);
+             CREATE TABLE line_bits (file_id integer, context_id integer, numbits blob);
+             INSERT INTO context VALUES (1,'t.py::x|run'),(2,'t.py::y|run'),(3,'t.py::z|run');
+             INSERT INTO file VALUES (10,'a.py'),(11,'b.py');
+             INSERT INTO line_bits VALUES (10,1,x'02'),(10,2,x'02'),
+                 (11,2,x'06'),(11,3,x'04');",
+        )
+        .unwrap();
+        drop(conn);
+        let records = [rec("a.py@1:x:a->b", "killed", &["t.py::x", "t.py::y"])];
+        let got = coverage_lines(&db, &records).unwrap();
+        let rows = per_test(&records, &got);
+        let keep: Vec<(&str, bool)> = rows.iter().map(|r| (r.test.as_str(), r.keep)).collect();
+        assert_eq!(keep, [("t.py::x", false), ("t.py::y", true)]);
     }
 
     /// Mutant ids absolute, `.coverage` relative: the file still matches.

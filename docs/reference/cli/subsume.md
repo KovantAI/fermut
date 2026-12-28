@@ -107,6 +107,7 @@ cover: keep 3 to keep every kill and covered line; the other 2 can go together:
   no kills   tests/test_calc.py::test_label_smoke
   redundant  tests/test_calc.py::test_add_again (2 kills, all shared)
   (1 redundant tests kept: dropping them too would lose kills or lines)
+covered line = a line in this .coverage: code it doesn't measure isn't guarded
 ```
 
 - **sole killer**: kills at least one mutant no other test kills.
@@ -126,18 +127,23 @@ blind to test run time.
 
 Kills alone can drop coverage: a test may be the only one running a line
 whose mutants all survived, or a line no operator mutates. With
-`--coverage`, every line of a recorded file that some test runs joins the
-cover, so the tests outside it go without losing a kill *or* a line. Under
+`--coverage`, every line in `.coverage` that some test runs joins the
+cover, so the tests outside it go without losing a kill *or* a line. That
+includes files with no recorded mutant, such as those under
+`[tool.fermut] exclude`; a test that runs only such files is not reported at
+all, so it is never listed as removable. Code outside the measured source
+(`--source`) is not in `.coverage` and is not guarded, and neither is a line
+that runs only on some runs, such as a timing race. Under
 branch coverage (`--cov-branch`) every branch arc joins it too, so a test
 that is the only one taking a branch stays even when others run its lines.
 Lines only import time runs are left out: no test owns them. Without
 `--coverage` the cover guards kills only. Mutant paths and `.coverage` paths
 match whether either is absolute or relative; if no recorded file matches,
-fermut warns that the cover uses kills only.
+fermut warns that it can't list tests that kill nothing.
 
 Errored mutants carry no kill-set. When more than half the records errored,
 fermut warns: the verdicts rest on the few kills left, and code only errored
-mutants touched drops out of the coverage scope. Fix the errors and
+mutants touched no longer counts toward **no kills**. Fix the errors and
 re-record.
 
 Parametrized cases outside the cover are grouped under their test function

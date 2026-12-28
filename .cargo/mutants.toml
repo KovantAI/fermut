@@ -46,8 +46,8 @@ exclude_re = [
     # Only prints the "what now" footer to stderr (its text: `done_notice`).
     'src/cli/subcmd/coverage.rs:.*replace report_done with \(\)',
     # These conditions only gate a warning on stderr.
-    'src/cli/subcmd/coverage.rs:.*delete ! in warn_failed',
-    'src/cli/subcmd/coverage.rs:.*(match guard core == "sysmon"|replace == with !=).* in set_coverage_core',
+    'src/cli/subcmd/coverage/pytest.rs:.*delete ! in warn_failed',
+    'src/cli/subcmd/coverage/pytest.rs:.*(match guard core == "sysmon"|replace == with !=).* in set_coverage_core',
     # Launches the user's browser.
     'src/cli/subcmd/dashboard.rs:.*replace open_in_browser with \(\)',
     # Its whole body is `#[cfg]`ed to macOS and Windows.

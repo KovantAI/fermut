@@ -41,7 +41,7 @@ pub(crate) fn stale_coverage_witness(
         || crate::config::default_tests_dir(source_root),
         Path::to_path_buf,
     );
-    crate::cli::content_staleness(coverage, source_root, &tests_dir, base_dir)
+    super::fingerprints::content_staleness(coverage, source_root, &tests_dir, base_dir)
         .unwrap_or_else(|| newer_source_than_coverage(coverage, source_root, tests, project_root))
 }
 

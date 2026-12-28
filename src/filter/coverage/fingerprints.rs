@@ -18,9 +18,10 @@ use crate::util::{fingerprint_tree, rel_to};
 /// v2: import-time lines are recorded under `<test module>|collect` instead of
 /// `""`; the rebuild gives an existing DB those contexts.
 /// v3: recorded with a core that keeps per-test contexts (see
-/// [`set_coverage_core`](super::set_coverage_core)). A v2 DB built on Python 3.14 credits each line to
-/// only the first test that ran it, so it must be rebuilt, not trusted.
-pub(super) const CURRENT_FP_V: u32 = 3;
+/// `set_coverage_core` in `cli/subcmd/coverage/pytest.rs`). A v2 DB built on
+/// Python 3.14 credits each line to only the first test that ran it, so it
+/// must be rebuilt, not trusted.
+pub(crate) const CURRENT_FP_V: u32 = 3;
 
 /// Content fingerprints of the test AND source trees, stored beside the
 /// `.coverage` DB so the incremental refresh can tell what actually changed by
@@ -37,36 +38,38 @@ pub(super) const CURRENT_FP_V: u32 = 3;
 ///    incremental DB safe for a diff-scoped `fermut run` (`--since`), whose
 ///    mutants sit on exactly those changed source lines.
 #[derive(Debug, Default, Serialize, Deserialize)]
-pub(super) struct Fingerprints {
+pub(crate) struct Fingerprints {
     /// Schema version. Always written as [`CURRENT_FP_V`]; a sidecar carrying
     /// any other value is discarded on load, triggering a full rebuild.
-    pub(super) v: u32,
+    pub(crate) v: u32,
     /// base-dir-relative test-file path (forward slashes) → hex sha256.
     #[serde(default)]
-    pub(super) tests: BTreeMap<String, String>,
+    pub(crate) tests: BTreeMap<String, String>,
     /// base-dir-relative source-file path (forward slashes) → hex sha256.
     #[serde(default)]
-    pub(super) sources: BTreeMap<String, String>,
+    pub(crate) sources: BTreeMap<String, String>,
     /// The source tree the DB measures (`--cov`), base-dir-relative with
     /// forward slashes (`.` for the base dir), or absolute outside it. A
     /// refresh must measure the same tree: a narrower one re-runs tests
     /// whose new contexts miss every other file. `None` from older fermut.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(super) source: Option<String>,
+    pub(crate) source: Option<String>,
     /// Built with `--subprocess`: lines a test's child processes run are
     /// credited to that test. Later refreshes keep measuring that way, so
     /// the re-run tests match the rest of the DB.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub(super) subprocess: bool,
+    pub(crate) subprocess: bool,
 }
 
-pub(super) fn fingerprints_path(db_path: &Path) -> PathBuf {
+/// Sidecar path: the DB path with `.fermut-fingerprints.json` appended, so a
+/// cache that captures the `.coverage` DB captures its baseline too.
+pub(crate) fn fingerprints_path(db_path: &Path) -> PathBuf {
     let mut s = db_path.as_os_str().to_owned();
     s.push(".fermut-fingerprints.json");
     PathBuf::from(s)
 }
 
-pub(super) fn load_fingerprints(db_path: &Path) -> Option<Fingerprints> {
+pub(crate) fn load_fingerprints(db_path: &Path) -> Option<Fingerprints> {
     let raw = std::fs::read_to_string(fingerprints_path(db_path)).ok()?;
     let fp: Fingerprints = serde_json::from_str(&raw).ok()?;
     // A different schema version means the stored maps may not mean what this
@@ -113,7 +116,7 @@ pub(crate) fn content_staleness(
     Some(changed.map(|k| base_dir.join(k)))
 }
 
-pub(super) fn save_fingerprints(db_path: &Path, fp: &Fingerprints) -> Result<()> {
+pub(crate) fn save_fingerprints(db_path: &Path, fp: &Fingerprints) -> Result<()> {
     let path = fingerprints_path(db_path);
     let raw = serde_json::to_string_pretty(fp).context("serializing coverage fingerprints")?;
     std::fs::write(&path, raw).with_context(|| format!("writing {}", path.display()))?;
@@ -129,7 +132,7 @@ pub(crate) fn seed_fingerprints(db_path: &Path, tests: &Path, source: &Path, bas
 
 /// Content fingerprints of both trees, keyed by base-dir-relative path with
 /// forward slashes (matching purge prefixes and recorded pytest node ids).
-pub(super) fn current_fingerprints(tests: &Path, source: &Path, base_dir: &Path) -> Fingerprints {
+pub(crate) fn current_fingerprints(tests: &Path, source: &Path, base_dir: &Path) -> Fingerprints {
     let tests_fp = fingerprint_tree(tests, base_dir);
     let mut sources = fingerprint_tree(source, base_dir);
     // When the tests tree lives under the source tree (e.g. source_root ".",
@@ -167,7 +170,7 @@ pub(crate) fn recorded_source(db_path: &Path, base_dir: &Path) -> Option<PathBuf
 }
 
 /// Keys whose value differs between `current` and `prior` (new or modified).
-pub(super) fn changed_keys(
+pub(crate) fn changed_keys(
     current: &BTreeMap<String, String>,
     prior: &BTreeMap<String, String>,
 ) -> Vec<String> {
@@ -179,7 +182,7 @@ pub(super) fn changed_keys(
 }
 
 /// Keys present in `prior` but gone from `current` (deleted files).
-pub(super) fn deleted_keys(
+pub(crate) fn deleted_keys(
     current: &BTreeMap<String, String>,
     prior: &BTreeMap<String, String>,
 ) -> Vec<String> {
@@ -192,7 +195,7 @@ pub(super) fn deleted_keys(
 
 /// Like [`changed_keys`] but resolves each changed key back to an absolute path
 /// under `base_dir` (for handing to pytest).
-pub(super) fn changed_paths(
+pub(crate) fn changed_paths(
     current: &BTreeMap<String, String>,
     prior: &BTreeMap<String, String>,
     base_dir: &Path,

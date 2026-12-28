@@ -331,6 +331,16 @@ fn drift_gone_before_put_back_costs_no_restore() {
 }
 
 #[test]
+fn put_back_answers_at_once_when_nothing_is_waiting() {
+    let tmp = tempfile::tempdir().unwrap();
+    let schema = fake_schema(tmp.path(), "");
+    assert!(put_back(&schema));
+    assert_eq!(schema.empty_pauses.load(Ordering::Relaxed), 0, "no pause");
+    schema.drift_off.store(true, Ordering::Release);
+    assert!(!put_back(&schema), "off for good, even with a clean tree");
+}
+
+#[test]
 fn drift_that_keeps_vanishing_stops_serving_after_max_empty_pauses() {
     let tmp = tempfile::tempdir().unwrap();
     let schema = fake_schema(tmp.path(), "");

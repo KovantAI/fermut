@@ -134,14 +134,20 @@ fn check_coverage_freshness(
     // about it: check the PATH instead, which reads as stale, and the
     // refresh then rebuilds fully over the new tree.
     let canon = |q: &Path| q.canonicalize().unwrap_or_else(|_| q.to_path_buf());
-    let cov_source = crate::cli::subcmd::coverage::recorded_source(&p, &cov_base)
+    let cov_source = crate::filter::coverage::fingerprints::recorded_source(&p, &cov_base)
         .filter(|r| canon(source_root).starts_with(canon(r)))
         .unwrap_or_else(|| match source_root.parent() {
             Some(dir) if source_root.is_file() => dir.to_path_buf(),
             _ => source_root.to_path_buf(),
         });
-    let by_content =
-        || crate::cli::subcmd::coverage::content_staleness(&p, &cov_source, &tests_dir, &cov_base);
+    let by_content = || {
+        crate::filter::coverage::fingerprints::content_staleness(
+            &p,
+            &cov_source,
+            &tests_dir,
+            &cov_base,
+        )
+    };
     let mut content = by_content();
     // An auto-discovered DB that `fermut coverage` manages refreshes
     // incrementally in seconds; dropping it instead runs every mutant

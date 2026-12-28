@@ -980,7 +980,12 @@ fn sidecar_stale_project(schema: &str) -> (tempfile::TempDir, PathBuf) {
     let conn = rusqlite::Connection::open(&db).unwrap();
     conn.execute_batch(schema).unwrap();
     drop(conn);
-    crate::cli::subcmd::coverage::seed_fingerprints(&db, &root.join("tests"), &root, &root);
+    crate::filter::coverage::fingerprints::seed_fingerprints(
+        &db,
+        &root.join("tests"),
+        &root,
+        &root,
+    );
     std::fs::write(&src, "x = 2\n").unwrap();
     set_mtime(&src, 1000);
     set_mtime(&db, 2000);

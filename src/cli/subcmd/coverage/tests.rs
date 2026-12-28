@@ -1,7 +1,9 @@
 use std::collections::BTreeMap;
+use std::process::Command;
 
-use super::fingerprints::CURRENT_FP_V;
+use super::pytest::*;
 use super::*;
+use crate::filter::coverage::fingerprints::{fingerprints_path, recorded_source, CURRENT_FP_V};
 
 #[test]
 fn coverage_runner_setting_overrides_detection() {

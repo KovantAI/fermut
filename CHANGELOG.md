@@ -14,6 +14,10 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
   up to a project-wide result. Under `verdicts` in `--format json`.
 
 ### Fixed
+- A `--max-time` run whose budget is spent now still reports cached verdicts. It
+  skipped every remaining mutant as `time-budget`, cached or not, so the score
+  left out known results. `--only-dominators` runs no longer keep testing past
+  the budget in their second pass.
 - Runs on different parts of a project now share cached verdicts. If any source
   file was never credited to a test, a run on `src/billing` and one on `src`
   keyed the same mutants differently and re-ran all of them. A run on one folder

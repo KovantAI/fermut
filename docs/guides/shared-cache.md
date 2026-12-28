@@ -65,6 +65,10 @@ reads as a kill. So:
   that fails verification. A reader without it (a fork PR) can't check
   signatures and relies on who can write the store.
 
+- **Share only the files in the table above** through a store others can
+  write to. `ty-cache.json`, which remembers the mutants `ty` rejects, isn't
+  signed: a forged entry skips a mutant without testing it.
+
 The cache holds file paths, test node ids and hashes, not source code.
 
 ## GitLab CI

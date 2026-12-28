@@ -317,11 +317,13 @@ How it works:
   run is recorded as `skipped` with filter `time-budget`. Mutants another
   shard owns or no test covers keep their `shard` / `coverage` skip, so the
   "not tested" count and `merge`'s never-tested count cover only real work
-  left undone. Mutants already **in flight finish** — the ceiling is soft by
+  left undone. A mutant with a [cached verdict](../../concepts/caching.md)
+  that still holds is reported with it, budget or not, so repeated time-boxed
+  runs add up. Mutants already **in flight finish** — the ceiling is soft by
   one slowest-mutant.
 - Budget-skipped mutants are **excluded from the score denominator** (like a
   coverage or shard skip), so the reported score is over the mutants that
-  actually ran. The count surfaces in the summary line
+  ran or had a cached verdict. The count surfaces in the summary line
   (`skipped: N (time-budget N)`) and as a `WARN` log, so a truncated run never
   looks like a clean full sweep. A run where the budget expired before *any*
   mutant ran scores **N/A**, not a vacuous 100%.

@@ -59,6 +59,10 @@ src/
 Every `mod.rs` opens with `//!` documenting what lives where. Start there
 when navigating an unfamiliar area.
 
+`tests/architecture.rs` lists the modules in layers and fails when one imports
+a module from a higher layer. Move the shared code down rather than adding an
+exception.
+
 ## Workflow
 
 1. **Branch** off `main`. Use a descriptive name (`add-keyword-arg-drop`,

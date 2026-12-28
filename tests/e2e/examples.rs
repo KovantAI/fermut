@@ -640,7 +640,9 @@ fn schemata_gives_the_same_verdicts_as_a_normal_run() {
     let verdicts = |extra: &[&str]| -> std::collections::BTreeMap<String, String> {
         // Pinned jobs: a schema needs 2 mutants per worker to get a template,
         // and this fixture's ~40 must clear that on a many-core runner too.
-        run_outcomes(proj, &[&["--timeout", "5", "--jobs", "4"], extra].concat())
+        // No `--timeout`: the default budget grows with the baseline, while a
+        // flat 5 s timed out a cold pytest start on a slow CI runner.
+        run_outcomes(proj, &[&["--jobs", "4"], extra].concat())
             .iter()
             .filter(|o| o["status"] != "skipped")
             .map(|o| {
@@ -675,7 +677,7 @@ fn schemata_gives_the_same_verdicts_as_a_normal_run() {
             "--fail-under",
             "0",
         ])
-        .args(["--timeout", "5", "--jobs", "4", "--schemata"])
+        .args(["--jobs", "4", "--schemata"])
         .arg(proj.join("src"))
         .arg("--tests")
         .arg(proj.join("tests"))
@@ -708,7 +710,7 @@ fn schemata_gives_the_same_verdicts_as_a_normal_run() {
         run_outcomes(
             proj,
             &[
-                &["--timeout", "5", "--jobs", "4", "--record-kill-sets"],
+                &["--jobs", "4", "--record-kill-sets"],
                 &[path.to_str().unwrap()][..],
                 extra,
             ]

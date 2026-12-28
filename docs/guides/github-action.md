@@ -13,7 +13,7 @@ the job summary.
 | `KovantAI/fermut/trend` | Combine shard reports, record a score history, and gate on regressions |
 
 All four are released under the repository's tags. Pin to a release
-tag such as `@v0.10.0`. With no `fermut-version` input, each action
+tag such as `@v0.11.0`. With no `fermut-version` input, each action
 installs the fermut release that matches a `vX.Y.Z` tag, or for a commit
 SHA pin the version that commit was released as, so a dependabot bump of
 the pin moves fermut with it. A branch ref installs the latest fermut from
@@ -63,7 +63,7 @@ jobs:
       - uses: actions/checkout@<sha>
         with:
           fetch-depth: 0     # optional: the action deepens a shallow clone itself
-      - uses: KovantAI/fermut@v0.10.0
+      - uses: KovantAI/fermut@v0.11.0
         with:
           fail-under: "80"
 ```
@@ -105,7 +105,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@<sha>
-      - uses: KovantAI/fermut@v0.10.0
+      - uses: KovantAI/fermut@v0.11.0
         with:
           warm-only: "true"
 ```
@@ -121,7 +121,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@<sha>
-      - uses: KovantAI/fermut@v0.10.0
+      - uses: KovantAI/fermut@v0.11.0
         with:
           warm-only: "true"
 
@@ -134,7 +134,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@<sha>
-      - uses: KovantAI/fermut/sweep@v0.10.0
+      - uses: KovantAI/fermut/sweep@v0.11.0
         with:
           shard: ${{ matrix.shard }}/4
 
@@ -142,7 +142,7 @@ jobs:
     needs: shard
     runs-on: ubuntu-latest
     steps:
-      - uses: KovantAI/fermut/merge@v0.10.0
+      - uses: KovantAI/fermut/merge@v0.11.0
         with:
           fail-under: "70"
 ```
@@ -189,7 +189,7 @@ leftover job that tests what the shards didn't start:
 ```yaml
   shard:
     # ... as above, plus:
-      - uses: KovantAI/fermut/sweep@v0.10.0
+      - uses: KovantAI/fermut/sweep@v0.11.0
         with:
           shard: ${{ matrix.shard }}/4
           args: --max-time 2400
@@ -199,7 +199,7 @@ leftover job that tests what the shards didn't start:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@<sha>
-      - uses: KovantAI/fermut/sweep@v0.10.0
+      - uses: KovantAI/fermut/sweep@v0.11.0
         with:
           leftovers: "true"
 
@@ -239,7 +239,7 @@ jobs:
       contents: write   # push the fermut-history branch
     steps:
       - uses: actions/checkout@<sha>
-      - uses: KovantAI/fermut/trend@v0.10.0
+      - uses: KovantAI/fermut/trend@v0.11.0
         with:
           fail-on-regression: "1"
 ```
@@ -324,7 +324,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@<sha>
-      - uses: KovantAI/fermut/sweep@v0.10.0
+      - uses: KovantAI/fermut/sweep@v0.11.0
         with:
           project: ${{ matrix.project }}
           shard: ${{ matrix.shard }}/2
@@ -332,7 +332,7 @@ jobs:
     needs: sweep
     runs-on: ubuntu-latest
     steps:
-      - uses: KovantAI/fermut/merge@v0.10.0
+      - uses: KovantAI/fermut/merge@v0.11.0
         with:
           fail-under: "70"
           projects: |
@@ -379,7 +379,7 @@ jobs:
     steps:
       - uses: actions/checkout@<sha>
       - id: fermut
-        uses: KovantAI/fermut@v0.10.0
+        uses: KovantAI/fermut@v0.11.0
         with:
           working-directory: ${{ matrix.package }}
           cache-key-prefix: fermut-${{ strategy.job-index }}
@@ -391,7 +391,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: >
-          uvx fermut@0.10.0 pr-comment
+          uvx fermut@0.11.0 pr-comment
           --markdown "${{ steps.fermut.outputs.report-markdown }}"
           --marker "<!-- fermut:${{ matrix.package }} -->"
 ```
@@ -442,7 +442,7 @@ with the credentials scoped to that step, and set `install-command: ""`:
   env:
     UV_INDEX_PRIVATE_PASSWORD: ${{ secrets.REGISTRY_TOKEN }}
   run: uv sync --dev
-- uses: KovantAI/fermut@v0.10.0
+- uses: KovantAI/fermut@v0.11.0
   with:
     install-command: ""
 ```

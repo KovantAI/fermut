@@ -48,7 +48,10 @@ What that buys:
   tests.
 
 Kill-sets describe the suite as it was recorded. Re-record after the tests
-change.
+change. The recording run writes the test files' hashes to
+`<kill-sets>.tests.json`; `subsume` warns when a recorded test file has since
+been edited or deleted. Keep the two files together (CI artifacts included):
+without the hashes there is no warning.
 
 ## What it computes
 
@@ -165,6 +168,11 @@ An errored mutant on a line that more than half the suite runs holds no test
 back, or it would hold back all of them; fermut warns with the count. That
 mostly happens when the test runner itself is in the measured source: record
 `.coverage` with a different runner.
+
+Lines a test runs in a child process are credited to no test, so the cover
+can't keep one for them. fermut warns with the count of such lines inside
+functions; `fermut coverage --full --subprocess` credits them. Lines run only
+while importing count too, and stay uncredited.
 
 When more than half the records errored, fermut also warns that the verdicts
 rest on the few kills left. Fix the errors and re-record.

@@ -9,6 +9,58 @@ pub(crate) fn rel_to(path: &std::path::Path, base: &std::path::Path) -> Option<s
     abs.strip_prefix(&base_abs).ok().map(|p| p.to_path_buf())
 }
 
+/// Hash every `.py` file under `dir`, keyed by base-dir-relative forward-slash
+/// path. Uses the gitignore-aware walker (same as the engine's test-suite
+/// fingerprint): a `source_root` of `.` must not drag in `.venv`/site-packages
+/// or `__pycache__` — those are gitignored/pruned, never part of the run.
+pub(crate) fn fingerprint_tree(
+    dir: &std::path::Path,
+    base_dir: &std::path::Path,
+) -> std::collections::BTreeMap<String, String> {
+    let mut out = std::collections::BTreeMap::new();
+    if !dir.exists() {
+        return out;
+    }
+    let walker = ignore::WalkBuilder::new(dir)
+        .hidden(false) // .gitignore handles `.venv`; keep non-ignored dotfiles
+        .git_ignore(true)
+        .git_global(false)
+        .require_git(false)
+        .parents(false)
+        .filter_entry(|entry| {
+            if entry.depth() == 0 {
+                return true;
+            }
+            let is_dir = entry.file_type().is_some_and(|t| t.is_dir());
+            let name = entry.file_name().to_str();
+            !(is_dir && name.is_some_and(is_pruned_dir_name))
+        })
+        .build();
+    for entry in walker.flatten() {
+        let p = entry.path();
+        if !entry.file_type().is_some_and(|t| t.is_file()) {
+            continue;
+        }
+        if p.extension().and_then(|e| e.to_str()) != Some("py") {
+            continue;
+        }
+        let Ok(bytes) = std::fs::read(p) else {
+            continue;
+        };
+        let Some(rel) = rel_to(p, base_dir) else {
+            continue;
+        };
+        let key = rel.to_string_lossy().replace('\\', "/");
+        out.insert(key, sha256_hex(&bytes));
+    }
+    out
+}
+
+pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
+    use sha2::Digest;
+    hex::encode(sha2::Sha256::digest(bytes))
+}
+
 /// Directories never copied into the worker mirror or hashed for its
 /// fingerprints: VCS metadata, virtualenvs, tool caches, agent state, and
 /// `__pycache__` (stale bytecode masks mutations). `.gitignore` drops the rest

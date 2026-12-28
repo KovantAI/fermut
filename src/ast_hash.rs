@@ -528,17 +528,48 @@ pub fn scope_layout(path: &Path) -> Option<ScopeLayout> {
 /// source order, so an outer function precedes the ones nested in it), via a
 /// source-order walk. Empty on a parse failure.
 pub(crate) fn function_spans(source: &str) -> Vec<TextRange> {
+    functions(source)
+        .into_iter()
+        .map(|(span, _)| span)
+        .collect()
+}
+
+/// 1-based lines inside function bodies: the ones importing the module doesn't
+/// run. A body on its `def` line is left out, since importing runs that line.
+pub(crate) fn function_body_lines(source: &str) -> std::collections::BTreeSet<u32> {
+    let line = |at: ruff_text_size::TextSize| {
+        1 + source.as_bytes()[..at.to_usize()]
+            .iter()
+            .filter(|b| **b == b'\n')
+            .count() as u32
+    };
+    functions(source)
+        .into_iter()
+        .filter(|(_, body)| {
+            let before = &source[..body.start().to_usize()];
+            before.trim_end_matches([' ', '\t']).ends_with('\n')
+        })
+        .flat_map(|(_, body)| line(body.start())..=line(body.end()))
+        .collect()
+}
+
+/// `(whole definition, body)` of every function, as [`function_spans`] orders
+/// them.
+fn functions(source: &str) -> Vec<(TextRange, TextRange)> {
     use ruff_python_ast::visitor::source_order::{walk_stmt, SourceOrderVisitor};
     let Ok(parsed) = parse_module(source) else {
         return Vec::new();
     };
     struct FnSpans {
-        spans: Vec<TextRange>,
+        spans: Vec<(TextRange, TextRange)>,
     }
     impl<'a> SourceOrderVisitor<'a> for FnSpans {
         fn visit_stmt(&mut self, stmt: &'a Stmt) {
             if let Stmt::FunctionDef(f) = stmt {
-                self.spans.push(f.range());
+                if let Some(first) = f.body.first() {
+                    let body = TextRange::new(first.start(), f.end());
+                    self.spans.push((f.range(), body));
+                }
             }
             walk_stmt(self, stmt);
         }
@@ -571,6 +602,15 @@ mod tests {
         let bad = analyze_file(&path, true, true).unwrap();
         assert!(bad.scope_map.is_none());
         assert_eq!(bad.source.as_deref(), Some("def (:\n"));
+    }
+
+    #[test]
+    fn function_body_lines_leave_out_what_importing_runs() {
+        let src = "import os\n\n@deco\ndef f(\n    a=os.sep,\n):\n    x = 1\n    return x\n\n\
+                   class C:\n    y = 2\n    def g(self): return 3\n    def h(self):\n        return 4\n";
+        let got: Vec<u32> = function_body_lines(src).into_iter().collect();
+        assert_eq!(got, [7, 8, 14]);
+        assert!(function_body_lines("def (:\n").is_empty());
     }
 
     fn h(src: &str) -> String {

@@ -79,6 +79,9 @@ pub struct Coverage {
     pub unresolved: Vec<Vec<String>>,
     /// Tests with a setup or teardown phase but no run phase.
     pub not_run: BTreeSet<String>,
+    /// Lines inside functions of recorded files that ran with no test to
+    /// credit: in a child process, or while importing. No cover guards them.
+    pub uncredited: usize,
 }
 
 /// Most of the suite is in `tests`: says something about the code (or about a
@@ -227,6 +230,7 @@ pub fn read_coverage(coverage: &Path, records: &[Record]) -> Result<Coverage> {
             .flat_map(|by_line| by_line.values().flatten()),
     );
     let unresolved = unresolved(&lines, records);
+    let uncredited = files.iter().map(|f| uncredited(&lines, f)).sum();
     let per_file = lines
         .into_iter()
         .map(|(f, by_line)| (f, by_line.into_values().collect::<Vec<_>>()))
@@ -273,7 +277,28 @@ pub fn read_coverage(coverage: &Path, records: &[Record]) -> Result<Coverage> {
         lines: out.into_iter().collect(),
         unresolved,
         not_run,
+        uncredited,
     })
+}
+
+/// [`Coverage::uncredited`] of one recorded file; 0 when its source can't be
+/// read.
+fn uncredited(lines: &HashMap<String, HashMap<u32, Vec<String>>>, file: &str) -> usize {
+    let Ok(source) = std::fs::read_to_string(file) else {
+        return 0;
+    };
+    let body = crate::ast_hash::function_body_lines(&source);
+    lines
+        .iter()
+        .filter(|(stored, _)| same_file(&stored.replace('\\', "/"), file))
+        .flat_map(|(_, by_line)| by_line)
+        .filter(|(line, contexts)| {
+            body.contains(line)
+                && !contexts
+                    .iter()
+                    .any(|c| test_id(c).is_some() || c.ends_with("|collect"))
+        })
+        .count()
 }
 
 /// Tests whose contexts show a setup or teardown but no call. One whose call
@@ -428,6 +453,26 @@ mod tests {
         let rows = per_test(&records, &cov);
         assert_eq!(fate(&rows, "t::a"), (true, Some(Unproven::NotRun)));
         assert_eq!(fate(&rows, "t::b"), (true, None));
+    }
+
+    /// Line 1 is the import, 2 is a test's, 3 ran only in a child process, 4
+    /// while a test module was collected.
+    #[test]
+    fn uncredited_counts_function_lines_no_test_ran() {
+        let tmp = tempfile::tempdir().unwrap();
+        let src = tmp.path().join("a.py");
+        std::fs::write(&src, "def f():\n    a = 1\n    b = 2\n    c = 3\n").unwrap();
+        let file = src.to_string_lossy().replace('\\', "/");
+        let ran = |c: &str| vec![c.to_string()];
+        let by_line = HashMap::from([
+            (1, ran("")),
+            (2, vec![String::new(), "t.py::a|run".to_string()]),
+            (3, ran("")),
+            (4, ran("t.py|collect")),
+        ]);
+        let lines = HashMap::from([(file.clone(), by_line)]);
+        assert_eq!(uncredited(&lines, &file), 1);
+        assert_eq!(uncredited(&lines, "/gone/a.py"), 0);
     }
 
     #[test]

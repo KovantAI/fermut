@@ -53,16 +53,18 @@ pub(crate) fn run(args: SubsumeArgs) -> Result<()> {
     if let Some(w) = mostly_errors(&records) {
         tracing::warn!("{w}");
     }
+    let root = crate::history::resolve_root(&std::env::current_dir().unwrap_or_default());
+    let changed = crate::runner::kill_sets::changed_tests(&kill_sets, &root);
+    if let Some(w) = stale_tests(&changed.unwrap_or_default()) {
+        tracing::warn!("{w}");
+    }
     if tests {
         return run_tests(&records, coverage.as_deref(), format);
     }
     let hashes = subsume::file_hashes(&records);
     let store = DominatorStore::new(subsume::analyze(&records), &kill_sets, hashes);
 
-    let output = output.unwrap_or_else(|| {
-        let root = crate::history::resolve_root(&std::env::current_dir().unwrap_or_default());
-        subsume::default_dominators_path(&root)
-    });
+    let output = output.unwrap_or_else(|| subsume::default_dominators_path(&root));
     store.save(&output)?;
 
     match format {
@@ -92,6 +94,9 @@ fn run_tests(
     let rows = per_test::per_test(records, &cov);
     let broad = coverage.map(|_| per_test::broad_unresolved(&cov, rows.len()));
     if let Some(note) = unresolved_note(records, broad) {
+        tracing::warn!("{note}");
+    }
+    if let Some(note) = uncredited_note(cov.uncredited) {
         tracing::warn!("{note}");
     }
     match format {
@@ -132,6 +137,30 @@ fn mostly_errors(records: &[subsume::Record]) -> Option<String> {
              (fix the errors and re-record for a trustworthy result)",
             records.len(),
             count(records, "killed"),
+        )
+    })
+}
+
+/// A warning when test files changed after the recording: their kills, and
+/// every verdict resting on them, may no longer hold.
+fn stale_tests(changed: &[String]) -> Option<String> {
+    changed.first().map(|first| {
+        format!(
+            "test files edited or deleted since this recording: {} (e.g. {first}); \
+             re-record before acting on it",
+            changed.len()
+        )
+    })
+}
+
+/// A warning for covered lines no test is credited with: the cover can't keep
+/// a test for them.
+fn uncredited_note(lines: usize) -> Option<String> {
+    (lines > 0).then(|| {
+        format!(
+            "{lines} lines inside functions ran with no test credited (in a child process or \
+             at import), so dropping tests may lose them; `fermut coverage --full --subprocess` \
+             credits child processes to their test"
         )
     })
 }
@@ -374,6 +403,15 @@ mod tests {
         );
         assert_eq!(split_case("t.py::f[x[1]]"), Some(("t.py::f", "[x[1]]")));
         assert_eq!(split_case("t.py::f"), None);
+    }
+
+    #[test]
+    fn stale_and_uncredited_warn_only_when_there_is_something() {
+        assert_eq!(stale_tests(&[]), None);
+        let w = stale_tests(&["tests/a.py".to_string(), "tests/b.py".to_string()]).unwrap();
+        assert!(w.contains("recording: 2 (e.g. tests/a.py)"), "{w}");
+        assert_eq!(uncredited_note(0), None);
+        assert!(uncredited_note(3).unwrap().starts_with("3 lines"));
     }
 
     #[test]

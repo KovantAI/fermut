@@ -1195,6 +1195,9 @@ fn kill_sets_feed_subsume_only_dominators_and_hom() {
         .assert()
         .success();
     assert!(kill_sets.exists(), "kill-sets JSONL written");
+    let hashes = kill_sets.with_extension("jsonl.tests.json");
+    let hashes = std::fs::read_to_string(hashes).expect("test hashes written");
+    assert!(hashes.contains("\"tests/test_"), "{hashes}");
 
     fermut()
         .arg("subsume")

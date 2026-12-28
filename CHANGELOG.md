@@ -30,7 +30,11 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
   test runs, including lines of files with no recorded mutant. Tests the
   recording can't vouch for are listed as unproven, not droppable (JSON:
   `unproven`): they never ran, have no kill of their own, or run a line whose
-  mutant errored or timed out.
+  mutant errored or timed out. It warns when covered lines are credited to no
+  test (child processes).
+- `fermut run --record-kill-sets` also writes `<path>.tests.json`, the test
+  files' hashes, and `fermut subsume` warns when a recorded test file has been
+  edited or deleted since.
 - `fermut run --stryker <path>` and `fermut merge --stryker <path>` write the
   report in Stryker's `mutation-testing-elements` JSON format (schema 2), so
   any viewer for that format can browse it: file tree, source view, filters by

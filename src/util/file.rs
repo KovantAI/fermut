@@ -128,6 +128,21 @@ mod tests {
     }
 
     #[test]
+    fn load_or_quarantine_moves_a_corrupt_file_aside_and_warns() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("cache.json");
+        std::fs::write(&path, "{not json").unwrap();
+        let mut v = vec![1u8];
+        let log = crate::util::logged(|| v = load_or_quarantine(&path));
+        assert!(v.is_empty());
+        assert!(!path.exists());
+        let quarantine = path.with_extension(format!("corrupt-{}", std::process::id()));
+        assert_eq!(std::fs::read_to_string(&quarantine).unwrap(), "{not json");
+        assert!(log.contains("parse failed"), "{log}");
+        assert!(log.contains("quarantined=true"), "{log}");
+    }
+
+    #[test]
     fn load_or_quarantine_says_nothing_about_a_missing_file() {
         let tmp = tempfile::tempdir().unwrap();
         let log = crate::util::logged(|| {

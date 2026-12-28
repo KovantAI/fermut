@@ -1,6 +1,7 @@
 use super::*;
 use crate::coverage::select::tests::{ctx, set};
 use crate::coverage::tests::{continuation_mutant, make_mutant, write_doc};
+use crate::util::logged;
 use std::path::PathBuf;
 
 #[test]
@@ -82,7 +83,9 @@ fn filter_still_skips_when_the_statement_head_is_uncovered() {
 
     // Statement spans lines 40-41; neither is covered.
     let m = continuation_mutant(py.clone(), 41, 40);
-    assert!(!f.admits(&m).unwrap());
+    let log = logged(|| assert!(!f.admits(&m).unwrap()));
+    assert!(log.contains("no test context for line"), "{log}");
+    assert!(log.contains("foo.py line=41 stmt_line=40"), "{log}");
     assert!(ctx.tests_for_mutant(&m).is_none());
 }
 
@@ -92,7 +95,9 @@ fn selection_filter_skips_covered_but_unselected() {
     let full = Arc::new(full);
     let f = SelectionFilter::new(full.clone(), full.select(&set(&["t/b.py::z"])));
     let at = |line| make_mutant(PathBuf::from("/p/src/m.py"), line);
-    assert!(!f.admits(&at(1)).unwrap());
+    let log = logged(|| assert!(!f.admits(&at(1)).unwrap()));
+    assert!(log.contains("no selected test covers mutant"), "{log}");
+    assert!(log.contains("m.py line=1"), "{log}");
     assert!(f.admits(&at(2)).unwrap());
     assert_eq!(f.name(), "selection");
 }

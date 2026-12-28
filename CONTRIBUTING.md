@@ -63,6 +63,9 @@ when navigating an unfamiliar area.
 a module from a higher layer. Move the shared code down rather than adding an
 exception.
 
+Limits, not counting comments and blank lines: 800 lines per file, tests
+excluded (same test file), and 150 per function (clippy).
+
 ## Workflow
 
 1. **Branch** off `main`. Use a descriptive name (`add-keyword-arg-drop`,

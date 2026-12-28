@@ -136,6 +136,7 @@ mem_forget = "warn"
 verbose_file_reads = "warn"
 inefficient_to_string = "warn"
 lossy_float_literal = "warn"
+too_many_lines = "warn"       # limit in `clippy.toml`
 
 [lints.rustdoc]
 # `lib.rs` documents the module map with intra-doc links; fail the build if any

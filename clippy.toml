@@ -3,3 +3,7 @@
 # advice would break the `cargo check (MSRV 1.83)` job. Keep in sync with
 # `rust-version` in Cargo.toml.
 msrv = "1.83"
+
+# For `too_many_lines` (comments and blank lines don't count). A function that
+# has to be longer says why in an `#[expect]`.
+too-many-lines-threshold = 150

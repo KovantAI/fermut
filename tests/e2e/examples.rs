@@ -551,6 +551,7 @@ fn max_memory_kills_a_runaway_mutant() {
 #[cfg(unix)]
 #[test]
 #[ignore = "requires pytest + pytest-cov + coverage on PATH; enable once env is set up"]
+#[expect(clippy::too_many_lines, reason = "one project, compared as a whole")]
 fn schemata_gives_the_same_verdicts_as_a_normal_run() {
     // `--schemata` forks a warm pytest per mutant instead of spawning one; every
     // verdict must match the spawn path. The shapes are the ones that broke the

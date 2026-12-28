@@ -1,7 +1,8 @@
-//! Guards which top-level module may import which, so the crate can't grow
-//! back into modules that all depend on each other. Clippy has no lint for it.
+//! Guards the shape of `src/`, where clippy has no lint for it: which top-level
+//! module may import which, so they can't all grow to depend on each other, and
+//! how long a file may get.
 //!
-//! A text scan for `crate::<module>` outside comments and `#[cfg(test)]` code.
+//! A text scan, outside comments and `#[cfg(test)]` code.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -167,6 +168,50 @@ fn modules_import_only_what_layers_allows() {
     assert!(problems.is_empty(), "\n{}\n", problems.join("\n"));
 }
 
+/// Most lines of code a file in `src/` may have, tests not counted.
+const MAX_LINES: usize = 800;
+
+/// Files over [`MAX_LINES`], each with its own limit. They do one job each, so
+/// splitting them would only spread it out. Lower a limit when the file shrinks.
+const LONG_FILES: &[(&str, usize)] = &[
+    ("mutator/visitor.rs", 950),
+    ("runner/pytest.rs", 850),
+    ("runner/schema.rs", 950),
+];
+
+#[test]
+fn files_stay_under_the_line_limit() {
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    for (file, _) in LONG_FILES {
+        assert!(
+            src.join(file).exists(),
+            "src/{file} is gone: remove it from LONG_FILES"
+        );
+    }
+    let mut problems = Vec::new();
+    for file in rust_files(&src) {
+        if file.file_name().unwrap() == "tests.rs" {
+            continue;
+        }
+        let rel = file.strip_prefix(&src).unwrap();
+        let long = LONG_FILES.iter().find(|(f, _)| Path::new(f) == rel);
+        let limit = long.map_or(MAX_LINES, |(_, limit)| *limit);
+        let lines = code_lines(&std::fs::read_to_string(&file).unwrap()).len();
+        if lines > limit {
+            problems.push(format!(
+                "src/{}: {lines} lines of code, limit {limit}. Split it by job",
+                rel.display()
+            ));
+        } else if long.is_some() && lines <= MAX_LINES {
+            problems.push(format!(
+                "src/{}: {lines} lines of code, no exception needed: remove it from LONG_FILES",
+                rel.display()
+            ));
+        }
+    }
+    assert!(problems.is_empty(), "\n{}\n", problems.join("\n"));
+}
+
 #[test]
 fn the_scan_skips_comments_and_test_code() {
     let source = r#"
@@ -194,48 +239,58 @@ mod tests {
     assert_eq!(got(2), ["config", "cache", "util", "", "super"]);
 }
 
+/// The lines of `source` that hold code, with their line numbers: no blank
+/// lines, comment lines or `#[cfg(test)]` items.
+fn code_lines(source: &str) -> Vec<(usize, &str)> {
+    let mut out = Vec::new();
+    let mut lines = source.lines().enumerate();
+    while let Some((n, line)) = lines.next() {
+        let code = line.trim_start();
+        if code.is_empty() || code.starts_with("//") {
+            continue;
+        }
+        if !(code.starts_with("#[cfg(test)]") || code.starts_with("#[cfg(all(test")) {
+            out.push((n + 1, code));
+            continue;
+        }
+        let indent = line.len() - code.len();
+        // Skip the item: up to the first line at its own indent that ends one.
+        for (_, l) in lines.by_ref() {
+            let item = l.trim_start();
+            if l.len() - item.len() != indent || item.starts_with(['#', '/']) {
+                continue;
+            }
+            // Test modules come last in a file (clippy checks), and a string
+            // in one can hold a line that looks like its end.
+            if item.contains("mod ") && item.ends_with('{') {
+                return out;
+            }
+            if item.ends_with(['}', ';', ',']) {
+                break;
+            }
+        }
+    }
+    out
+}
+
 /// The name after each `crate::` in `source`, with its line number. Empty for
 /// a grouped or glob import, and `super` for a `super::` chain long enough to
 /// reach the crate root from a module `depth` levels below it.
 fn imports(source: &str, depth: usize) -> Vec<(usize, String)> {
     let mut out = Vec::new();
-    let mut lines = source.lines().enumerate();
-    while let Some((n, line)) = lines.next() {
-        let code = line.trim_start();
-        if code.starts_with("//") {
-            continue;
-        }
-        if code.starts_with("#[cfg(test)]") || code.starts_with("#[cfg(all(test") {
-            let indent = line.len() - code.len();
-            // Skip the item: up to the first line at its own indent that ends one.
-            for (_, l) in lines.by_ref() {
-                let item = l.trim_start();
-                if l.len() - item.len() != indent || item.starts_with(['#', '/']) {
-                    continue;
-                }
-                // Test modules come last in a file (clippy checks), and a string
-                // in one can hold a line that looks like its end.
-                if item.contains("mod ") && item.ends_with('{') {
-                    return out;
-                }
-                if item.ends_with(['}', ';', ',']) {
-                    break;
-                }
-            }
-            continue;
-        }
-        let code = code.split(" //").next().unwrap();
+    for (n, line) in code_lines(source) {
+        let code = line.split(" //").next().unwrap();
         for (i, found) in code.match_indices("crate::") {
             if !code[..i].ends_with(|c: char| c.is_alphanumeric() || c == '_' || c == '$') {
                 let name = code[i + found.len()..]
                     .split(|c: char| !c.is_alphanumeric() && c != '_')
                     .next()
                     .unwrap();
-                out.push((n + 1, name.to_owned()));
+                out.push((n, name.to_owned()));
             }
         }
         if code.contains(&"super::".repeat(depth)) {
-            out.push((n + 1, "super".to_owned()));
+            out.push((n, "super".to_owned()));
         }
     }
     out

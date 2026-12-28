@@ -236,6 +236,10 @@ fn rebuild(
     Ok(c)
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "predates the limit; split it when next changing it"
+)]
 pub fn run(opts: RunOpts) -> Result<()> {
     let RunOpts {
         path,

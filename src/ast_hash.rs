@@ -46,7 +46,7 @@ pub fn hash_ast_source(source: &str) -> Option<String> {
 
 /// AST-structural hash of an already-parsed module. The single place the
 /// canonical `{:#?}` + range-strip + `ast:v1` hashing lives, so
-/// [`hash_ast_source`], [`analyze_file`], and [`compute_scope_map`] share one
+/// `hash_ast_source`, [`analyze_file`], and `compute_scope_map` share one
 /// parse instead of each re-parsing the same source.
 fn hash_module(module: &ast::ModModule) -> String {
     let dbg = format!("{:#?}", module);
@@ -323,7 +323,7 @@ pub fn compute_scope_map(source: &str) -> Option<ScopeMap> {
     Some(compute_scope_map_parsed(parsed.syntax()))
 }
 
-/// [`compute_scope_map`] on an already-parsed module — reuses the caller's
+/// `compute_scope_map` on an already-parsed module — reuses the caller's
 /// single parse (and hashes that same module, instead of re-parsing `source`
 /// via `hash_ast_source` as before).
 fn compute_scope_map_parsed(module: &ast::ModModule) -> ScopeMap {

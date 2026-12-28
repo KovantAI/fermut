@@ -231,7 +231,8 @@ pub(crate) fn tail_lines(s: &str, max_lines: usize) -> String {
 /// Child stdout/stderr are redirected to temp files (not OS pipes) so a large
 /// suite can't deadlock on a full pipe buffer, and so the tail is still
 /// readable after a timeout kill. `cmd` must already be configured with its
-/// process group via [`with_new_process_group`] so the kill reaches children.
+/// process group via [`crate::util::process_group::with_new_process_group`] so
+/// the kill reaches children.
 pub(crate) fn run_baseline_with_timeout(
     mut cmd: std::process::Command,
     timeout: Duration,

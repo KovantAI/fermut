@@ -303,7 +303,7 @@ fn evaluate_with_dominators(
 }
 
 /// Read-only state assembled before the testing phase and borrowed by every
-/// mutant's [`evaluate`]. Owned here (not in [`run`]) so [`prepare`] can build
+/// mutant's [`evaluate()`]. Owned here (not in [`run`]) so [`prepare`] can build
 /// it in one place; [`EvalCtx`] holds borrows into it.
 struct RunState {
     filters: Vec<Box<dyn Filter>>,

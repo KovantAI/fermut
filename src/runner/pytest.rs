@@ -98,7 +98,7 @@ pub struct PytestRunner {
 
 /// Construction parameters for [`PytestRunner`], bundled so the runner is
 /// built from one value instead of a 13-argument call. Every field is sourced
-/// off the runtime [`Config`] (or derived from it) by [`super::build`].
+/// off the runtime [`crate::config::Config`] (or derived from it) by [`super::build`].
 pub struct PytestConfig {
     pub tests: PathBuf,
     pub timeout: Duration,
@@ -413,7 +413,7 @@ impl PytestRunner {
     /// the mutant's `K(m)`. The failures come from the reporter plugin's result
     /// when it loaded, else from the `-rfE` summary in the (always captured)
     /// stdout. The verdict
-    /// is derived the same way [`classify_run`] derives it, so the recorded
+    /// is derived the same way [`Self::classify_run`] derives it, so the recorded
     /// `status` matches the report; `kill_set` is populated only on a real kill.
     pub(super) fn record_kill_set(
         &self,

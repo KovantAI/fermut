@@ -451,6 +451,8 @@ pub(crate) struct RunConfigArgs {
     #[arg(long, value_name = "SECS", env = "FERMUT_BASELINE_SECS")]
     pub baseline_secs: Option<f64>,
 
+    // `[experimental]` and `<PATH>` are --help text, not links or HTML.
+    #[allow(rustdoc::broken_intra_doc_links, rustdoc::invalid_html_tags)]
     /// [experimental] Record each mutant's full kill-set (the covering tests that
     /// fail) to <PATH> as JSONL. Drops pytest's `-x`, so a killed mutant runs
     /// every selected test instead of stopping at the first — markedly slower.
@@ -461,6 +463,7 @@ pub(crate) struct RunConfigArgs {
     #[arg(long, value_name = "PATH")]
     pub record_kill_sets: Option<PathBuf>,
 
+    #[allow(rustdoc::broken_intra_doc_links)]
     /// [experimental] Run only the dominator mutants from
     /// `.fermut/dominators.json` (see `fermut subsume`), plus anything new,
     /// changed, or not killed when recorded. A remaining mutant is counted
@@ -493,6 +496,7 @@ enum Cmd {
     /// Generate mutants, run pytest against each, report killed/survived.
     Run(subcmd::run::RunArgs),
 
+    #[allow(rustdoc::broken_intra_doc_links)]
     /// [experimental] Higher-order-mutant experiment (Phase 1): find strongly-subsuming
     /// second-order mutants.
     ///

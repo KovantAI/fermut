@@ -13,7 +13,7 @@ use crate::mutator::Mutant;
 use crate::outcome::MutantOutcome;
 use crate::sync::lock_recover;
 
-/// `--keep-mirror`: the workdir of every mirror built since [`build`] turned
+/// `--keep-mirror`: the workdir of every mirror built since [`super::build`] turned
 /// it on, left on disk. `None`: mirrors are deleted as usual.
 pub(super) static KEPT_MIRRORS: std::sync::Mutex<Option<Vec<PathBuf>>> =
     std::sync::Mutex::new(None);
@@ -99,7 +99,7 @@ pub(crate) struct Mirror {
     /// `root` as it appears inside a node id, for mapping ids.
     root_shown: String,
     /// pytest's temp root for runs in this mirror (`PYTEST_DEBUG_TEMPROOT`),
-    /// beside the project copy. See [`configure_mirror_cmd`].
+    /// beside the project copy. See [`super::configure_mirror_cmd`].
     pub pytest_temproot: PathBuf,
     /// The private `HOME` for runs in this mirror, beside the project copy.
     pub home: PathBuf,

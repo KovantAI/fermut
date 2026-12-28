@@ -826,7 +826,7 @@ impl<'a> Collector<'a> {
 
     /// Emit the four integer mutants (±1 shift, to-zero, negate) for a parsed
     /// value `v` at range `r`, formatting each in the literal's original `radix`.
-    /// Shared by the `i64` and wider-`i128` parse paths in [`emit_number`]. `v`
+    /// Shared by the `i64` and wider-`i128` parse paths in [`Self::emit_number`]. `v`
     /// is always ≥ 0 here (the lexeme carries no sign), so `-v` can't overflow.
     fn push_int_mutants(&mut self, r: TextRange, v: i128, radix: u32) {
         self.push(

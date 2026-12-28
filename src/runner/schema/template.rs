@@ -46,15 +46,15 @@ pub(crate) struct Served {
     /// First line of each failed test's error.
     pub(crate) why: HashMap<String, String>,
     /// A kill or hang that the same tests reproduce with no mutant active:
-    /// not the mutant's doing (see [`SchemaRunner::confirm`]).
+    /// not the mutant's doing (see [`super::SchemaRunner::confirm`]).
     pub(crate) unconfirmed: bool,
     /// A kill that didn't happen again when the same tests re-ran with the
-    /// mutant active (see [`SchemaRunner::reproduces`]).
+    /// mutant active (see [`super::SchemaRunner::reproduces`]).
     pub(crate) unreproduced: bool,
     /// Re-run in coverage order after the selected order failed with no
     /// mutant active; the spawn path can't stand in for it (it reorders).
     pub(crate) reordered: bool,
-    /// How a run the template gave more time (see [`super::stall`]) ran out
+    /// How a run the template gave more time (see [`crate::runner::stall`]) ran out
     /// of it, with the extended budget; `None` unless it was extended and
     /// timed out.
     pub(crate) stall: Option<(crate::runner::stall::Stall, Duration)>,
@@ -309,7 +309,7 @@ impl Template {
     }
 
     /// [`Self::request`], where the template may extend a run still making
-    /// progress at `timeout` up to `ceiling` in all (see [`super::stall`]).
+    /// progress at `timeout` up to `ceiling` in all (see [`crate::runner::stall`]).
     pub(super) fn request_extending(
         &self,
         idx: u64,

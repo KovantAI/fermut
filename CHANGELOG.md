@@ -8,6 +8,13 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
 
 ## [Unreleased]
 
+### Added
+- `fermut run --sarif <path>` and `fermut merge --sarif <path>` write a SARIF
+  2.1.0 report, so survived and errored mutants show as GitHub code scanning
+  alerts and in IDE SARIF viewers. Paths and fingerprints match
+  `--codequality`: a survivor inside a function stays the same alert when code
+  above it moves.
+
 ### Fixed
 - `config_hash` now covers `unittest_pattern`, `unittest_top_level` and
   `unittest_cwd`. Runs that discovered different tests could share a hash, so

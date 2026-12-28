@@ -152,17 +152,17 @@ fn stryker_mutant(o: &MutantOutcome, source: &str, lines: &LineIndex) -> Value {
 
 /// Byte offset → 1-based line and column. Columns count UTF-16 code units,
 /// as the viewer (JavaScript) indexes a line.
-struct LineIndex(Vec<usize>);
+pub(super) struct LineIndex(Vec<usize>);
 
 impl LineIndex {
-    fn new(source: &str) -> Self {
+    pub(super) fn new(source: &str) -> Self {
         let starts = std::iter::once(0)
             .chain(source.match_indices('\n').map(|(i, _)| i + 1))
             .collect();
         Self(starts)
     }
 
-    fn position(&self, source: &str, offset: usize) -> Value {
+    pub(super) fn position(&self, source: &str, offset: usize) -> Value {
         let offset = offset.min(source.len());
         let line = self.0.partition_point(|&s| s <= offset) - 1;
         let start = self.0[line];

@@ -66,7 +66,7 @@ pub(crate) fn run(args: LedgerArgs) -> Result<()> {
 }
 
 fn run_in(args: LedgerArgs, cwd: &Path) -> Result<()> {
-    let root = crate::history::resolve_root(cwd);
+    let root = crate::util::root::resolve_root(cwd);
     let path = crate::ledger::default_ledger_path(&root);
     let (selectors, kind, reason, author, report) = match args.cmd {
         LedgerCmd::Add {

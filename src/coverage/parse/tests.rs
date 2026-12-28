@@ -1,6 +1,6 @@
 use super::super::tests::write_doc;
 use super::*;
-use crate::filter::coverage::db::tests::write_cov_db;
+use crate::coverage::db::tests::write_cov_db;
 
 /// `file.py → line → tests` from `(line, tests)` pairs.
 fn line_map(lines: &[(u32, &[&str])]) -> HashMap<PathBuf, HashMap<u32, Vec<String>>> {

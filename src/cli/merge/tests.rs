@@ -51,7 +51,7 @@ fn merge_history_entry_carries_version_hash_and_merged_counts() {
 
     let raw = std::fs::read_to_string(&hist).unwrap();
     let entry: crate::history::HistoryEntry = serde_json::from_str(raw.trim()).unwrap();
-    // Auto-stamped by from_report.
+    // Auto-stamped by from_outcomes.
     assert_eq!(
         entry.fermut_version.as_deref(),
         Some(env!("CARGO_PKG_VERSION"))

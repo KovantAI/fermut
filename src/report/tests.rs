@@ -178,18 +178,6 @@ fn report(outcomes: Vec<MutantOutcome>) -> Report {
 }
 
 #[test]
-fn output_tail_keeps_the_last_lines_and_characters() {
-    assert_eq!(output_tail("  \n "), None);
-    let many: String = (1..=20).map(|i| format!("line {i}\n")).collect();
-    let t = output_tail(&many).unwrap();
-    assert!(t.starts_with("line 6\n") && t.ends_with("line 20"), "{t}");
-    // Cut by characters on a char boundary, keeping the end.
-    let long = "é".repeat(1000) + "END";
-    let t = output_tail(&long).unwrap();
-    assert!(t.len() <= 1500 && t.ends_with("END"), "{}", t.len());
-}
-
-#[test]
 fn inferred_kills_count_in_the_score_and_get_an_observed_score() {
     let r = report(vec![
         MutantOutcome::killed(make_mutant()),

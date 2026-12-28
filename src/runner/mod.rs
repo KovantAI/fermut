@@ -18,7 +18,6 @@ pub(crate) mod memory;
 mod mirror;
 pub(crate) mod pristine;
 pub(crate) mod process;
-pub(crate) mod process_group;
 pub mod pytest;
 pub(crate) mod pytest_result;
 pub mod python;
@@ -27,7 +26,7 @@ pub mod schema;
 pub(crate) mod stall;
 pub mod unittest;
 
-pub use python::{interpreter, resolve_python, resolve_tool};
+pub use python::interpreter;
 
 pub(crate) use env::*;
 pub(crate) use mirror::*;
@@ -40,7 +39,7 @@ use anyhow::{Context, Result};
 
 use crate::config::{Config, RunnerKind};
 use crate::mutator::Mutant;
-use crate::report::MutantOutcome;
+use crate::outcome::MutantOutcome;
 use crate::sync::lock_recover;
 
 pub trait Runner: Send + Sync {
@@ -299,7 +298,7 @@ pub(crate) fn run_baseline_with_timeout(
             output: read_tail(),
         }),
         None => {
-            process_group::kill_group(&mut child);
+            crate::util::process_group::kill_group(&mut child);
             let _ = child.wait();
             Ok(BaselineStatus::TimedOut {
                 output: format!(

@@ -12,11 +12,13 @@
 //! | `filter` | `Filter` trait + composable filter chain (ty, coverage, operators, diff, shard, …) |
 //! | `runner` | `Runner` trait + pytest / unittest implementations |
 //! | `engine` | Top-level orchestration: parse → filter → run → report (parallel) |
+//! | `coverage` | Per-test coverage: read `.coverage`, which tests ran each line, freshness |
 //! | `cov_identity` | Source identity for the `coverage` cache mode: global layer + per-test def digests |
 //! | `test_tree` | Content fingerprints of the test-suite tree, folded into cache keys |
 //! | `cache` | Per-mutant result cache keyed on `(mutant.id, ast_hash(file), scope)` |
 //! | `ast_hash` | Structural AST hash of a Python source file (whitespace/comment-insensitive) |
-//! | `report` | Outcome types + writers (json/junit/html/markdown) + GHA annotations |
+//! | `outcome` | One mutant's verdict (`MutantOutcome`), and the counts and scores over them |
+//! | `report` | `Report` + writers (json/junit/html/markdown) + GHA annotations |
 //! | `history` | Per-run history log (`.fermut/history.jsonl`) powering `trend`/`score` |
 //! | `flaky` | Tests seen to flake; their kills are re-checked before they stand |
 //! | `kill_order` | Smart test ordering — historical "which test killed this mutant kind" first |
@@ -31,6 +33,7 @@ pub(crate) mod cache;
 pub(crate) mod cli;
 pub(crate) mod config;
 pub(crate) mod cov_identity;
+pub(crate) mod coverage;
 pub(crate) mod emit;
 pub(crate) mod engine;
 pub(crate) mod equiv;
@@ -41,6 +44,7 @@ pub(crate) mod kill_order;
 pub(crate) mod ledger;
 pub(crate) mod llm;
 pub(crate) mod mutator;
+pub(crate) mod outcome;
 pub(crate) mod report;
 pub(crate) mod runner;
 pub(crate) mod subsume;

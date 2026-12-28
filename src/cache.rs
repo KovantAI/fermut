@@ -68,7 +68,7 @@ use sha2::Sha256;
 use subtle::ConstantTimeEq;
 use tracing::warn;
 
-use crate::report::MutantOutcome;
+use crate::outcome::MutantOutcome;
 use crate::runner::Deselection;
 use crate::util::file::{atomic_write, load_or_quarantine};
 
@@ -750,7 +750,7 @@ pub fn hash_file(path: &Path) -> Result<String> {
 }
 
 /// Default cache location: `<root>/.fermut/cache.json`. `root` is the
-/// resolved project root (see [`crate::history::resolve_root`]), not the raw
+/// resolved project root (see [`crate::util::root::resolve_root`]), not the raw
 /// source dir — cache and history share that anchor so they co-locate and the
 /// documented `.fermut/cache.json` path is correct.
 pub fn default_cache_path(root: &Path) -> PathBuf {

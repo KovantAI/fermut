@@ -37,7 +37,7 @@ use super::pristine::Pristine;
 use super::{configure_mirror_cmd, precompile, BaselineStatus, Mirror, RunLimits, Runner};
 use crate::config::IsolationMode;
 use crate::mutator::Mutant;
-use crate::report::MutantOutcome;
+use crate::outcome::MutantOutcome;
 use crate::sync::lock_recover;
 
 mod diagnose;

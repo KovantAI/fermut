@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{anyhow, Context, Result};
 
-use crate::runner::resolve_tool;
+use crate::util::venv::resolve_tool;
 
 const GHA_PR_GATE: &str = include_str!("../../../examples/github-actions/pr-gate.yml");
 const GITLAB_MR_GATE: &str = include_str!("../../../examples/gitlab-ci/mr-gate.yml");

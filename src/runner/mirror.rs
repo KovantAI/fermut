@@ -10,7 +10,7 @@ use super::{pristine, pytest_result, python, tail_lines};
 use crate::config::IsolationMode;
 use crate::emit::patch_source;
 use crate::mutator::Mutant;
-use crate::report::MutantOutcome;
+use crate::outcome::MutantOutcome;
 use crate::sync::lock_recover;
 
 /// `--keep-mirror`: the workdir of every mirror built since [`build`] turned

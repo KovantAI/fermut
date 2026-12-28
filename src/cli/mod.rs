@@ -814,7 +814,7 @@ pub(crate) fn tests_or_default(tests: Option<PathBuf>, project_root: &Path) -> O
 /// `.fermut/last.json` under `path`'s project root — `run` always writes the
 /// report here, and report-reading subcommands default to it.
 pub(crate) fn last_report_path(path: &Path) -> PathBuf {
-    crate::history::resolve_root(path)
+    crate::util::root::resolve_root(path)
         .join(".fermut")
         .join("last.json")
 }

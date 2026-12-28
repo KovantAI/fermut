@@ -41,14 +41,14 @@ use wait_timeout::ChildExt;
 
 use super::exit::{anomaly_message, classify_exit, ExitVerdict, TestTool};
 use super::pristine::{record_clean_run, Pristine};
-use super::process_group::kill_group;
 use super::{
     build_baseline_mirror, configure_mirror_cmd, mirror_pythonpath, run_baseline_with_timeout,
     run_patched, sanitize_python_env, BaselineStatus, Mirror, RunLimits, Runner,
 };
 use crate::config::IsolationMode;
 use crate::mutator::Mutant;
-use crate::report::{MutantOutcome, Timing};
+use crate::outcome::{MutantOutcome, Timing};
+use crate::util::process_group::kill_group;
 
 /// The unittest default (`TestLoader.testMethodPrefix` aside, discovery's own
 /// default glob). Deliberately broader than the old hardcoded `test_*.py`; a

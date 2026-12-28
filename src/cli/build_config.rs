@@ -141,13 +141,13 @@ pub(crate) fn build_config(
     // the walk always anchors on a real directory.
     let source_root = absolutize(&source_root);
     // `.fermut/` sidecars (cache + history) share one anchor — the project
-    // root (`history::resolve_root`: nearest project marker, else an
+    // root (`crate::util::root::resolve_root`: nearest project marker, else an
     // existing `.fermut/`, else the target dir; a file target resolves to its
     // parent). Co-locating them means `fermut run src/` and a bare
     // `fermut trend` agree, and the documented default `.fermut/cache.json`
     // (and the `actions/cache` CI key) actually points at where the cache
     // lands instead of `src/.fermut/`.
-    let artifact_root = crate::history::resolve_root(&source_root);
+    let artifact_root = crate::util::root::resolve_root(&source_root);
     let tests = cli_tests
         .or_else(|| file.tests.clone().map(|p| loaded.resolve_path(p)))
         .map(|p| absolutize(&p));
@@ -500,7 +500,7 @@ fn resolve_runner(
         let explicit = cli
             .python
             .or_else(|| file.python.clone().map(|p| loaded.resolve_path(p)));
-        crate::runner::resolve_python(source_root, explicit.as_deref())
+        crate::util::venv::resolve_python(source_root, explicit.as_deref())
     };
     let isolation = cli
         .isolation

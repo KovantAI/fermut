@@ -81,7 +81,7 @@ fn render(path: &Path) -> String {
     out.push_str("## doctor\n\n");
     fenced(&mut out, "json", &json(&super::doctor::diagnose(path)));
 
-    let dir = crate::history::resolve_root(path).join(".fermut");
+    let dir = crate::util::root::resolve_root(path).join(".fermut");
     out.push_str("## .fermut/\n\n");
     fenced(&mut out, "text", &listing(&dir));
 

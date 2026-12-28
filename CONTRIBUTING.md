@@ -48,11 +48,13 @@ src/
 ├── config/            runtime Config + TOML schema + walk-up loader
 ├── mutator/           AST visitor + operator catalog
 ├── emit.rs            byte-range source splice
+├── coverage/          per-test coverage: which tests ran each line
 ├── filter/            Filter trait + one file per filter
 ├── runner/            Runner trait + pytest (also drives rstest) + unittest
 ├── engine.rs          parallel orchestration
 ├── cache.rs           per-mutant result cache
-├── report/            outcome types + writers + GHA annotations
+├── outcome.rs         one mutant's verdict + counts and scores
+├── report/            Report + writers + GHA annotations
 └── util/              small shared helpers
 ```
 

@@ -38,7 +38,7 @@ pub(crate) fn stale_coverage_witness(
     base_dir: &Path,
 ) -> Option<PathBuf> {
     let tests_dir = tests.map_or_else(
-        || crate::config::default_tests_dir(source_root),
+        || crate::util::root::default_tests_dir(source_root),
         Path::to_path_buf,
     );
     super::fingerprints::content_staleness(coverage, source_root, &tests_dir, base_dir)

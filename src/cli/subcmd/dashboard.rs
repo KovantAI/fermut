@@ -22,10 +22,9 @@ use crate::report::writers::html_escape;
 use crate::report::{MutantOutcome, Report};
 
 pub(crate) fn dashboard(opts: DashboardArgs) -> Result<()> {
-    let history_path = opts
-        .history_path
-        .clone()
-        .unwrap_or_else(|| history::default_history_path(&history::resolve_root(&opts.path)));
+    let history_path = opts.history_path.clone().unwrap_or_else(|| {
+        history::default_history_path(&crate::util::root::resolve_root(&opts.path))
+    });
     let entries = history::load(&history_path)?;
     let report = match &opts.report {
         Some(p) => Some(crate::report::load(p)?),

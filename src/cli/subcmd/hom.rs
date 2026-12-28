@@ -45,8 +45,8 @@ use crate::runner::exit::{
     classify_exit, is_collection_failure, is_project_config_error, ExitVerdict, TestTool,
 };
 use crate::runner::process::wait_draining_stdout;
-use crate::runner::process_group::kill_group;
 use crate::runner::{apply_patch, configure_mirror_cmd, Mirror};
+use crate::util::process_group::kill_group;
 
 /// `fermut hom` arguments.
 #[derive(clap::Args, Debug)]

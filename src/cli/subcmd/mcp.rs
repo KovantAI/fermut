@@ -387,7 +387,7 @@ fn tool_next(args: &Value) -> Result<Value> {
     let report_path =
         str_arg(args, "report").ok_or_else(|| anyhow::anyhow!("`report` is required"))?;
     let report = load_report(report_path)?;
-    let root = crate::history::resolve_root(std::path::Path::new(report_path));
+    let root = crate::util::root::resolve_root(std::path::Path::new(report_path));
     let limit = args
         .get("limit")
         .and_then(Value::as_u64)
@@ -507,7 +507,7 @@ fn history_arg(args: &Value, project: &std::path::Path) -> PathBuf {
     str_arg(args, "history_path")
         .map(PathBuf::from)
         .unwrap_or_else(|| {
-            crate::history::resolve_root(project)
+            crate::util::root::resolve_root(project)
                 .join(".fermut")
                 .join(AGENT_HISTORY)
         })
@@ -538,7 +538,7 @@ fn tool_list_survivors(args: &Value) -> Result<Value> {
     let report_path =
         str_arg(args, "report").ok_or_else(|| anyhow::anyhow!("`report` is required"))?;
     let report = load_report(report_path)?;
-    let root = crate::history::resolve_root(std::path::Path::new(report_path));
+    let root = crate::util::root::resolve_root(std::path::Path::new(report_path));
     let survivors: Vec<Value> = report
         .outcomes
         .iter()
@@ -621,7 +621,7 @@ fn tool_run(args: &Value) -> Result<Value> {
     let report_path = str_arg(args, "report_path")
         .map(PathBuf::from)
         .unwrap_or_else(|| {
-            crate::history::resolve_root(&cfg.source_root)
+            crate::util::root::resolve_root(&cfg.source_root)
                 .join(".fermut")
                 .join("last.json")
         });

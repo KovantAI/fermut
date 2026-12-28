@@ -36,5 +36,5 @@ pub(crate) use hash::compute_scope_prefix;
 pub use hash::{config_hash, universe_hash};
 pub(crate) use io::iso8601_now;
 pub use io::{append, load, load_with_stats};
-pub use paths::{default_history_path, resolve_root};
+pub use paths::default_history_path;
 pub use render::{sparkline, sparkline_scaled};

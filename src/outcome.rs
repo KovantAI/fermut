@@ -1,5 +1,7 @@
 //! One mutant's verdict (`MutantOutcome`) and the counts and scores
-//! derived from a run's verdicts (`Counts`, `OperatorStat`).
+//! derived from a run's verdicts (`Counts`, `OperatorStat`, `ProjectSummary`).
+//! Below `runner`, `filter` and `history`, which all speak in verdicts;
+//! `report` collects them into a `Report`.
 
 use std::sync::Arc;
 
@@ -321,6 +323,27 @@ pub struct Counts {
 }
 
 impl Counts {
+    /// Tally `outcomes` by status.
+    pub fn of(outcomes: &[MutantOutcome]) -> Self {
+        let mut c = Self::default();
+        for o in outcomes {
+            match o {
+                MutantOutcome::Killed { inferred_from, .. } => {
+                    c.killed += 1;
+                    if inferred_from.is_some() {
+                        c.inferred_killed += 1;
+                    }
+                }
+                MutantOutcome::Survived { .. } => c.survived += 1,
+                MutantOutcome::TimedOut { .. } => c.timed_out += 1,
+                MutantOutcome::Skipped { .. } => c.skipped += 1,
+                MutantOutcome::Error { .. } => c.errored += 1,
+                MutantOutcome::Equivalent { .. } => c.equivalent += 1,
+            }
+        }
+        c
+    }
+
     pub fn total(&self) -> usize {
         self.killed + self.survived + self.timed_out + self.skipped + self.errored + self.equivalent
     }
@@ -379,6 +402,19 @@ impl Counts {
             None => "N/A".to_string(),
         }
     }
+}
+
+/// One project's slice of an aggregated (`fermut merge DIR=REPORT`) report.
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ProjectSummary {
+    /// Repo-relative project root, as given on the merge command line.
+    pub dir: String,
+    /// The project's own `config_hash`, so its trend stays comparable when
+    /// another project's config changes.
+    pub config_hash: Option<String>,
+    #[serde(flatten)]
+    pub counts: Counts,
 }
 
 /// Per-operator verdict breakdown for one run. Only real verdicts are counted;

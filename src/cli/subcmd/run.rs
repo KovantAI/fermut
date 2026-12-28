@@ -473,7 +473,7 @@ pub(crate) fn apply_selection(
             )
         })
     };
-    let root = crate::history::resolve_root(&cfg.source_root);
+    let root = crate::util::root::resolve_root(&cfg.source_root);
     let mut sel = Selection::default();
     for s in mutants {
         if s.parse::<usize>().is_ok() {
@@ -1090,10 +1090,9 @@ mod tests {
     }
 
     fn entry(ts: &str, score: f64) -> HistoryEntry {
-        let mut e = HistoryEntry::from_report(
-            &Report::new(vec![crate::report::MutantOutcome::killed(
-                scoreless_mutant("k"),
-            )]),
+        let mut e = HistoryEntry::from_outcomes(
+            &[crate::report::MutantOutcome::killed(scoreless_mutant("k"))],
+            &[],
             Path::new("."),
             None,
             None,

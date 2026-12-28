@@ -25,7 +25,7 @@ use anyhow::{Context, Result};
 use serde::Serialize;
 
 use crate::cli::Format;
-use crate::filter::coverage::CoverageContexts;
+use crate::coverage::CoverageContexts;
 use crate::llm::cache::{default_cache_path, LlmCache};
 use crate::llm::client::client_from_env;
 use crate::llm::prompt::{
@@ -232,7 +232,7 @@ pub(crate) fn build_explain_report(opts: &ExplainOpts) -> Result<ExplainReport> 
     let report_obj = ExplainReport {
         mutant: MutantSummary {
             id: m.id.clone(),
-            key: m.relative_key(&crate::history::resolve_root(&opts.project_root)),
+            key: m.relative_key(&crate::util::root::resolve_root(&opts.project_root)),
             file: m.file.display().to_string(),
             line: m.line,
             operator: m.operator.name().to_string(),
@@ -307,10 +307,10 @@ fn resolve_coverage(
         Some(r) => r,
         None => std::env::current_dir()?,
     };
-    let Some(db) = crate::filter::coverage::discover_coverage_db(&root) else {
+    let Some(db) = crate::coverage::discover_coverage_db(&root) else {
         return Ok(None);
     };
-    if crate::filter::coverage::stale_coverage_witness(&db, &root, tests, &root, &root).is_some() {
+    if crate::coverage::stale_coverage_witness(&db, &root, tests, &root, &root).is_some() {
         return Ok(None);
     }
     let sig = build_coverage_signal(&db, m)?;

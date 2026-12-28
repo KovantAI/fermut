@@ -1,5 +1,5 @@
-//! Coverage-driven test selection (plus the "filter" side effect of skipping
-//! mutants on lines no test ever executed).
+//! Coverage-driven test selection: which tests ran each line. The filters that
+//! skip mutants no test runs are in `filter::coverage`.
 //!
 //! Reads a `coverage.json` produced by coverage.py and indexes the per-line
 //! **test contexts** — the list of pytest node ids that executed each line.
@@ -43,17 +43,13 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, RwLock};
+use std::sync::RwLock;
 
-use anyhow::Result;
-use tracing::debug;
-
-use super::Filter;
 use crate::mutator::Mutant;
 
 mod order;
 mod parse;
-mod select;
+pub(crate) mod select;
 
 pub(crate) mod db;
 pub(crate) mod fingerprints;
@@ -61,7 +57,7 @@ mod freshness;
 pub(crate) use freshness::{
     discover_coverage_db, newer_source_than_coverage, stale_coverage_witness,
 };
-pub use select::{read_selection, SelectionFilter, SELECTION_FILTER};
+pub use select::read_selection;
 
 /// Per-file, per-line index of test node ids that touched the line.
 #[derive(Debug, Default)]
@@ -184,39 +180,5 @@ impl CoverageContexts {
     }
 }
 
-pub struct CoverageFilter {
-    ctx: Arc<CoverageContexts>,
-}
-
-impl CoverageFilter {
-    pub fn new(ctx: Arc<CoverageContexts>) -> Self {
-        Self { ctx }
-    }
-}
-
-impl Filter for CoverageFilter {
-    fn name(&self) -> &'static str {
-        "coverage"
-    }
-
-    fn admits(&self, m: &Mutant) -> Result<bool> {
-        match self.ctx.tests_for_mutant(m) {
-            Some(tests) if !tests.is_empty() => Ok(true),
-            _ => {
-                // One uncovered mutant per untested line on large targets would
-                // flood logs at `warn`. Drop to `debug`; aggregate counts are
-                // already reported by the higher-level filter summary.
-                debug!(
-                    file = %m.file.display(),
-                    line = m.line,
-                    stmt_line = m.stmt_line,
-                    "no test context for line or its statement head; skipping mutant"
-                );
-                Ok(false)
-            }
-        }
-    }
-}
-
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

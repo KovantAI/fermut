@@ -5,7 +5,7 @@
 //! usage error, internal error, or "no tests ran" is *not* a verdict on the
 //! mutant, so counting it as a kill manufactures a fake kill that inflates the
 //! mutation score — the primary number in the output. Anomalies become
-//! [`crate::report::MutantOutcome::error`], excluded from the score denominator.
+//! [`crate::outcome::MutantOutcome::error`], excluded from the score denominator.
 //!
 //! The two tools do NOT share exit-code *meanings*, so the classifier is
 //! parameterized by [`TestTool`] rather than being a single numeric table:
@@ -184,7 +184,7 @@ fn frame_path(line: &str, root: &Path) -> Option<PathBuf> {
 }
 
 /// Human-readable label for an anomaly exit code, used to describe the
-/// resulting [`crate::report::MutantOutcome::error`]. Only codes that
+/// resulting [`crate::outcome::MutantOutcome::error`]. Only codes that
 /// [`classify_exit`] maps to `Anomaly` for the given tool reach here.
 pub(crate) fn anomaly_message(tool: TestTool, code: i32) -> String {
     let (name, what) = match tool {

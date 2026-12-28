@@ -19,8 +19,8 @@ use tracing::warn;
 use super::Filter;
 use crate::emit::patch_source;
 use crate::mutator::Mutant;
-use crate::runner::resolve_tool;
 use crate::sync::lock_recover;
+use crate::util::venv::resolve_tool;
 
 pub struct RuffFilter {
     bin: PathBuf,

@@ -26,17 +26,17 @@ use super::exit::{
 };
 use super::pristine::{record_clean_run, Pristine};
 use super::process::{single_worker, wait_draining_stdout, wait_draining_stdout_extending};
-use super::process_group::kill_group;
 use super::pytest_result::{RunResult, REPORTER_MODULE, RESULT_ENV};
 use super::{
     build_baseline_mirror, configure_mirror_cmd, mirror_pythonpath, run_baseline_with_timeout,
     run_patched, BaselineStatus, RunLimits, Runner,
 };
 use crate::config::IsolationMode;
-use crate::filter::coverage::CoverageContexts;
+use crate::coverage::CoverageContexts;
 use crate::mutator::Mutant;
-use crate::report::MutantOutcome;
+use crate::outcome::MutantOutcome;
 use crate::sync::lock_recover;
+use crate::util::process_group::kill_group;
 use result::{next_result_path, read_reported, run_output, run_timing, ResultFile};
 use select::{argv_room, fits_argv, pass_args, select_args, Selection};
 

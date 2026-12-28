@@ -153,7 +153,7 @@ fn watch_roots(cfg: &Config) -> Vec<PathBuf> {
     let tests = cfg
         .tests
         .clone()
-        .unwrap_or_else(|| crate::config::default_tests_dir(&cfg.source_root));
+        .unwrap_or_else(|| crate::util::root::default_tests_dir(&cfg.source_root));
     let mut roots = vec![cfg.source_root.clone()];
     if tests.is_dir() && !tests.starts_with(&cfg.source_root) {
         roots.push(tests);

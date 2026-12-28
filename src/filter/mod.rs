@@ -53,7 +53,7 @@ use tempfile::NamedTempFile;
 use tracing::warn;
 use wait_timeout::ChildExt;
 
-use crate::runner::process_group::{kill_group, with_new_process_group};
+use crate::util::process_group::{kill_group, with_new_process_group};
 
 use crate::config::Config;
 use crate::mutator::{Mutant, Operator};
@@ -192,7 +192,7 @@ pub(crate) fn run_filter_with_timeout(mut cmd: Command) -> Result<Option<Output>
 
 /// Build the filter chain implied by the config, cheap-to-expensive.
 pub fn build_chain(cfg: &Config) -> Result<Vec<Box<dyn Filter>>> {
-    let root = crate::history::resolve_root(&cfg.source_root);
+    let root = crate::util::root::resolve_root(&cfg.source_root);
     let mut chain: Vec<Box<dyn Filter>> = vec![
         Box::new(experimental::ExperimentalFilter::new(cfg.experimental)),
         Box::new(migrations::MigrationsFilter::new(cfg.mutate_migrations)),
@@ -265,7 +265,7 @@ pub fn build_chain(cfg: &Config) -> Result<Vec<Box<dyn Filter>>> {
         // history — otherwise `source_root = src/` scatters a third
         // `src/.fermut/ty-cache.json` apart from the project-root `.fermut/`.
         let ty_cache_path =
-            ty::TyFilter::default_cache_path(&crate::history::resolve_root(&cfg.source_root));
+            ty::TyFilter::default_cache_path(&crate::util::root::resolve_root(&cfg.source_root));
         let pool_size = cfg.jobs.unwrap_or_else(|| {
             std::thread::available_parallelism()
                 .map(|n| n.get())

@@ -3,7 +3,7 @@ use std::process::Command;
 
 use super::pytest::*;
 use super::*;
-use crate::filter::coverage::fingerprints::{fingerprints_path, recorded_source, CURRENT_FP_V};
+use crate::coverage::fingerprints::{fingerprints_path, recorded_source, CURRENT_FP_V};
 
 #[test]
 fn coverage_runner_setting_overrides_detection() {
@@ -52,7 +52,7 @@ fn rstest_coverage_launches_rstest_and_serial_pins_one_worker() {
 }
 use rusqlite::Connection;
 
-use crate::filter::coverage::db::tests::{count, make_db, make_db_with_files, write_sources};
+use crate::coverage::db::tests::{count, make_db, make_db_with_files, write_sources};
 
 #[test]
 fn dead_ids_name_their_existing_test_files() {

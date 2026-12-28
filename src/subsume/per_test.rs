@@ -220,10 +220,10 @@ pub fn read_coverage(coverage: &Path, records: &[Record]) -> Result<Coverage> {
         .map(|f| f.replace('\\', "/"))
         .collect();
     let read = || format!("reading test contexts from {}", coverage.display());
-    let lines = crate::filter::coverage::db::executed_lines(coverage).with_context(read)?;
+    let lines = crate::coverage::db::executed_lines(coverage).with_context(read)?;
     // Branch coverage: an arc whose lines other tests also run is lost
     // unless the arc itself is a cover set.
-    let arcs = crate::filter::coverage::db::executed_arcs(coverage).with_context(read)?;
+    let arcs = crate::coverage::db::executed_arcs(coverage).with_context(read)?;
     let not_run = not_run(
         lines
             .values()

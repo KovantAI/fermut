@@ -112,7 +112,7 @@ pub(crate) fn score(args: ScoreArgs) -> Result<()> {
     } = args;
 
     let history_path = history_path
-        .unwrap_or_else(|| history::default_history_path(&history::resolve_root(&path)));
+        .unwrap_or_else(|| history::default_history_path(&crate::util::root::resolve_root(&path)));
 
     let Some(report) = compute_score(&history_path, baseline, branch.as_deref())? else {
         // Empty window: either the log is empty, or a `--branch` filter

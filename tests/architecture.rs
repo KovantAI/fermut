@@ -19,44 +19,50 @@ const LAYERS: &[(&str, &[&str])] = &[
     ("kill_order", &["util"]),
     ("test_tree", &["util"]),
     ("mutator", &["ast_hash", "util"]),
+    ("outcome", &["mutator"]),
     ("llm", &["mutator", "sync", "util"]),
     ("equiv", &["ast_hash", "emit", "llm", "mutator", "util"]),
-    ("config", &["mutator", "util"]),
+    ("coverage", &["mutator", "util"]),
+    ("config", &["coverage", "mutator", "util"]),
     (
         "filter",
         &[
-            "ast_hash", "config", "emit", "equiv", "mutator", "sync", "util",
+            "ast_hash", "config", "coverage", "emit", "equiv", "mutator", "outcome", "sync", "util",
         ],
     ),
-    ("cov_identity", &["ast_hash", "filter", "mutator"]),
+    ("cov_identity", &["ast_hash", "coverage", "mutator"]),
     (
         "runner",
         &[
             "config",
+            "coverage",
             "emit",
             "filter",
             "kill_order",
             "mutator",
+            "outcome",
             "sync",
             "util",
         ],
     ),
     (
         "history",
-        &["config", "filter", "mutator", "runner", "util"],
+        &["config", "filter", "mutator", "outcome", "runner", "util"],
     ),
-    ("ledger", &["mutator"]),
+    ("ledger", &["mutator", "outcome"]),
     (
         "report",
         &[
-            "config", "emit", "filter", "history", "ledger", "mutator", "runner",
+            "config", "emit", "filter", "history", "ledger", "mutator", "outcome", "runner", "util",
         ],
     ),
     (
         "subsume",
-        &["ast_hash", "filter", "history", "mutator", "report", "util"],
+        &[
+            "ast_hash", "coverage", "history", "mutator", "outcome", "report", "util",
+        ],
     ),
-    ("cache", &["report", "runner", "util"]),
+    ("cache", &["outcome", "runner", "util"]),
     (
         "engine",
         &[
@@ -79,18 +85,6 @@ const LAYERS: &[(&str, &[&str])] = &[
             "util",
         ],
     ),
-];
-
-/// Imports of a higher layer that predate this test, and what each needs. To
-/// be fixed, not added to.
-const WRONG_WAY: &[(&str, &str)] = &[
-    ("config", "filter"),  // CoverageContexts
-    ("filter", "history"), // resolve_root
-    ("filter", "report"),  // MutantOutcome, and shard.rs loads a report
-    ("filter", "runner"),  // process_group, resolve_tool
-    ("history", "report"), // MutantOutcome, ProjectSummary, Report
-    ("ledger", "report"),  // MutantOutcome
-    ("runner", "report"),  // MutantOutcome, Timing
 ];
 
 #[test]
@@ -147,7 +141,6 @@ fn modules_import_only_what_layers_allows() {
     let allowed: BTreeSet<(String, String)> = LAYERS
         .iter()
         .flat_map(|(m, imports)| imports.iter().map(move |i| (*m, *i)))
-        .chain(WRONG_WAY.iter().copied())
         .map(|(m, i)| (m.to_owned(), i.to_owned()))
         .collect();
     for ((module, import), at) in &found {
@@ -161,7 +154,7 @@ fn modules_import_only_what_layers_allows() {
     for (module, import) in &allowed {
         if !found.contains_key(&(module.clone(), import.clone())) {
             problems.push(format!(
-                "`{module}` no longer imports `{import}`: remove it from LAYERS or WRONG_WAY"
+                "`{module}` no longer imports `{import}`: remove it from LAYERS"
             ));
         }
     }

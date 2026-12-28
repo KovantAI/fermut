@@ -55,7 +55,7 @@ pub struct Mutant {
     // the statement ran — CPython folds a collection literal of three or more
     // constant elements onto the literal's first line, so the element lines
     // emit no line event. Coverage lookups therefore fall back to this line;
-    // see [`crate::filter::coverage::CoverageContexts::tests_for_mutant`] for
+    // see [`crate::coverage::CoverageContexts::tests_for_mutant`] for
     // which continuation lines are affected and which are not.
     //
     // Defaults to `0` when absent from deserialized input (a report written
@@ -67,7 +67,7 @@ pub struct Mutant {
     /// otherwise.
     // The header runs once, at import, so its own line's coverage names only
     // import-time contexts. See
-    // `crate::filter::coverage::CoverageContexts::tests_for_mutant`.
+    // `crate::coverage::CoverageContexts::tests_for_mutant`.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub body_line: u32,
     /// `<file>::<def>@<offset in def>:<operator>:<original>-><replacement>`:

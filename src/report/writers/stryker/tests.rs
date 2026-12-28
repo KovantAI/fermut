@@ -4,7 +4,7 @@ use ruff_text_size::TextRange;
 
 use super::*;
 use crate::mutator::{Mutant, Operator};
-use crate::report::Timing;
+use crate::outcome::Timing;
 
 fn mutant(file: &Path, src: &str, original: &str, repl: &str) -> Mutant {
     let start = src.find(original).expect("original in source") as u32;

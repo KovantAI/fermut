@@ -7,7 +7,7 @@
 //! [`CoverageContexts::select`], is what every other reader sees: per-mutant
 //! test selection, smart ordering, the verdict-cache scope and killer lookup.
 //! A mutant some test covers but no *selected* test does is skipped by
-//! [`SelectionFilter`] under [`SELECTION_FILTER`], never run — so pytest is
+//! `filter::coverage::SelectionFilter`, never run — so pytest is
 //! never handed an empty selection (exit 5), and a cached kill by a test
 //! outside the selection can't be reused (`compute_killer_scope` only accepts
 //! a killer the narrowed contexts list for the mutant).
@@ -17,16 +17,9 @@ use std::path::{Component, Path};
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
-use tracing::{debug, warn};
+use tracing::warn;
 
 use super::CoverageContexts;
-use crate::filter::Filter;
-use crate::mutator::Mutant;
-
-/// Filter name recorded on mutants covered only by tests outside the
-/// `--select-tests` allowlist. Callers that treat a `coverage` skip as
-/// "deliberately not run" (e.g. `fermut next`) treat this one the same.
-pub const SELECTION_FILTER: &str = "selection";
 
 /// Read a `--select-tests` file: one pytest node id per line, either
 /// `<absolute test file>::<rest>` or already relative to `node_root` (the
@@ -177,57 +170,12 @@ fn in_module<'a>(module: &str, set: &'a BTreeSet<String>) -> Vec<&'a String> {
         .collect()
 }
 
-/// Skips mutants no selected test covers. Chained right after
-/// [`super::CoverageFilter`] (which runs on the full contexts), so it only
-/// sees covered mutants and its skips mean "outside the selection".
-///
-/// It checks the line the *full* contexts matched — the mutant's own line,
-/// else its statement's first line — not `narrowed.tests_for_mutant`:
-/// narrowing drops lines, and the statement-line fallback would then admit a
-/// mutant on a line only unselected tests run, via selected tests that never
-/// reach it (a false survivor).
-pub struct SelectionFilter {
-    full: Arc<CoverageContexts>,
-    narrowed: Arc<CoverageContexts>,
-}
-
-impl SelectionFilter {
-    pub fn new(full: Arc<CoverageContexts>, narrowed: Arc<CoverageContexts>) -> Self {
-        Self { full, narrowed }
-    }
-}
-
-impl Filter for SelectionFilter {
-    fn name(&self) -> &'static str {
-        SELECTION_FILTER
-    }
-
-    fn admits(&self, m: &Mutant) -> Result<bool> {
-        let covered =
-            |c: &CoverageContexts, line| c.tests_for(&m.file, line).is_some_and(|t| !t.is_empty());
-        let line = if covered(&self.full, m.line) {
-            m.line
-        } else {
-            m.stmt_line
-        };
-        let admitted = line != 0 && covered(&self.narrowed, line);
-        if !admitted {
-            debug!(
-                file = %m.file.display(),
-                line = m.line,
-                "no selected test covers mutant; skipping"
-            );
-        }
-        Ok(admitted)
-    }
-}
-
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::path::PathBuf;
 
-    fn ctx(lines: &[(u32, &[&str])]) -> CoverageContexts {
+    pub(crate) fn ctx(lines: &[(u32, &[&str])]) -> CoverageContexts {
         let per_line = lines
             .iter()
             .map(|(l, ids)| (*l, ids.iter().map(|s| s.to_string()).collect()))
@@ -238,7 +186,7 @@ mod tests {
         )
     }
 
-    fn set(ids: &[&str]) -> BTreeSet<String> {
+    pub(crate) fn set(ids: &[&str]) -> BTreeSet<String> {
         ids.iter().map(|s| s.to_string()).collect()
     }
 
@@ -343,35 +291,6 @@ mod tests {
     fn module_id_with_no_selected_test_drops_line() {
         let full = ctx(&[(1, &["t/a.py"])]);
         assert_eq!(ids(&full.select(&set(&["t/b.py::z"])), 1), None);
-    }
-
-    #[test]
-    fn selection_filter_skips_covered_but_unselected() {
-        let full = ctx(&[(1, &["t/a.py::x"]), (2, &["t/b.py::z"])]);
-        let full = Arc::new(full);
-        let f = SelectionFilter::new(full.clone(), full.select(&set(&["t/b.py::z"])));
-        let at = |line| super::super::tests::make_mutant(PathBuf::from("/p/src/m.py"), line);
-        assert!(!f.admits(&at(1)).unwrap());
-        assert!(f.admits(&at(2)).unwrap());
-        assert_eq!(f.name(), "selection");
-    }
-
-    #[test]
-    fn selection_filter_ignores_statement_line_of_a_dropped_line() {
-        // `sorted(items,\n    key=lambda v: v.x)`: line 2 (the lambda) runs
-        // only under unselected t/a.py::x; line 1 under selected t/b.py::z.
-        let full = Arc::new(ctx(&[
-            (1, &["t/a.py::x", "t/b.py::z"]),
-            (2, &["t/a.py::x"]),
-        ]));
-        let f = SelectionFilter::new(full.clone(), full.select(&set(&["t/b.py::z"])));
-        let mut m = super::super::tests::make_mutant(PathBuf::from("/p/src/m.py"), 2);
-        m.stmt_line = 1;
-        assert!(!f.admits(&m).unwrap(), "t/b.py::z never runs line 2");
-        // A line the full contexts don't cover still falls back to its statement.
-        let mut m = super::super::tests::make_mutant(PathBuf::from("/p/src/m.py"), 3);
-        m.stmt_line = 1;
-        assert!(f.admits(&m).unwrap());
     }
 
     #[test]

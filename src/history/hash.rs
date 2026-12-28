@@ -166,7 +166,7 @@ fn hash_settings(cfg: &Config, purpose: Purpose) -> String {
 
     // Paths are fed relative to the project root: absolute ones would give
     // every checkout its own history and cache.
-    let root = super::resolve_root(source_root);
+    let root = crate::util::root::resolve_root(source_root);
     let mut h = Feed {
         purpose,
         hash: Sha256::new(),

@@ -14,8 +14,9 @@ fn baseline_status_displays_its_verdict() {
 #[cfg(unix)]
 #[test]
 fn baseline_run_reports_pass_fail_timeout_and_missing_runner() {
+    use super::run_baseline_with_timeout;
     use super::BaselineStatus;
-    use super::{process_group::with_new_process_group, run_baseline_with_timeout};
+    use crate::util::process_group::with_new_process_group;
     use std::time::Duration;
     let sh = |script: &str| {
         let mut c = std::process::Command::new("sh");
@@ -101,7 +102,7 @@ fn baseline_exit_status_decides_passed_or_failed() {
 #[test]
 fn runner_trait_defaults_are_inert() {
     use super::{BaselineStatus, Runner};
-    use crate::report::MutantOutcome;
+    use crate::outcome::MutantOutcome;
     struct Bare;
     impl Runner for Bare {
         fn run(&self, m: &std::sync::Arc<Mutant>) -> anyhow::Result<MutantOutcome> {

@@ -255,7 +255,7 @@ fn baseline_in_broken_env_is_tool_error_not_protocol_error() {
 fn history_defaults_to_scratch_log_and_honors_override() {
     let tmp = tempfile::tempdir().unwrap();
     std::fs::write(tmp.path().join("pyproject.toml"), "[project]\nname='x'\n").unwrap();
-    let root = crate::history::resolve_root(tmp.path());
+    let root = crate::util::root::resolve_root(tmp.path());
     assert_eq!(
         history_arg(&json!({}), tmp.path()),
         root.join(".fermut").join("agent-history.jsonl")
@@ -426,7 +426,7 @@ fn run_writes_report_and_returns_summary() {
     // The persisted report is what fermut_next / list_survivors read.
     assert!(!crate::report::load(&report).unwrap().outcomes.is_empty());
     // Default history is the scratch log, not the shared trend.
-    let root = crate::history::resolve_root(tmp.path());
+    let root = crate::util::root::resolve_root(tmp.path());
     assert!(root.join(".fermut").join(AGENT_HISTORY).is_file());
 }
 
@@ -438,7 +438,7 @@ fn run_with_mutants_splices_rerun_into_existing_report() {
     };
     let tmp = tiny_project();
     // No `report_path`: the report lands at the default `.fermut/last.json`.
-    let report = crate::history::resolve_root(tmp.path())
+    let report = crate::util::root::resolve_root(tmp.path())
         .join(".fermut")
         .join("last.json");
     let run = |extra: Value| {

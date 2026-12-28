@@ -11,12 +11,13 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
+use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
 use super::select::TIME_BUDGET_FILTER;
 use super::Filter;
 use crate::mutator::Mutant;
-use crate::report::MutantOutcome;
+use crate::outcome::MutantOutcome;
 
 /// Filter name a sharded run stamps on every mutant *outside* its slice. The
 /// merge step keys its placeholder detection off this exact string, so the two
@@ -70,8 +71,15 @@ pub struct MutantsFromFilter {
 
 impl MutantsFromFilter {
     pub fn load(report: &Path) -> Result<Self> {
-        let report = crate::report::load(report)
-            .with_context(|| format!("reading --mutants-from {}", report.display()))?;
+        // Not `report::load`: `report` is a layer up, and the ledger it applies
+        // never rewrites a skip, the only status this reads.
+        #[derive(Deserialize)]
+        struct Outcomes {
+            outcomes: Vec<MutantOutcome>,
+        }
+        let context = || format!("reading --mutants-from {}", report.display());
+        let text = std::fs::read_to_string(report).with_context(context)?;
+        let report: Outcomes = serde_json::from_str(&text).with_context(context)?;
         Ok(Self::from_outcomes(&report.outcomes))
     }
 

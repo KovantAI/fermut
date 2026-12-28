@@ -234,8 +234,9 @@ pub(super) fn merge_reports(
     // `config_hash` is the one the shards agree on (see `shared_config_hash`)
     // unless the caller overrides it with `--config-hash`.
     if let Some(p) = history {
-        let entry = crate::history::HistoryEntry::from_report(
-            &merged,
+        let entry = crate::history::HistoryEntry::from_outcomes(
+            &merged.outcomes,
+            &merged.projects,
             project_root,
             merged.duration_ms,
             config_hash,

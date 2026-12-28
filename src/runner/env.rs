@@ -6,7 +6,8 @@ use std::path::Path;
 use anyhow::Result;
 
 use super::mirror::{mirror_pythonpath, shown_path};
-use super::{process_group, Mirror};
+use super::Mirror;
+use crate::util::process_group;
 
 /// Caller-shell variables that silently change how the suite runs — and so
 /// can change verdicts — without appearing in the project's config.

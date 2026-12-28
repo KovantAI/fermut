@@ -90,7 +90,7 @@ pub fn probe(cfg: &Config, select: Option<&Selection>) -> Result<CacheProbe> {
             .into_iter()
             .map(Arc::new)
             .collect();
-    let root = crate::history::resolve_root(&cfg.source_root);
+    let root = crate::util::root::resolve_root(&cfg.source_root);
     let cache = Cache::load_inspect(&cfg.sidecars.cache_path);
     let orphans = orphans(&cache, &all, &root);
 
@@ -364,7 +364,7 @@ mod tests {
             .map(Arc::new)
             .collect();
         let mut files = analyze_unique_files(&all, false, false);
-        files.root = crate::history::resolve_root(&cfg.source_root);
+        files.root = crate::util::root::resolve_root(&cfg.source_root);
         let prefix = compute_scope_prefix(&cfg);
         let tree = TestTree::walk(&cfg.tests_path());
         let m = all.iter().find(|m| m.line == 1).unwrap();
@@ -478,7 +478,7 @@ mod tests {
             .into_iter()
             .map(Arc::new)
             .collect();
-        let root = crate::history::resolve_root(&cfg.source_root);
+        let root = crate::util::root::resolve_root(&cfg.source_root);
         let files = analyze_unique_files(&all, false, false);
         let prefix = compute_scope_prefix(&cfg);
         let tree = TestTree::walk(&cfg.tests_path());

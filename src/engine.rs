@@ -106,7 +106,7 @@ pub fn run_cancellable(
     let started = Instant::now();
     // Before any test runs: an edit made during the run must count as one.
     let test_hashes = cfg.record_kill_sets.as_ref().map(|_| {
-        let root = crate::history::resolve_root(&cfg.source_root);
+        let root = crate::util::root::resolve_root(&cfg.source_root);
         crate::util::fingerprint_tree(&cfg.tests_path(), &root)
     });
     info!(path = %cfg.source_root.display(), "collecting mutations");
@@ -388,7 +388,7 @@ fn prepare(cfg: &Config, mutants: &[Arc<Mutant>]) -> Result<RunState> {
         matches!(cfg.sidecars.cache_scope, CacheScope::Scope),
         cfg.equiv_detect,
     );
-    files.root = crate::history::resolve_root(&cfg.source_root);
+    files.root = crate::util::root::resolve_root(&cfg.source_root);
     if let (true, CacheScope::Coverage, Some(ctx)) = (
         cfg.sidecars.cache,
         cfg.sidecars.cache_scope,
@@ -761,8 +761,13 @@ fn persist(
 
     let entry = if cfg.sidecars.history {
         let hash = crate::history::config_hash(cfg);
-        let entry =
-            HistoryEntry::from_report(&report, &cfg.source_root, report.duration_ms, Some(hash));
+        let entry = HistoryEntry::from_outcomes(
+            &report.outcomes,
+            &report.projects,
+            &cfg.source_root,
+            report.duration_ms,
+            Some(hash),
+        );
         if let Err(e) = crate::history::append(&cfg.sidecars.history_path, &entry) {
             // Never let history-log IO sink the run — `fermut run` already
             // has a final report; trend tracking is observational. The

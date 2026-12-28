@@ -27,7 +27,10 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
   kill nothing. It also computes a cover: tests to keep so every kill
   survives, and which of the rest can be deleted together (JSON: `keep`).
   With `--coverage`, the cover also keeps every line in `.coverage` that some
-  test runs, including lines of files with no recorded mutant.
+  test runs, including lines of files with no recorded mutant. Tests the
+  recording can't vouch for are listed as unproven, not droppable (JSON:
+  `unproven`): they never ran, have no kill of their own, or run a line whose
+  mutant errored or timed out.
 - `fermut run --stryker <path>` and `fermut merge --stryker <path>` write the
   report in Stryker's `mutation-testing-elements` JSON format (schema 2), so
   any viewer for that format can browse it: file tree, source view, filters by

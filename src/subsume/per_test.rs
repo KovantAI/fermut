@@ -17,11 +17,16 @@
 //!   kills nothing. Kill-sets list only failing tests, so this class needs
 //!   the coverage join.
 //!
+//!
+//! A test outside the cover is droppable only if the recording says something
+//! about it. Otherwise it is kept and marked [`Unproven`]: it never ran, kills
+//! nothing of its own, or reaches a mutant that errored or timed out.
+//!
 //! "Redundant for mutation", not "safe to delete": a test may assert things
 //! no operator mutates (I/O, side effects), and a sampled or cached recording
 //! misses kills.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
 
 use anyhow::{Context, Result};
@@ -45,14 +50,53 @@ pub struct TestRow {
     /// Of those, mutants no other test kills.
     pub sole_kills: usize,
     pub verdict: Verdict,
-    /// In the cover: dropping every test with `keep == false` loses no kill.
+    /// False when droppable: dropping every test with `keep == false` loses
+    /// no recorded kill (and no covered line, given `.coverage`).
     pub keep: bool,
+    /// Outside the cover, but kept because the recording can't vouch for it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unproven: Option<Unproven>,
+}
+
+/// Why a test outside the cover isn't droppable.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Unproven {
+    /// Set up or torn down but never called: skipped, or its setup failed.
+    NotRun,
+    /// Kills nothing, or only [`broad`] mutants.
+    NoOwnKills,
+    /// Runs the line of a mutant that errored or timed out, so has no kill-set.
+    UnresolvedMutants,
+}
+
+/// What `.coverage` adds to the kill-sets. Empty without `--coverage`.
+#[derive(Debug, Default)]
+pub struct Coverage {
+    /// Per covered line or arc, the tests that run it.
+    pub lines: Vec<Vec<String>>,
+    /// Per errored or timed-out mutant, the tests that run its line.
+    pub unresolved: Vec<Vec<String>>,
+    /// Tests with a setup or teardown phase but no run phase.
+    pub not_run: BTreeSet<String>,
+}
+
+/// Most of the suite is in `tests`: says something about the code (or about a
+/// runner that is itself measured), nothing about any one test.
+// ponytail: fixed cut-offs. Below 20 tests, sharing with half is normal.
+fn broad(tests: &[String], suite: usize) -> bool {
+    suite >= 20 && tests.len() * 2 > suite
+}
+
+/// Errored or timed-out mutants on lines most tests run. They hold no test
+/// back: that would hold back the whole suite.
+pub fn broad_unresolved(cov: &Coverage, suite: usize) -> usize {
+    cov.unresolved.iter().filter(|t| broad(t, suite)).count()
 }
 
 /// Rows sorted weakest first: verdict (no kills, redundant, sole killer), then
-/// fewest kills, then name. `lines` holds, per covered line, the tests that
-/// run it (see [`coverage_lines`]); empty without `.coverage`.
-pub fn per_test(records: &[Record], lines: &[Vec<String>]) -> Vec<TestRow> {
+/// fewest kills, then name. `cov` comes from [`read_coverage`].
+pub fn per_test(records: &[Record], cov: &Coverage) -> Vec<TestRow> {
     let mut counts: BTreeMap<&str, (usize, usize)> = BTreeMap::new();
     for r in records.iter().filter(|r| r.status == "killed") {
         let sole = r.kill_set.len() == 1;
@@ -62,17 +106,56 @@ pub fn per_test(records: &[Record], lines: &[Vec<String>]) -> Vec<TestRow> {
             c.1 += usize::from(sole);
         }
     }
-    for t in lines.iter().flatten() {
+    for t in cov.lines.iter().flatten() {
         counts.entry(t.as_str()).or_default();
     }
-    let mut sets: Vec<Vec<String>> = super::analyze(records)
+    let suite = counts.len();
+    let own_kills: BTreeSet<&str> = records
+        .iter()
+        .filter(|r| r.status == "killed" && !broad(&r.kill_set, suite))
+        .flat_map(|r| &r.kill_set)
+        .map(String::as_str)
+        .collect();
+    let unresolved: BTreeSet<&str> = cov
+        .unresolved
+        .iter()
+        .filter(|tests| !broad(tests, suite))
+        .flatten()
+        .map(String::as_str)
+        .collect();
+    // A test that didn't run can't stand in for one that did.
+    let ran = |tests: &[String]| -> Vec<String> {
+        let ran = tests.iter().filter(|t| !cov.not_run.contains(*t));
+        ran.cloned().collect()
+    };
+    let ran_records: Vec<Record> = records
+        .iter()
+        .map(|r| Record {
+            kill_set: ran(&r.kill_set),
+            ..r.clone()
+        })
+        .collect();
+    let mut sets: Vec<Vec<String>> = super::analyze(&ran_records)
         .classes
         .into_iter()
         .filter(|c| c.dominator)
         .map(|c| c.kill_set)
         .collect();
-    sets.extend_from_slice(lines);
-    let keep = cover(sets);
+    sets.extend(cov.lines.iter().map(|l| ran(l)));
+    let cover = cover(sets);
+    let unproven = |t: &str| {
+        if cover.contains(t) {
+            None
+        } else if cov.not_run.contains(t) {
+            Some(Unproven::NotRun)
+        } else if !own_kills.contains(t) {
+            Some(Unproven::NoOwnKills)
+        } else if unresolved.contains(t) {
+            Some(Unproven::UnresolvedMutants)
+        } else {
+            None
+        }
+    };
     let mut rows: Vec<TestRow> = counts
         .into_iter()
         .map(|(t, (kills, sole_kills))| TestRow {
@@ -84,7 +167,8 @@ pub fn per_test(records: &[Record], lines: &[Vec<String>]) -> Vec<TestRow> {
                 (_, 0) => Verdict::Redundant,
                 _ => Verdict::SoleKiller,
             },
-            keep: keep.contains(t),
+            keep: cover.contains(t) || unproven(t).is_some(),
+            unproven: unproven(t),
         })
         .collect();
     rows.sort_by(|a, b| (a.verdict, a.kills, &a.test).cmp(&(b.verdict, b.kills, &b.test)));
@@ -115,15 +199,17 @@ fn cover(mut open: Vec<Vec<String>>) -> BTreeSet<String> {
     keep
 }
 
-/// For each line (and, under branch coverage, each arc) that some test runs,
-/// the sorted pytest node ids running it; identical sets collapse into one.
+/// Read `.coverage` into a [`Coverage`].
+///
+/// `lines`: for each line (and, under branch coverage, each arc) that some
+/// test runs, the sorted pytest node ids running it; identical sets collapse into one.
 ///
 /// Lines of files the recording scored (killed or survived mutants) all
 /// count. A line of any other file counts only when every test running it is
 /// already reported, through a kill or a scored file: a test of unrecorded
 /// code alone isn't reported as killing nothing, and since it is never listed
 /// for removal, the lines it runs are safe.
-pub fn coverage_lines(coverage: &Path, records: &[Record]) -> Result<Vec<Vec<String>>> {
+pub fn read_coverage(coverage: &Path, records: &[Record]) -> Result<Coverage> {
     let files: BTreeSet<String> = records
         .iter()
         .filter(|r| matches!(r.status.as_str(), "killed" | "survived"))
@@ -135,6 +221,12 @@ pub fn coverage_lines(coverage: &Path, records: &[Record]) -> Result<Vec<Vec<Str
     // Branch coverage: an arc whose lines other tests also run is lost
     // unless the arc itself is a cover set.
     let arcs = crate::filter::coverage::db::executed_arcs(coverage).with_context(read)?;
+    let not_run = not_run(
+        lines
+            .values()
+            .flat_map(|by_line| by_line.values().flatten()),
+    );
+    let unresolved = unresolved(&lines, records);
     let per_file = lines
         .into_iter()
         .map(|(f, by_line)| (f, by_line.into_values().collect::<Vec<_>>()))
@@ -177,7 +269,62 @@ pub fn coverage_lines(coverage: &Path, records: &[Record]) -> Result<Vec<Vec<Str
             .into_iter()
             .filter(|tests| tests.iter().all(|t| reported.contains(t))),
     );
-    Ok(out.into_iter().collect())
+    Ok(Coverage {
+        lines: out.into_iter().collect(),
+        unresolved,
+        not_run,
+    })
+}
+
+/// Tests whose contexts show a setup or teardown but no call. One whose call
+/// runs no measured code looks the same, and is as little proven.
+fn not_run<'a>(contexts: impl Iterator<Item = &'a String>) -> BTreeSet<String> {
+    let (mut around, mut called) = (BTreeSet::new(), BTreeSet::new());
+    for c in contexts.collect::<BTreeSet<_>>() {
+        let only_around = c.ends_with("|setup") || c.ends_with("|teardown");
+        let into = if only_around {
+            &mut around
+        } else {
+            &mut called
+        };
+        into.extend(test_id(c));
+    }
+    &around - &called
+}
+
+/// Per errored or timed-out mutant, the tests that run its line. A token on a
+/// continuation line coverage didn't record counts as the closest recorded
+/// line above it.
+fn unresolved(
+    lines: &HashMap<String, HashMap<u32, Vec<String>>>,
+    records: &[Record],
+) -> Vec<Vec<String>> {
+    let mut per_file: BTreeMap<String, Vec<u32>> = BTreeMap::new();
+    for r in records {
+        if r.line > 0 && matches!(r.status.as_str(), "error" | "timed_out") {
+            if let Some(f) = id_file(&r.mutant_id) {
+                let f = f.replace('\\', "/");
+                per_file.entry(f).or_default().push(r.line);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    for (file, at) in per_file {
+        for (stored, by_line) in lines {
+            if !same_file(&stored.replace('\\', "/"), &file) {
+                continue;
+            }
+            for line in &at {
+                let Some(ran) = by_line.keys().filter(|l| *l <= line).max() else {
+                    continue;
+                };
+                let tests: BTreeSet<String> =
+                    by_line[ran].iter().filter_map(|c| test_id(c)).collect();
+                out.push(tests.into_iter().collect());
+            }
+        }
+    }
+    out
 }
 
 /// One path names the other's file: equal, or one ends with the other on a
@@ -207,7 +354,116 @@ mod tests {
             mutant_id: id.into(),
             status: status.into(),
             kill_set: kills.iter().map(|s| s.to_string()).collect(),
+            line: 0,
         }
+    }
+
+    fn lines(sets: &[&[&str]]) -> Coverage {
+        Coverage {
+            lines: sets.iter().map(|s| names(s)).collect(),
+            ..Coverage::default()
+        }
+    }
+
+    fn names(ts: &[&str]) -> Vec<String> {
+        ts.iter().map(|t| t.to_string()).collect()
+    }
+
+    /// `(keep, unproven)` of one test.
+    fn fate(rows: &[TestRow], test: &str) -> (bool, Option<Unproven>) {
+        let r = rows.iter().find(|r| r.test == test).expect(test);
+        (r.keep, r.unproven)
+    }
+
+    /// `a` and `b` share a kill, so `b` can go, until an errored mutant sits
+    /// on a line `b` runs: whether only `b` catches it is unknown.
+    #[test]
+    fn a_test_reaching_an_unresolved_mutant_is_unproven() {
+        let records = [rec("a.py@1:x:a->b", "killed", &["t::a", "t::b"])];
+        let mut cov = lines(&[&["t::a", "t::b"]]);
+        assert_eq!(fate(&per_test(&records, &cov), "t::b"), (false, None));
+        cov.unresolved = vec![names(&["t::b"])];
+        let rows = per_test(&records, &cov);
+        assert_eq!(
+            fate(&rows, "t::b"),
+            (true, Some(Unproven::UnresolvedMutants))
+        );
+        assert_eq!(fate(&rows, "t::a"), (true, None), "in the cover");
+    }
+
+    /// 20 tests all fail on m1. That shared kill proves nothing about `t03`;
+    /// `t01` also shares a real one with `t00`, so it can go. An unresolved
+    /// mutant every test reaches holds nobody back.
+    #[test]
+    fn kills_and_errors_most_tests_share_are_not_evidence() {
+        let all: Vec<String> = (0..20).map(|i| format!("t::t{i:02}")).collect();
+        let suite: Vec<&str> = all.iter().map(String::as_str).collect();
+        let records = [
+            rec("a.py@1:x:a->b", "killed", &suite),
+            rec("a.py@2:x:a->b", "killed", &["t::t00", "t::t01"]),
+        ];
+        let cov = Coverage {
+            unresolved: vec![all.clone()],
+            ..Coverage::default()
+        };
+        let rows = per_test(&records, &cov);
+        assert_eq!(fate(&rows, "t::t00"), (true, None));
+        assert_eq!(fate(&rows, "t::t01"), (false, None));
+        assert_eq!(fate(&rows, "t::t03"), (true, Some(Unproven::NoOwnKills)));
+        assert_eq!(broad_unresolved(&cov, 20), 1);
+        // One test fewer: too small a suite to call a shared kill noise.
+        assert!(!broad(&all[1..], 19));
+        // Exactly half isn't most.
+        assert!(!broad(&all[10..], 20));
+        assert!(broad(&all[9..], 20));
+    }
+
+    /// `a` was skipped, yet its setup ran the line and its error counted as a
+    /// kill. By name order it would be the keeper and let `b` go.
+    #[test]
+    fn a_test_that_did_not_run_covers_for_nobody() {
+        let records = [rec("a.py@1:x:a->b", "killed", &["t::a", "t::b"])];
+        let mut cov = lines(&[&["t::a", "t::b"]]);
+        cov.not_run.insert("t::a".to_string());
+        let rows = per_test(&records, &cov);
+        assert_eq!(fate(&rows, "t::a"), (true, Some(Unproven::NotRun)));
+        assert_eq!(fate(&rows, "t::b"), (true, None));
+    }
+
+    #[test]
+    fn read_coverage_finds_skipped_tests_and_unresolved_mutants() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db = tmp.path().join(".coverage");
+        let conn = rusqlite::Connection::open(&db).unwrap();
+        // `a` runs lines 1 and 3; `skip` only sets up and tears down on line
+        // 1; `plain` has no phase suffix, which counts as run.
+        conn.execute_batch(
+            "CREATE TABLE context (id integer primary key, context text);
+             CREATE TABLE file (id integer primary key, path text);
+             CREATE TABLE line_bits (file_id integer, context_id integer, numbits blob);
+             INSERT INTO context VALUES (1,'t.py::a|run'),(2,'t.py::a|setup'),
+                 (3,'t.py::skip|setup'),(4,'t.py::skip|teardown'),(5,'t.py::plain');
+             INSERT INTO file VALUES (10,'src/a.py');
+             INSERT INTO line_bits VALUES (10,1,x'0A'),(10,2,x'02'),(10,3,x'02'),
+                 (10,4,x'02'),(10,5,x'02');",
+        )
+        .unwrap();
+        drop(conn);
+        let at = |id: &str, status: &str, line| Record {
+            line,
+            ..rec(id, status, &[])
+        };
+        let records = [
+            at("/r/src/a.py@1:x:a->b", "error", 3),
+            // Line 4 continues the statement on line 3.
+            at("/r/src/a.py@2:x:a->b", "timed_out", 4),
+            at("/r/src/a.py@3:x:a->b", "survived", 1),
+            at("/r/src/other.py@1:x:a->b", "error", 1),
+            at("/r/src/a.py@4:x:a->b", "error", 0),
+        ];
+        let cov = read_coverage(&db, &records).unwrap();
+        assert_eq!(cov.unresolved, [names(&["t.py::a"]), names(&["t.py::a"])]);
+        assert_eq!(cov.not_run.into_iter().collect::<Vec<_>>(), ["t.py::skip"]);
     }
 
     #[test]
@@ -220,9 +476,10 @@ mod tests {
             rec("a.py@5:x:a->b", "survived", &[]),
             rec("a.py@6:x:a->b", "killed", &[]),
         ];
-        // A line both run: kept `t::sole` covers it, `t::idle` can go.
-        let lines = [vec!["t::idle".to_string(), "t::sole".to_string()]];
-        let rows = per_test(&records, &lines);
+        // A line both run: kept `t::sole` covers it, so `t::idle` isn't in the
+        // cover, but killing nothing doesn't prove it checks nothing.
+        let rows = per_test(&records, &lines(&[&["t::idle", "t::sole"]]));
+        assert_eq!(fate(&rows, "t::idle"), (true, Some(Unproven::NoOwnKills)));
         let got: Vec<(&str, usize, usize, Verdict, bool)> = rows
             .iter()
             .map(|r| (r.test.as_str(), r.kills, r.sole_kills, r.verdict, r.keep))
@@ -230,7 +487,7 @@ mod tests {
         assert_eq!(
             got,
             vec![
-                ("t::idle", 0, 0, Verdict::NoKills, false),
+                ("t::idle", 0, 0, Verdict::NoKills, true),
                 ("t::shared", 2, 0, Verdict::Redundant, false),
                 ("t::other", 2, 1, Verdict::SoleKiller, true),
                 ("t::sole", 2, 1, Verdict::SoleKiller, true),
@@ -248,7 +505,7 @@ mod tests {
             // Subsumed by m1: covered through it.
             rec("a.py@3:x:a->b", "killed", &["t::a", "t::b", "t::c"]),
         ];
-        let rows = per_test(&records, &[]);
+        let rows = per_test(&records, &Coverage::default());
         assert!(rows.iter().all(|r| r.verdict == Verdict::Redundant));
         let kept: Vec<&str> = rows
             .iter()
@@ -272,19 +529,19 @@ mod tests {
     #[test]
     fn cover_keeps_the_only_test_running_a_line() {
         let records = [rec("a.py@1:x:a->b", "killed", &["t::a", "t::b"])];
-        let kept = |lines: &[Vec<String>]| -> Vec<String> {
-            per_test(&records, lines)
+        let kept = |sets: &[&[&str]]| -> Vec<String> {
+            per_test(&records, &lines(sets))
                 .into_iter()
                 .filter(|r| r.keep)
                 .map(|r| r.test)
                 .collect()
         };
         assert_eq!(kept(&[]), ["t::a"]);
-        assert_eq!(kept(&[vec!["t::b".to_string()]]), ["t::b"]);
+        assert_eq!(kept(&[&["t::b"]]), ["t::b"]);
     }
 
     #[test]
-    fn coverage_lines_keeps_recorded_files_and_strips_phases() {
+    fn read_coverage_keeps_recorded_files_and_strips_phases() {
         let tmp = tempfile::tempdir().unwrap();
         let db = tmp.path().join(".coverage");
         let conn = rusqlite::Connection::open(&db).unwrap();
@@ -306,11 +563,11 @@ mod tests {
             // b.py only timed out: not part of the recording's scope.
             rec("src/pkg/b.py@1:x:a->b", "timed_out", &[]),
         ];
-        let got = coverage_lines(&db, &records).unwrap();
+        let got = read_coverage(&db, &records).unwrap();
         // Line 1: phases folded, `./` stripped, collect/import-time dropped.
         // Line 2: `b` alone. Line 3 (import-time only) can't be lost.
         assert_eq!(
-            got,
+            got.lines,
             vec![
                 vec!["tests/t.py::a".to_string(), "tests/t.py::c".to_string()],
                 vec!["tests/t.py::b".to_string()],
@@ -338,7 +595,7 @@ mod tests {
         .unwrap();
         drop(conn);
         let records = [rec("a.py@1:x:a->b", "killed", &["t.py::x", "t.py::y"])];
-        let got = coverage_lines(&db, &records).unwrap();
+        let got = read_coverage(&db, &records).unwrap();
         let rows = per_test(&records, &got);
         let keep: Vec<(&str, bool)> = rows.iter().map(|r| (r.test.as_str(), r.keep)).collect();
         assert_eq!(keep, [("t.py::x", false), ("t.py::y", true)]);
@@ -346,7 +603,7 @@ mod tests {
 
     /// Mutant ids absolute, `.coverage` relative: the file still matches.
     #[test]
-    fn coverage_lines_matches_absolute_ids_to_relative_paths() {
+    fn read_coverage_matches_absolute_ids_to_relative_paths() {
         let tmp = tempfile::tempdir().unwrap();
         let db = tmp.path().join(".coverage");
         let conn = rusqlite::Connection::open(&db).unwrap();
@@ -365,14 +622,14 @@ mod tests {
             "killed",
             &["t::a"],
         )];
-        let got = coverage_lines(&db, &records).unwrap();
-        assert_eq!(got, vec![vec!["tests/t.py::a".to_string()]]);
+        let got = read_coverage(&db, &records).unwrap();
+        assert_eq!(got.lines, vec![vec!["tests/t.py::a".to_string()]]);
     }
 
     /// Lines 1 and 2 run by both tests; only `b` takes the 1->-1 early exit.
     /// Lines alone would let `b` go; the arc keeps it.
     #[test]
-    fn coverage_lines_adds_one_set_per_branch_arc() {
+    fn read_coverage_adds_one_set_per_branch_arc() {
         let tmp = tempfile::tempdir().unwrap();
         let db = tmp.path().join(".coverage");
         let conn = rusqlite::Connection::open(&db).unwrap();
@@ -389,8 +646,8 @@ mod tests {
         .unwrap();
         drop(conn);
         let records = [rec("a.py@1:x:a->b", "killed", &["t.py::a"])];
-        let got = coverage_lines(&db, &records).unwrap();
-        assert!(got.contains(&vec!["t.py::b".to_string()]), "{got:?}");
+        let got = read_coverage(&db, &records).unwrap();
+        assert!(got.lines.contains(&vec!["t.py::b".to_string()]), "{got:?}");
         let kept: Vec<String> = per_test(&records, &got)
             .into_iter()
             .filter(|r| r.keep)
@@ -409,12 +666,12 @@ mod tests {
     }
 
     #[test]
-    fn coverage_lines_errors_on_unreadable_coverage() {
+    fn read_coverage_errors_on_unreadable_coverage() {
         let tmp = tempfile::tempdir().unwrap();
         let db = tmp.path().join(".coverage");
         std::fs::write(&db, "not sqlite").unwrap();
         let records = [rec("a.py@1:x:a->b", "killed", &["t::a"])];
-        let err = coverage_lines(&db, &records).unwrap_err();
+        let err = read_coverage(&db, &records).unwrap_err();
         assert!(
             format!("{err:#}").contains("reading test contexts from"),
             "{err:#}"
@@ -428,10 +685,12 @@ mod tests {
             kills: 0,
             sole_kills: 0,
             verdict: Verdict::NoKills,
-            keep: false,
+            keep: true,
+            unproven: Some(Unproven::NoOwnKills),
         };
         let v = serde_json::to_value(&row).unwrap();
         assert_eq!(v["verdict"], "no-kills");
+        assert_eq!(v["unproven"], "no-own-kills");
         assert_eq!(
             serde_json::to_value(Verdict::SoleKiller).unwrap(),
             "sole-killer"

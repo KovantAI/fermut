@@ -938,3 +938,46 @@ fn baseline_falls_back_to_the_suite_when_ids_overflow_argv() {
     assert!(!out.lines().any(|a| a == id), "ids dropped: {out}");
     assert!(out.lines().any(|a| a.ends_with("/tests")), "{out}");
 }
+
+/// A mutant whose covering tests overflow the OS argument limit still runs,
+/// and so does its no-mutant check: the ids go in an `@file`.
+#[cfg(unix)]
+#[test]
+fn a_selection_too_long_for_the_command_line_still_runs() {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = tempfile::tempdir().unwrap();
+    let proj = tmp.path().join("proj");
+    std::fs::create_dir_all(proj.join("tests")).unwrap();
+    std::fs::write(proj.join("pyproject.toml"), "").unwrap();
+    // Stands in for `python`: logs how many ids each run's `@file` holds, and
+    // fails only on the patched `foo.py` (`a` → `-`).
+    let counts = tmp.path().join("counts");
+    let py = tmp.path().join("python");
+    std::fs::write(
+        &py,
+        format!(
+            "#!/bin/sh\nfor a; do case \"$a\" in @*) grep -c :: \"${{a#@}}\" >> {};; esac; done\n\
+             if head -c1 foo.py | grep -q -- -; then exit 1; fi\n",
+            counts.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&py, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let mut r = runner(false, breadth_ctx(&proj));
+    r.tests = proj.join("tests");
+    r.python = Some(py);
+    let pad = "x".repeat(1000);
+    let n = select::argv_room() / pad.len() + 100;
+    let ids: Vec<String> = (0..n).map(|i| format!("tests/t.py::t{i}_{pad}")).collect();
+    let o = r
+        .run_tests(&Arc::new(mutant_in(&proj)), &ids)
+        .unwrap()
+        .unwrap();
+    assert!(matches!(o, MutantOutcome::Killed { .. }), "{o:?}");
+    let counts = std::fs::read_to_string(&counts).unwrap();
+    assert_eq!(
+        counts,
+        format!("{n}\n{n}\n"),
+        "the mutant run and the check"
+    );
+}

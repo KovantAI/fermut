@@ -205,7 +205,7 @@ pub(super) fn run_and_cache(
     let outcome = ctx
         .runner
         .run(mutant)
-        .unwrap_or_else(|e| MutantOutcome::error(mutant.clone(), e.to_string()));
+        .unwrap_or_else(|e| MutantOutcome::error(mutant.clone(), format!("{e:#}")));
     let outcome = audit::reproduce_flaky_kill(ctx, mutant, outcome);
     record(ctx, mutant, key, scope, identity_hash, outcome)
 }

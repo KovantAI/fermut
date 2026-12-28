@@ -307,6 +307,52 @@ upload.
 (points vs the previous comparable run, empty when there is
 none), `recorded`, and `history` (the history file path).
 
+## Code scanning
+
+The PR gate already annotates survivors and comments on the PR. To also
+track them as [code scanning](https://docs.github.com/en/code-security/code-scanning)
+alerts, which persist across runs and can be dismissed, write a SARIF report
+and upload it:
+
+```yaml
+name: Mutation alerts
+on:
+  schedule:
+    - cron: "0 3 * * *"
+
+permissions:
+  contents: read
+  security-events: write   # upload-sarif
+
+jobs:
+  fermut:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@<sha>
+      - uses: KovantAI/fermut/sweep@v0.11.0
+        with:
+          blocking: "false"
+          args: --sarif fermut.sarif
+      - uses: github/codeql-action/upload-sarif@<sha>
+        if: ${{ !cancelled() && hashFiles('fermut.sarif') != '' }}
+        with:
+          sarif_file: fermut.sarif
+          category: fermut
+```
+
+- Survived mutants are `warning` alerts, errored ones `note`.
+- Upload whole-tree reports for the default branch. An alert missing from the
+  latest upload counts as fixed, so a `--diff-only` or single-shard report
+  would close the rest. For a sharded sweep, upload the output of
+  `fermut merge --sarif`, run in a checkout.
+- In a monorepo, give each project's upload its own `category`.
+- `upload-sarif` warns about an "inconsistent fingerprint value" for each
+  result. That is expected: fermut's fingerprint follows the mutant rather
+  than the text of its line, and GitHub keeps it.
+- GitHub rejects a report with more than 25,000 results and shows the top
+  5,000.
+- `--sarif` needs a fermut release newer than 0.11.0.
+
 ## Monorepo
 
 To pool several projects into one score, trend and PR comment, add a

@@ -140,6 +140,12 @@ pub(crate) fn logged(f: impl FnOnce()) -> String {
             Ok(())
         }
     }
+    // With a single live dispatcher, tracing caches a callsite's interest from
+    // whichever thread hits it first: a parallel test without a subscriber
+    // turns the event off for this one too. A second dispatcher that stays
+    // alive makes it ask every registered one instead.
+    static SECOND: std::sync::OnceLock<tracing::Dispatch> = std::sync::OnceLock::new();
+    SECOND.get_or_init(|| tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default()));
     let buf = Buf::default();
     let w = buf.clone();
     let sub = tracing_subscriber::fmt()
@@ -239,7 +245,7 @@ pub(crate) fn set_mtime(path: &std::path::Path, epoch_secs: u64) {
 
 #[cfg(test)]
 mod tests {
-    use super::{absolutize, relative_under, retry_etxtbsy};
+    use super::{absolutize, logged, relative_under, retry_etxtbsy};
     use std::path::Path;
 
     #[test]
@@ -310,6 +316,18 @@ mod tests {
         });
         assert_eq!(r.unwrap_err().kind(), std::io::ErrorKind::NotFound);
         assert_eq!(calls, 1);
+    }
+
+    #[test]
+    fn logged_sees_an_event_another_thread_hit_first() {
+        let event = || tracing::warn!("shared callsite");
+        let log = logged(|| {
+            std::thread::scope(|s| {
+                s.spawn(event);
+            });
+            event();
+        });
+        assert!(log.contains("shared callsite"), "{log}");
     }
 
     #[test]

@@ -43,21 +43,32 @@ impl Report {
 
 /// The git top of `root`, else `root`; canonical so it strips cleanly from
 /// canonical file paths (macOS `/var` vs `/private/var`).
-fn repo_top(root: &Path) -> PathBuf {
+pub(super) fn repo_top(root: &Path) -> PathBuf {
     let top = crate::report::suppressions::git(root, &["rev-parse", "--show-toplevel"])
         .map(|s| PathBuf::from(s.trim()))
         .unwrap_or_else(|_| root.to_path_buf());
     top.canonicalize().unwrap_or(top)
 }
 
-fn issue(o: &MutantOutcome, base: &Path) -> Option<Value> {
+/// A mutant that needs action, as the Code Quality and SARIF reports show it.
+pub(super) struct Finding {
+    /// Errored rather than survived.
+    pub errored: bool,
+    /// Relative to the repository top, `/`-separated.
+    pub path: String,
+    pub fingerprint: String,
+    pub message: String,
+}
+
+/// `None` for a mutant that needs no action. `base` is from [`repo_top`].
+pub(super) fn finding(o: &MutantOutcome, base: &Path) -> Option<Finding> {
     let m = o.mutant();
-    let (severity, what) = match o {
-        MutantOutcome::Survived { .. } => ("major", "survived: no test failed".to_string()),
+    let (errored, what) = match o {
+        MutantOutcome::Survived { .. } => (false, "survived: no test failed".to_string()),
         MutantOutcome::Error { message, .. } => {
             let first = message.lines().next().unwrap_or("").trim();
             let first: String = first.chars().take(200).collect();
-            ("minor", format!("errored: {first}"))
+            (true, format!("errored: {first}"))
         }
         _ => return None,
     };
@@ -72,17 +83,28 @@ fn issue(o: &MutantOutcome, base: &Path) -> Option<Value> {
     let key = m.key_or_id();
     let rest = key.strip_prefix(&*m.file.to_string_lossy()).unwrap_or(key);
     let fingerprint = hex::encode(Sha256::digest(format!("{rel}{rest}")));
-    Some(json!({
-        "description": format!(
+    Some(Finding {
+        errored,
+        path: rel,
+        fingerprint,
+        message: format!(
             "Mutant {what} (`{}` → `{}`, {})",
             m.original,
             m.replacement,
             m.operator.name()
         ),
+    })
+}
+
+fn issue(o: &MutantOutcome, base: &Path) -> Option<Value> {
+    let f = finding(o, base)?;
+    let m = o.mutant();
+    Some(json!({
+        "description": f.message,
         "check_name": format!("fermut/{}", m.operator.name()),
-        "fingerprint": fingerprint,
-        "severity": severity,
-        "location": { "path": rel, "lines": { "begin": m.line } },
+        "fingerprint": f.fingerprint,
+        "severity": if f.errored { "minor" } else { "major" },
+        "location": { "path": f.path, "lines": { "begin": m.line } },
     }))
 }
 

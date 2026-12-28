@@ -8,6 +8,12 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
 
 ## [Unreleased]
 
+### Fixed
+- `config_hash` now covers `unittest_pattern`, `unittest_top_level` and
+  `unittest_cwd`. Runs that discovered different tests could share a hash, so
+  `fermut trend` compared their scores. Projects that set one of them start a
+  new trend baseline once; everyone else's history is unchanged.
+
 ## [0.11.0] - 2026-12-28
 
 ### Added

@@ -19,6 +19,13 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
   above it moves.
 
 ### Fixed
+- `fermut cache merge` keeps the newest entry of a key found in several inputs,
+  not the last input's. Every shard of a sweep uploads the whole pooled cache it
+  started from, so a later shard's old copy replaced the verdict an earlier
+  shard had just reached, and the next sweep re-ran it. Cache entries now record
+  when they were written; existing caches keep working. With `FERMUT_CACHE_KEY`
+  set, 0.11.0 and older drop the entries this version writes, so upgrade every
+  job that shares a signed cache together.
 - A `--max-time` run whose budget is spent now still reports cached verdicts. It
   skipped every remaining mutant as `time-budget`, cached or not, so the score
   left out known results. `--only-dominators` runs no longer keep testing past

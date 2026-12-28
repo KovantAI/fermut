@@ -49,7 +49,7 @@ enum CacheCmd {
     /// Combine cache files (say, one per CI shard) into one. Each input's
     /// `cache.journal` is folded in, and with `FERMUT_CACHE_KEY` set,
     /// entries that fail verification are dropped. A key in several inputs
-    /// keeps the last one's entry, so list them oldest first. Missing
+    /// keeps the newest entry, whatever the order of the inputs. Missing
     /// inputs are skipped.
     Merge {
         /// Cache file to write. May also be an input: merging a file into
@@ -649,7 +649,8 @@ mod tests {
         c.get(id).unwrap().outcome.status_label()
     }
 
-    /// Shard caches combine; a key in both keeps the later input's entry;
+    /// Shard caches combine; a key in both keeps the newer entry (the later
+    /// input's on a tie);
     /// verdicts left only in an interrupted run's journal come along; a
     /// missing input is skipped.
     #[test]

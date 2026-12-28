@@ -67,8 +67,9 @@ nearest directory containing both, which makes earlier verdicts pending once.
 ## Merging caches
 
 `fermut cache merge -o OUT IN...` writes one cache holding every input's
-entries. A key found in several inputs keeps the **last** input's entry,
-so list them oldest first. Each input's `cache.journal` is folded in, so
+entries. A key found in several inputs keeps the **newest** entry, whatever
+the order of the inputs; entries written by fermut 0.11.0 or older have no
+date and lose to any that do. On a tie the last input's entry stays. Each input's `cache.journal` is folded in, so
 the verdicts of a run that was killed before it saved come along. With
 [`FERMUT_CACHE_KEY`](../environment-variables.md) set, an entry that fails
 verification is dropped and counted; the rest keep their signatures.

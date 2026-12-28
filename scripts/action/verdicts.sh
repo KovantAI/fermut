@@ -57,8 +57,8 @@ case "${1:-}" in
       exit 0
     fi
     # One "<pool> <order> <path>" line per shard. The leftover wave ran after
-    # the shards, so it sorts last: on a key in both, `fermut cache merge`
-    # keeps the last input.
+    # the shards, so it sorts last: `fermut cache merge` keeps the newest entry
+    # of a key in both, but up to 0.11.0 it keeps the last input's.
     lines=()
     for d in "${dirs[@]}"; do
       d="${d%/}"

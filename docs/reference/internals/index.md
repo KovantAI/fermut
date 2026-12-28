@@ -199,13 +199,15 @@ mutants use the mutant id.
       "outcome": { "status": "survived", "mutant": { … } },
       "equiv_checked": true,
       "killer_scope": "…",
+      "at": 1798480800,
       "mac": "…"
     }
   }
 }
 ```
 
-`killer_scope` appears only on kills with a known killer; `mac` only
+`killer_scope` appears only on kills with a known killer; `at` is when the
+entry was written (Unix seconds), absent before that field; `mac` only
 when `FERMUT_CACHE_KEY` is set. There is no version field: new fields
 are added with `#[serde(default)]`, and a file that fails to parse is
 quarantined to `cache.corrupt-<pid>` and the run starts empty.

@@ -9,6 +9,8 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
 ## [Unreleased]
 
 ### Added
+- A PR's first run of the PR gate action starts from the verdicts of the default
+  branch's sharded `sweep`. Only an unsharded sweep's were used before.
 - `fermut run --gradual --max-time <SECS>` builds a whole-project result over
   several runs: untested mutants first, one folder at a time, then the oldest
   cached verdicts again with the time left.
@@ -22,6 +24,10 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
   above it moves.
 
 ### Fixed
+- The PR gate action, and `sweep` without `shard`, save their verdict cache on
+  every run. They saved only when the gate passed and a source or config file
+  had changed, so a push after a failed gate re-tested the whole diff, and a
+  failing or `--max-time` sweep could repeat the same work each time.
 - `fermut cache merge` keeps the newest entry of a key found in several inputs,
   not the last input's. Every shard of a sweep uploads the whole pooled cache it
   started from, so a later shard's old copy replaced the verdict an earlier

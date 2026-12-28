@@ -317,6 +317,8 @@ Common tweaks:
   an hour, combine this recipe with the
   [sharded full sweep](#sharded-full-sweep) above — `--shard i/n` per
   matrix entry, merge job at the end.
+- **Spread it over several nights.** For a sweep too long for one night even
+  sharded, see [Nightly gradual run](shared-cache.md#nightly-gradual-run).
 - **Run nightly on a release branch only.** Change the cron filter or
   add a `branches:` filter on `workflow_dispatch`. Most teams scope
   nightly to `main`.

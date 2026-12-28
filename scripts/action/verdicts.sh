@@ -9,7 +9,7 @@
 # The pooled cache lives at $GITHUB_WORKSPACE/.fermut-verdicts/<pool>/, with
 # <pool> "root" for a single project or "proj-<slug>" for a monorepo project.
 #
-# verdicts.sh restore   (sweep, before the run)
+# verdicts.sh restore   (sweep and the PR gate, before the run)
 #   env: POOL, WD          copies <pool>/ into WD/.fermut/
 # verdicts.sh stage     (sweep, after the run, even a failed or cancelled one)
 #   env: WD, OUT, NAME     copies WD/.fermut/ verdict files to OUT/verdicts/,

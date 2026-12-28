@@ -364,8 +364,8 @@ fermut cache stats src    # the score so far, and how much is pending
 
 Without `--max-time` every untested mutant runs and nothing is re-run. With
 it, the baseline check runs even when everything is cached, because cached
-verdicts may be re-run. To share the cache between CI jobs see
-[Shared cache](../../guides/shared-cache.md).
+verdicts may be re-run. For CI, see
+[Nightly gradual run](../../guides/shared-cache.md#nightly-gradual-run).
 
 ## Leftover waves (`--mutants-from`) { #leftover-waves-mutants-from }
 

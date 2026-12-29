@@ -67,6 +67,10 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
   can't read that and start their history over.
 
 ### Fixed
+- `fermut coverage` no longer tells you to run `fermut run --coverage .coverage`
+  when a plain `fermut run` finds the database. The flag turned off the refresh
+  of stale coverage. It also no longer says `fermut run` will use the database
+  when the config's `coverage` names a different file.
 - Files that git tracks although a `.gitignore` matches them are now in fermut's
   copy of the project. Tests that read them (black's `tests/data`) failed only
   there, and the run stopped on a failing baseline. Edits to such files now also

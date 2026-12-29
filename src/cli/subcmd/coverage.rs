@@ -145,7 +145,7 @@ pub(crate) fn coverage(opts: CoverageArgs) -> Result<Refreshed> {
             }
         }
     };
-    report_done(&loaded, &s.db_path, done);
+    report_done(&loaded, &s, done);
     Ok(Refreshed {
         path: s.db_path,
         passed,
@@ -746,21 +746,38 @@ enum Done {
     },
 }
 
-/// Print a short "what now" footer. If the loaded config doesn't already wire
-/// coverage, tell the user the one thing they need to do.
-fn report_done(loaded: &LoadedConfig, db_path: &Path, done: Done) {
-    eprintln!("\n{}", done_notice(db_path, &done));
-    if loaded.file.coverage.is_some() {
-        eprintln!("`fermut run` will use it.");
-    } else {
-        // The config resolves paths from its own directory.
-        eprintln!(
-            "To use it, run `fermut run --coverage {}` \
-             (or add `coverage = \"{}\"` to your fermut config so it's automatic).",
-            shown(db_path),
-            display_rel(db_path, &loaded.base_dir)
-        );
+/// Print a short "what now" footer: what was done, and how `fermut run` gets
+/// the database.
+fn report_done(loaded: &LoadedConfig, s: &Session, done: Done) {
+    let wired = loaded.file.coverage.clone().map(|p| loaded.resolve_path(p));
+    eprintln!("\n{}", done_notice(&s.db_path, &done));
+    eprintln!(
+        "{}",
+        use_notice(&s.db_path, wired.as_deref(), &s.base_dir, &loaded.base_dir)
+    );
+}
+
+/// `fermut run` finds the database on its own when the config names it, or when
+/// the config names none and it is the project root's `.coverage`. Don't suggest
+/// `--coverage` there: a file passed by flag is never refreshed.
+fn use_notice(
+    db_path: &Path,
+    wired: Option<&Path>,
+    project_root: &Path,
+    config_dir: &Path,
+) -> String {
+    let canon = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
+    let default_db = project_root.join(".coverage");
+    if canon(wired.unwrap_or(&default_db)) == canon(db_path) {
+        return "`fermut run` will use it.".to_owned();
     }
+    // The config resolves paths from its own directory.
+    format!(
+        "To use it, run `fermut run --coverage {}` \
+         (or set `coverage = \"{}\"` in your fermut config so it's automatic).",
+        shown(db_path),
+        display_rel(db_path, config_dir)
+    )
 }
 
 fn done_notice(db_path: &Path, done: &Done) -> String {

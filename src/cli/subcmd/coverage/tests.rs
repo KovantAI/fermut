@@ -1293,3 +1293,23 @@ esac
         assert_eq!(append.contains("-n 0"), by_rstest, "{append}");
     }
 }
+
+#[test]
+fn the_use_hint_suggests_the_flag_only_when_run_would_not_find_the_database() {
+    let root = Path::new("/repo/pkg");
+    let config_dir = Path::new("/repo");
+    let default_db = root.join(".coverage");
+    let other = root.join("build/cov.db");
+    let found = "`fermut run` will use it.";
+    let hint = |db: &Path, wired| use_notice(db, wired, root, config_dir);
+
+    assert_eq!(hint(&default_db, None), found);
+    assert_eq!(hint(&default_db, Some(&default_db)), found);
+    assert_eq!(hint(&other, Some(&other)), found);
+
+    // Written somewhere `run` doesn't look, or the config names another file.
+    let flag = hint(&other, None);
+    assert!(flag.contains("fermut run --coverage "), "{flag}");
+    assert!(flag.contains("coverage = \"pkg/build/cov.db\""), "{flag}");
+    assert!(hint(&default_db, Some(&other)).contains("fermut run --coverage "));
+}

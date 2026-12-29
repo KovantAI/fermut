@@ -1419,6 +1419,10 @@ fn tests_writing_under_home_neither_race_nor_touch_the_real_home() {
         ran.iter().all(|o| o["status"] == "survived"),
         "no test checks f, so a kill here is the race: {ran:#?}"
     );
+    // `fermut coverage` uses rstest when it is installed, and rstest keeps its
+    // own cache there. `remove_dir` leaves a `.cache` that holds anything else.
+    let _ = std::fs::remove_dir_all(real_home.join(".cache/rstest"));
+    let _ = std::fs::remove_dir(real_home.join(".cache"));
     let left: Vec<_> = std::fs::read_dir(&real_home).unwrap().collect();
     assert!(left.is_empty(), "wrote into the real home: {left:?}");
 }

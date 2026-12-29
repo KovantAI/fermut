@@ -13,10 +13,48 @@ pub(crate) fn rel_to(path: &std::path::Path, base: &std::path::Path) -> Option<s
     abs.strip_prefix(&base_abs).ok().map(|p| p.to_path_buf())
 }
 
+/// Files under `dir` that git tracks although a `.gitignore` matches them
+/// (added with `git add -f`), relative to `dir`. The gitignore-aware walks skip
+/// them, but they are part of every checkout, so the mirror copies them and the
+/// fingerprints count them. Empty outside a git checkout or without git.
+/// Leaves out what those walks never take: junk directories
+/// ([`is_pruned_dir_name`]), bytecode and symlinks.
+pub(crate) fn tracked_but_ignored(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let out = std::process::Command::new("git")
+        .args([
+            "ls-files",
+            "--cached",
+            "--ignored",
+            "--exclude-standard",
+            "-z",
+        ])
+        .current_dir(dir)
+        .output();
+    let Ok(out) = out else { return Vec::new() };
+    if !out.status.success() {
+        return Vec::new();
+    }
+    String::from_utf8_lossy(&out.stdout)
+        .split('\0')
+        .filter(|p| !p.is_empty())
+        .map(std::path::PathBuf::from)
+        .filter(|rel| {
+            let junk = rel
+                .parent()
+                .into_iter()
+                .flat_map(|p| p.iter())
+                .any(|c| c.to_str().is_some_and(is_pruned_dir_name));
+            let bytecode = rel.extension().is_some_and(|e| e == "pyc" || e == "pyo");
+            !junk && !bytecode && dir.join(rel).symlink_metadata().is_ok_and(|m| m.is_file())
+        })
+        .collect()
+}
+
 /// Hash every `.py` file under `dir`, keyed by base-dir-relative forward-slash
 /// path. Uses the gitignore-aware walker (same as the engine's test-suite
 /// fingerprint): a `source_root` of `.` must not drag in `.venv`/site-packages
 /// or `__pycache__` — those are gitignored/pruned, never part of the run.
+/// Gitignored files that git tracks count ([`tracked_but_ignored`]).
 pub(crate) fn fingerprint_tree(
     dir: &std::path::Path,
     base_dir: &std::path::Path,
@@ -40,11 +78,15 @@ pub(crate) fn fingerprint_tree(
             !(is_dir && name.is_some_and(is_pruned_dir_name))
         })
         .build();
-    for entry in walker.flatten() {
-        let p = entry.path();
-        if !entry.file_type().is_some_and(|t| t.is_file()) {
-            continue;
-        }
+    let walked = walker
+        .flatten()
+        .filter(|e| e.file_type().is_some_and(|t| t.is_file()))
+        .map(ignore::DirEntry::into_path);
+    let tracked = tracked_but_ignored(dir)
+        .into_iter()
+        .map(|rel| dir.join(rel));
+    for p in walked.chain(tracked) {
+        let p = p.as_path();
         if p.extension().and_then(|e| e.to_str()) != Some("py") {
             continue;
         }

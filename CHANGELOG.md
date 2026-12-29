@@ -26,6 +26,11 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
   above it moves.
 
 ### Fixed
+- Files that git tracks although a `.gitignore` matches them are now in fermut's
+  copy of the project. Tests that read them (black's `tests/data`) failed only
+  there, and the run stopped on a failing baseline. Edits to such files now also
+  invalidate cached verdicts and coverage; projects that have some under their
+  tests or source re-run their mutants and coverage once.
 - fermut's copy of the project no longer gets `__pycache__` folders in test data
   directories. A suite that lists such a directory (black's `tests/data`) saw an
   extra entry, and the run stopped on a failing baseline.

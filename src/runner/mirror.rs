@@ -508,6 +508,7 @@ pub(super) fn copy_dir_all(src: &Path, dst: &Path, mode: IsolationMode) -> Resul
     //     ...), and ignored files outside Python packages (`coverage.json`, logs).
     //     Ignored files inside a package are build output the package imports
     //     or reads (`*.so`, compiled `*.mo`), so `copy_ignored_files` keeps them.
+    //     Files git tracks anyway are in every checkout, so they are copied last.
     //
     // What we keep: hidden *files*. Dotfiles like `.env`, `.python-version`,
     // `.coveragerc`, `.flake8` are tiny but can change test behavior, so `hidden`
@@ -574,6 +575,17 @@ pub(super) fn copy_dir_all(src: &Path, dst: &Path, mode: IsolationMode) -> Resul
                 }
             }
         }
+    }
+    for rel in crate::util::tracked_but_ignored(src) {
+        let target = dst.join(&rel);
+        if target.exists() {
+            continue; // copied by `copy_ignored_files`
+        }
+        if let Some(parent) = target.parent() {
+            std::fs::create_dir_all(parent)
+                .with_context(|| format!("create mirror dir {}", parent.display()))?;
+        }
+        clone_file(&src.join(&rel), &target, mode)?;
     }
     Ok(())
 }

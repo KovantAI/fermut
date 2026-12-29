@@ -384,6 +384,60 @@ fn mirror_copies_gitignored_files_inside_packages_only() {
     assert!(!dst.join("tests/data.mo").exists(), "not inside a package");
 }
 
+/// black tracks `tests/data/.../dont_exclude/` although a nested `.gitignore`
+/// lists it, and its tests read it. The cache key must see such a file too, or
+/// an edit to it would serve stale verdicts.
+#[test]
+fn tracked_files_are_mirrored_and_hashed_even_when_gitignored() {
+    let tmp = tempfile::tempdir().unwrap();
+    let src = tmp.path().join("src");
+    for d in ["tests/data/kept", "tests/data/local", "tests/data/.venv"] {
+        fs::create_dir_all(src.join(d)).unwrap();
+        fs::write(src.join(d).join("a.py"), "x = 1\n").unwrap();
+    }
+    fs::write(src.join("tests/data/kept/a.pyc"), "pyc").unwrap();
+    fs::write(src.join("tests/data/.gitignore"), "kept/\nlocal/\n.venv/\n").unwrap();
+    let git = |args: &[&str]| {
+        let ok = std::process::Command::new("git")
+            .args(args)
+            .current_dir(&src)
+            .output()
+            .unwrap()
+            .status
+            .success();
+        assert!(ok, "git {args:?}");
+    };
+    let tree = || {
+        crate::test_tree::TestTree::walk(&src.join("tests"))
+            .whole()
+            .to_string()
+    };
+    let sources = || crate::util::fingerprint_tree(&src, &src);
+    let before = tree();
+    git(&["init", "-q"]);
+    assert_eq!(tree(), before, "nothing tracked: the key stays the same");
+    git(&["add", "-f", "tests/data/kept", "tests/data/.venv"]);
+
+    let dst = tmp.path().join("dst");
+    copy_dir_all(&src, &dst, IsolationMode::Copy).unwrap();
+    assert!(dst.join("tests/data/kept/a.py").is_file());
+    assert!(!dst.join("tests/data/kept/a.pyc").exists(), "bytecode");
+    assert!(!dst.join("tests/data/local").exists(), "untracked");
+    assert!(!dst.join("tests/data/.venv").exists(), "junk directory");
+
+    let (tests, py) = (tree(), sources());
+    assert_ne!(tests, before);
+    assert!(py.contains_key("tests/data/kept/a.py"), "{py:?}");
+    assert!(!py.contains_key("tests/data/local/a.py"), "{py:?}");
+    fs::write(src.join("tests/data/kept/a.py"), "x = 2\n").unwrap();
+    assert_ne!(tree(), tests);
+    assert_ne!(sources(), py);
+
+    // Tracked but deleted from the working tree.
+    fs::remove_file(src.join("tests/data/kept/a.py")).unwrap();
+    copy_dir_all(&src, &tmp.path().join("dst2"), IsolationMode::Copy).unwrap();
+}
+
 /// A baseline that ran without the `__pycache__` the mutant mirrors get
 /// would pass a package-listing test that every mutant run then fails.
 #[test]

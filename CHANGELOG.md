@@ -9,6 +9,9 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
 ## [Unreleased]
 
 ### Added
+- `--config <file>` on every command reads that config file instead of searching
+  for `fermut.toml` or `[tool.fermut]`. Paths in it are relative to its own
+  directory. `fermut migrate --config` still names the file to translate.
 - `fermut list --estimate` prints about how much test time the listed mutants
   need, from the timings earlier runs left in the cache. `--jobs` sets the
   worker count to estimate for.
@@ -55,6 +58,8 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
   can't read that and start their history over.
 
 ### Fixed
+- `include` and `[[overrides]]` match when the config's `source_root` starts
+  with `..` (`source_root = "../src"`). They matched no file there.
 - `fermut coverage`, and the refresh inside `fermut run`, apply the config's
   `pytest_args`. They ignored the key, so tests left out with `--ignore` or
   `--deselect` still ran while measuring. `--no-cov` is dropped there, and

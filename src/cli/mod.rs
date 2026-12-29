@@ -82,6 +82,14 @@ pub struct Cli {
     #[arg(short = 'q', long, global = true)]
     quiet: bool,
 
+    /// Read this config file instead of searching for `fermut.toml` or
+    /// `[tool.fermut]`. Any file name works; a `pyproject.toml` needs a
+    /// `[tool.fermut]` table. Paths in the file are relative to its directory.
+    // `fermut migrate` has its own `--config` (the file to translate). Same
+    // arg id, so clap keeps that one there.
+    #[arg(long, global = true, value_name = "FILE")]
+    config: Option<PathBuf>,
+
     #[command(subcommand)]
     cmd: Cmd,
 }
@@ -860,6 +868,11 @@ pub(crate) fn report_and_target(
 
 impl Cli {
     pub fn run(self) -> Result<()> {
+        if let Some(path) = &self.config {
+            if !matches!(self.cmd, Cmd::Migrate(_)) {
+                crate::config::use_config_file(path)?;
+            }
+        }
         match self.cmd {
             Cmd::Run(args) => subcmd::run::run(args.into()),
             Cmd::Show(args) => subcmd::show::run(args),

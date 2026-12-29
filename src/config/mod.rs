@@ -17,6 +17,7 @@ use serde::Deserialize;
 use crate::coverage::CoverageContexts;
 use crate::mutator::Operator;
 
+pub(crate) use loader::{explicit_config, use_config_file};
 pub use loader::{ConfigSource, LoadedConfig};
 
 /// Resolved, ready-to-use configuration. The CLI builds one of these by

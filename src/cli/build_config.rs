@@ -316,6 +316,9 @@ pub(crate) fn build_config(
     }
     let anchors: Vec<&Path> = std::iter::once(loaded.base_dir.as_path())
         .chain(configured_roots.iter().map(PathBuf::as_path))
+        // A `--config` file can live outside the project root (`ci/pr.toml`);
+        // globs written from the root must match there too.
+        .chain(crate::config::explicit_config().map(|_| artifact_root.as_path()))
         .collect();
     // Several `PATH`s: globs relative to any of them work, as with one.
     let exclude_anchors: Vec<&Path> = anchors

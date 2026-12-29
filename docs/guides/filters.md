@@ -217,13 +217,14 @@ Per-test selection — narrow which tests run per mutant. See the
 dedicated **[Coverage guide](coverage.md)**.
 
 ```sh
-fermut run src/ --coverage .coverage
+fermut coverage     # writes .coverage
+fermut run src/     # finds it and keeps it fresh
 ```
 
 fermut reads coverage.py's native `.coverage` SQLite database directly
 and sniffs the file's format, so a legacy `coverage.json` export works
-here too. With a `.coverage` at the project root the flag is optional —
-fermut auto-discovers it (precedence: `--coverage` > config
+here too. Pass `--coverage <path>` for a file somewhere else; fermut uses it
+as it is and never refreshes it (precedence: `--coverage` > config
 `coverage = "…"` > auto-discovered `.coverage` > none).
 
 ## `--sample`

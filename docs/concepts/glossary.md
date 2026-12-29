@@ -12,7 +12,7 @@ Filter stage that drops mutants on lines no test executes. Requires a
 per-test-context coverage database — run `fermut coverage` (or
 `COVERAGE_CORE=ctrace pytest --cov=src --cov-context=test`), which writes coverage.py's native `.coverage`
 SQLite DB. fermut reads that DB directly (auto-discovering `.coverage`
-at the project root, or via `--coverage .coverage`), so it knows
+at the project root, or via `--coverage <path>`), so it knows
 **which** tests reach each line. Without per-test
 contexts, the filter still drops uncovered mutants but cannot pick a
 narrow test subset for the survivors. See [coverage

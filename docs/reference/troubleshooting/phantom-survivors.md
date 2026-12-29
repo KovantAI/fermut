@@ -31,7 +31,7 @@ fermut run src/ --tests tests/                            # auto-discovers .cove
 ```
 
 `fermut run` auto-discovers the freshly written `.coverage` at the
-project root; pass `--coverage .coverage` if it lives elsewhere.
+project root; pass `--coverage <path>` if it lives elsewhere.
 [`fermut coverage`](../cli/coverage.md) rebuilds it for you with the
 right flags. (Or regenerate the JSON export manually: `coverage json -o
 coverage.json --show-contexts`, then `fermut run --coverage

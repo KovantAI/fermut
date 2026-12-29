@@ -257,7 +257,7 @@ A side-by-side example:
 | `mutmut html` (2.x)                 | `fermut run --html out.html`                    |
 | `mutmut junitxml` (2.x)             | `fermut run --junit out.xml`                    |
 | `mutmut run --paths-to-mutate src/` (2.x) | `fermut run src/`                         |
-| `mutmut run --use-coverage` (2.x)   | `fermut run --coverage .coverage` (or a manual `--coverage coverage.json`) |
+| `mutmut run --use-coverage` (2.x)   | `fermut coverage`, then `fermut run` |
 | (no equivalent)                     | `fermut run --diff-only main`                   |
 | (no equivalent)                     | `fermut run --shard 1/4` (CI matrix parallelism) |
 | (no equivalent)                     | `fermut pr-comment` (sticky PR comment)         |

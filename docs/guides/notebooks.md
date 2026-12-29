@@ -14,7 +14,7 @@ operators, caching — works unchanged.
 ```sh
 jupytext --set-formats ipynb,py:percent analysis.ipynb   # pair once
 fermut coverage --source . --tests tests/                 # writes .coverage
-fermut run analysis.py --tests tests/ --coverage .coverage
+fermut run analysis.py --tests tests/
 ```
 
 ## Why not mutate `.ipynb` directly
@@ -95,7 +95,7 @@ def test_scale():
 ```sh
 jupytext --sync analysis.ipynb                       # analysis.ipynb -> analysis.py
 fermut coverage --source . --tests tests/            # writes .coverage
-fermut run analysis.py --tests tests/ --coverage .coverage
+fermut run analysis.py --tests tests/
 ```
 
 `fermut coverage` runs the suite and writes a `.coverage` database
@@ -122,7 +122,7 @@ neither goes stale against the notebook:
 ```sh
 jupytext --sync analysis.ipynb && \
   fermut coverage --source . --tests tests/ && \
-  fermut run analysis.py --tests tests/ --coverage .coverage
+  fermut run analysis.py --tests tests/
 ```
 
 Commit the paired `.py` (or regenerate in CI) so the mutation target

@@ -162,8 +162,7 @@ COVERAGE_CORE=ctrace pytest --cov=src --cov-context=test
 ```
 
 That writes a `.coverage` database at the project root. fermut
-auto-discovers it there — no export step, no flag on the common path (or
-pass `--coverage .coverage` to be explicit). Or, manually, add a
+auto-discovers it there — no export step, no flag. Or, manually, add a
 `coverage json -o coverage.json --show-contexts` export and point fermut
 at `--coverage coverage.json` (the legacy JSON path).
 
@@ -214,10 +213,11 @@ Point at a specific file when it lives elsewhere or you're using the
 legacy JSON export:
 
 ```sh
-fermut run src/ --tests tests/ --coverage .coverage
+fermut run src/ --tests tests/ --coverage build/coverage.json
 ```
 
-Or set it persistently in `fermut.toml`:
+fermut never refreshes a file passed by flag, so don't use it for the project
+root's `.coverage`. To name that one, set it persistently in `fermut.toml`:
 
 ```toml
 coverage = ".coverage"

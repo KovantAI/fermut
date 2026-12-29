@@ -127,7 +127,7 @@ file.
 ### Step 4 — Test
 
 Add a test to the `operator_emission_tests` module in
-`src/mutator/visitor.rs`. Its `ops_for(source)` and
+`src/mutator/visitor/tests.rs`. Its `ops_for(source)` and
 `contains(source, op)` helpers wrap `collect(Path, source)`:
 
 ```rust

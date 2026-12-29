@@ -44,8 +44,8 @@ After every successful mutant evaluation, fermut writes one entry to
       def/class. Can return a stale verdict when a test for one
       function calls another.
 
-  `coverage` mode needs a DB that matches the source. An auto-discovered
-  `.coverage` is refreshed incrementally when a source file changed; an
+  `coverage` mode needs a DB that matches the source. The
+  project root's `.coverage` is refreshed incrementally when a source file changed; an
   explicit `--coverage` DB that looks stale is used as is, so that run
   keys the cache on whole files instead. One gap remains: a mutant that
   steers a test into code the baseline never ran keeps its verdict when

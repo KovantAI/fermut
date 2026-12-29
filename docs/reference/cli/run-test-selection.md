@@ -26,10 +26,11 @@ incrementally when tests change. You can run
 import-time contexts `fermut coverage` records and forces a full rebuild next
 time (see [`fermut coverage`](coverage.md)).
 
-**Freshness guard.** A stale auto-discovered `.coverage` is refreshed
-incrementally if `fermut coverage` wrote it, else ignored (the run proceeds
-without selection rather than skip mutants on changed lines). One you
-passed explicitly is used with a warning. Regenerate it to clear the warning.
+**Freshness guard.** A stale `.coverage` at the project root, auto-discovered
+or named in the config, is refreshed incrementally if `fermut coverage` wrote
+it, else ignored (the run proceeds without selection rather than skip mutants
+on changed lines). One passed with `--coverage`, or any other path in the
+config, is used with a warning. Regenerate it to clear the warning.
 See [Coverage → Freshness guard](../../guides/coverage.md#freshness-guard).
 
 ## A subset of the suite (`--select-tests`)

@@ -102,17 +102,18 @@ restores identical bytes isn't a change. Otherwise (a bare pytest-cov
 `.coverage`) it compares the file's mtime against every `.py` under your
 source root and tests directory.
 
-- **Auto-discovered `.coverage` written by `fermut coverage` is refreshed.**
+- **The project root's `.coverage`, written by `fermut coverage`, is refreshed**,
+  whether auto-discovered or named in the config (`coverage = ".coverage"`).
   `fermut run` re-runs only the test files the change invalidated, then
   uses it (on pyjwt, one edited function: 6 test files, a few seconds,
   instead of a 311 s run without selection).
-- **Any other stale auto-discovered `.coverage` is ignored**, and so is one
-  whose refresh failed. Since you didn't opt into it, fermut declines to
+- **A stale one that `fermut coverage` didn't write is ignored**, and so is one
+  whose refresh failed. fermut declines to
   narrow test sets with data it can't trust and runs *without* coverage
   selection (correct, just slower). It logs a warning with the refresh
   command and repeats it under the summary line.
-- **An explicitly wired coverage file (`--coverage` or `coverage = "…"`)
-  that is stale is still used, with a warning.** You named the file, so
+- **A stale file passed with `--coverage`, or a config key naming any other
+  file, is still used, with a warning.** You named the file, so
   fermut obeys, but flags that survivors on changed lines may be false
   and tells you to regenerate. It is never refreshed for you.
 

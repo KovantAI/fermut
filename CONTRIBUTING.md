@@ -103,31 +103,18 @@ excluded (same test file), and 150 per function (clippy).
 
 ## Adding a new mutation operator
 
-1. Add a variant to `enum Operator` in `src/mutator/operators.rs`.
-2. Add a `name()` arm. Use kebab-case; prefix `exp:` for experimental.
-3. Add the variant to `Operator::all()` and bump the `all_covers_every_variant`
-   test count.
-4. Set `is_experimental()` if applicable.
-5. Implement the visitor hook in `src/mutator/visitor.rs`:
-   - **Table-driven** (op-swap style): add entries to the relevant
-     `*_SWAPS` constant in `operators.rs` and the matching `for (orig, repl)
-     in TABLE` loop in `visitor.rs` picks it up.
-   - **Bespoke**: add a new arm to `visit_stmt` or `visit_expr` and call
-     `self.push(Operator::Yours, range, "replacement")`.
-6. Add a test in `operator_emission_tests` (`src/mutator/visitor/tests.rs`) proving
-   the new operator fires on a representative Python snippet.
-7. Add a row to `docs/reference/operators/stable.md` (or `experimental.md` /
-   `parity.md`) and bump the operator counts; the
-   `docs_stay_in_sync_with_operator_catalogue` test checks them. See
-   [Adding an operator](docs/reference/internals/adding-operators.md).
-8. The `fuzz/` target checks every mutant splices back into parseable Python
-   (CI runs it via ClusterFuzzLite on PRs). To run it locally you need Linux,
-   because the macOS linker rejects the sanitizer build:
+Follow [Adding an operator](docs/reference/internals/adding-operators.md): the
+enum variant, the `match` arms the compiler asks for, the visitor, tests and
+docs.
 
-   ```sh
-   docker run --rm -v "$PWD":/src -w /src/fuzz rustlang/rust:nightly \
-     sh -c 'cargo install cargo-fuzz && cargo fuzz run mutate -- -max_total_time=300'
-   ```
+The `fuzz/` target checks every mutant splices back into parseable Python
+(CI runs it via ClusterFuzzLite on PRs). To run it locally you need Linux,
+because the macOS linker rejects the sanitizer build:
+
+```sh
+docker run --rm -v "$PWD":/src -w /src/fuzz rustlang/rust:nightly \
+  sh -c 'cargo install cargo-fuzz && cargo fuzz run mutate -- -max_total_time=300'
+```
 
 ## Adding a new filter
 
@@ -295,7 +282,7 @@ chore: bump dependabot weekly to monday
 ```
 
 Type tags we use: `feat`, `fix`, `docs`, `refactor`, `perf`, `test`,
-`ci`, `chore`, `deps`. The CHANGELOG generator will pick these up.
+`ci`, `chore`, `deps`.
 
 ## Documentation
 

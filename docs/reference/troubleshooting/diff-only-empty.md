@@ -2,7 +2,7 @@
 
 `--diff-only <base>` diffs the merge-base of `<base>` and `HEAD`
 against the **working tree**, so both committed and uncommitted edits
-on tracked files count.
+count. An untracked file counts as changed throughout.
 
 ## The run fails with a git error
 
@@ -39,5 +39,5 @@ as `origin/main`.
 - **You are on the base branch** (e.g. a nightly job on `main` with the
   `pr-gate` profile's `diff_only = "main"`). There is no diff, so no
   mutants are generated. For full sweeps, pass `--no-diff-only`.
-- **The new file is untracked.** `git diff` doesn't see files that were
-  never `git add`ed. Stage them first.
+- **The new file is gitignored.** Untracked files count as changed, but
+  ignored ones don't. Remove the ignore rule or `git add -f` the file.

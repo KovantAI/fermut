@@ -71,6 +71,12 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
   when a plain `fermut run` finds the database. The flag turned off the refresh
   of stale coverage. It also no longer says `fermut run` will use the database
   when the config's `coverage` names a different file.
+- `fermut coverage` fails when `--source` (or the config's `source_root`) isn't a
+  directory. It used to pass, and the next run called the database out of date.
+- fermut no longer logs "no `coverage` key set" when the config sets
+  `coverage = ".coverage"`.
+- `fermut doctor` suggests `fermut coverage` for a missing or unusable coverage
+  database, not the longer pytest command.
 - Files that git tracks although a `.gitignore` matches them are now in fermut's
   copy of the project. Tests that read them (black's `tests/data`) failed only
   there, and the run stopped on a failing baseline. Edits to such files now also

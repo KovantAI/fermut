@@ -176,6 +176,14 @@ fn session(opts: &CoverageArgs, loaded: &LoadedConfig) -> Result<Session> {
         // records several sources; add it if measuring the rest costs too much.
         None => crate::util::root::resolve_source_roots(configured)?.0,
     };
+    // pytest-cov takes a `--cov` that isn't a directory as a module name: the
+    // suite would pass, measuring nothing or a tree whose changes we can't see.
+    anyhow::ensure!(
+        source.is_dir(),
+        "coverage source {} is not a directory; pass the directory that holds the \
+         code (`--source`, or `source_root` in the config)",
+        source.display()
+    );
     // Run pytest where `fermut run` does, the project root above the source,
     // so recorded node ids, the default DB location and the sidecar keys are
     // the ones `run` looks for. The config's directory can be an ancestor (a

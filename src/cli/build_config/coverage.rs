@@ -60,7 +60,13 @@ pub(super) fn resolve_coverage(
         // reads it directly, so a plain `pytest --cov-context=test` is enough —
         // no config edit and no `coverage json` export needed.
         match discover_coverage_db(&project_root) {
-            Some(p) => (Some(p), true),
+            Some(p) => {
+                info!(
+                    "auto-discovered coverage DB at {} (no `coverage` key set)",
+                    p.display()
+                );
+                (Some(p), true)
+            }
             None => (None, false),
         }
     };

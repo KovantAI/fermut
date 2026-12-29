@@ -3,8 +3,6 @@
 
 use std::path::{Path, PathBuf};
 
-use tracing::info;
-
 /// Auto-discover coverage.py's canonical `.coverage` SQLite DB at the project
 /// root when no coverage path was wired. Returns it only when the file exists
 /// *and* sniffs as a real SQLite DB — guarding against a stray/empty `.coverage`
@@ -16,13 +14,7 @@ pub(crate) fn discover_coverage_db(project_root: &Path) -> Option<PathBuf> {
         return None;
     }
     match super::db::is_sqlite(&candidate) {
-        Ok(true) => {
-            info!(
-                "auto-discovered coverage DB at {} (no `coverage` key set)",
-                candidate.display()
-            );
-            Some(candidate)
-        }
+        Ok(true) => Some(candidate),
         _ => None,
     }
 }

@@ -150,6 +150,11 @@ markers print. Rough mapping for the operators with a direct analogue:
 | `core/RemoveDecorator`                                  | `remove-decorator`     |
 | `core/ReplaceMethodCallWithNone` (partial)              | `return-value-to-none` |
 
+An operator plugin of your own becomes a Python function listed in
+[`custom_ops`](custom-operators.md). It has to be rewritten: cosmic-ray's work
+on `parso` nodes, fermut's on the standard library's `ast`, and fermut doesn't
+discover installed plugins.
+
 cosmic-ray's "interceptors" (e.g. `spor`, exception-class filters)
 don't have direct fermut equivalents. Pre-filtering in fermut is the
 `ty` type filter (on by default) and `--coverage` test-narrowing.

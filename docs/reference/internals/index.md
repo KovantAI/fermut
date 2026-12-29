@@ -275,8 +275,12 @@ CI runs all four on every PR plus a dedicated MSRV job (`cargo check
 
 - **One mutator, one parser.** ruff_python_parser only. We don't
   support alternative parsers; it's the source of truth.
-- **One library + one binary, no plugin system.** All operators are
-  in-tree. Adding a third-party operator means a PR.
+- **One library + one binary, one extension point.** The built-in operators
+  are in-tree. A project's own (`custom_ops`) are Python functions that run
+  only during generation, in one process (`src/mutator/custom.{rs,py}`), and
+  answer with byte ranges and replacement text. There are no per-mutant hooks:
+  schemata runs mutants as forks of one warm process, so there is no moment
+  "before this mutant" to hook into.
 - **No async runtime.** Rayon for parallelism; subprocess calls go
   through `std::process::Command` with `wait_timeout`.
 - **No global state.** `Config` is built once per invocation and

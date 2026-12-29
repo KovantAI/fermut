@@ -16,6 +16,8 @@ well.
   is unkillable on purpose, how to mark it.
 - **[Filters](filters.md)** — `--ops`, `--diff-only`, `--coverage`,
   `--sample`, inline ignore markers.
+- **[Custom operators](custom-operators.md)** — add your own mutations
+  with a Python function.
 - **[pytest plugin](pytest-plugin.md)** — `pytest --fermut`: mutation
   testing after a green suite, survivors in pytest's summary.
 - **[Jupyter notebooks](notebooks.md)** — mutation-testing code that

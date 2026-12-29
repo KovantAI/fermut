@@ -96,7 +96,7 @@ To keep source on-premises, don't grant those commands an API key; set
 `FERMUT_LLM_MOCK=1` in tests that exercise them.
 
 For repositories you don't fully trust, `FERMUT_NO_CONFIG=1` skips config
-discovery, and `FERMUT_CACHE_KEY` HMAC-signs the result cache so a cache
+discovery (a config can name [Python code to import](../guides/custom-operators.md)), and `FERMUT_CACHE_KEY` HMAC-signs the result cache so a cache
 restored from elsewhere can't inject verdicts
 ([environment variables](../reference/environment-variables.md)).
 

@@ -17,7 +17,7 @@ use super::file::{FileConfig, PyprojectRoot};
 ///
 /// Threat model: running `fermut` inside a freshly cloned, untrusted repo
 /// loads whatever `fermut.toml` the author committed at the project root
-/// (or any ancestor). The config can't execute code directly, but it can
+/// (or any ancestor). The config can name Python to import (`custom_ops`) and
 /// redirect `tests_path`, `pytest_args`, `cache_path`, etc. Users who
 /// audit before running can flip `FERMUT_NO_CONFIG=1` to opt out of the
 /// implicit discovery and rely on explicit CLI flags only.

@@ -6,6 +6,7 @@ use anyhow::{Context, Result};
 use globset::{Glob, GlobSet, GlobSetBuilder};
 use walkdir::WalkDir;
 
+use super::custom::CustomOps;
 use super::encoding::{is_utf8_compatible_encoding, strip_bom};
 use super::visitor;
 use super::Mutant;
@@ -22,12 +23,15 @@ use super::Mutant;
 ///
 /// `ignore_patterns` are regexes matched against each source line; mutants on
 /// a matching line are dropped, like a `# fermut: ignore` on that line.
+///
+/// `custom` runs over every file too, in one interpreter process.
 pub fn collect_from_roots(
     roots: &[PathBuf],
     base: &Path,
     include: impl Fn(&Path) -> bool,
     exclude: &[String],
     ignore_patterns: &[String],
+    custom: Option<&CustomOps>,
 ) -> Result<Vec<Mutant>> {
     let excludes = build_globset(exclude)?;
     let patterns = if ignore_patterns.is_empty() {
@@ -35,8 +39,7 @@ pub fn collect_from_roots(
     } else {
         Some(regex::RegexSet::new(ignore_patterns).context("invalid ignore_patterns regex")?)
     };
-    let mut out = Vec::new();
-    let files = roots.iter().flat_map(|root| {
+    let entries = roots.iter().flat_map(|root| {
         WalkDir::new(root)
             .into_iter()
             .filter_entry(|e| !is_excluded(e.path(), base, &excludes))
@@ -44,7 +47,8 @@ pub fn collect_from_roots(
             .filter(move |e| is_python_source(e.path(), root))
             .filter(|e| include(e.path()))
     });
-    for entry in files {
+    let mut files = Vec::new();
+    for entry in entries {
         let path = entry.path();
         let raw =
             std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
@@ -56,7 +60,17 @@ pub fn collect_from_roots(
             );
             continue;
         }
-        let mut mutants = visitor::collect(path, source)?;
+        files.push((path.to_path_buf(), source.to_owned()));
+    }
+    let mut candidates = match custom {
+        Some(custom) => custom.generate(&files)?,
+        None => Vec::new(),
+    }
+    .into_iter();
+    let mut out = Vec::new();
+    for (path, source) in &files {
+        let custom = candidates.next().unwrap_or_default();
+        let mut mutants = visitor::collect_with(path, source, &custom)?;
         if let Some(set) = &patterns {
             let lines: Vec<&str> = source.lines().collect();
             mutants.retain(|m| {
@@ -84,6 +98,7 @@ pub(crate) fn collect_from_tree(
         |_| true,
         exclude,
         ignore_patterns,
+        None,
     )
 }
 
@@ -180,7 +195,7 @@ mod tests {
         }
         let roots = [base.join("lib"), base.join("src")];
         let mutants =
-            collect_from_roots(&roots, base, |_| true, &["src/gen/**".into()], &[]).unwrap();
+            collect_from_roots(&roots, base, |_| true, &["src/gen/**".into()], &[], None).unwrap();
         let files: std::collections::BTreeSet<_> = mutants
             .iter()
             .map(|m| m.file.strip_prefix(base).unwrap().to_path_buf())

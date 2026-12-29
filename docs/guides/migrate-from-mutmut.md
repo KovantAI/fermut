@@ -329,10 +329,10 @@ The full fermut catalogue (30 stable, more experimental) lives in
 mutmut features without a fermut equivalent today:
 
 - **`pre_mutation` / `post_mutation` hooks (2.x).** fermut has no
-  per-mutant hook surface. If you used these to reset a fixture or
-  poke a sidecar, fold the logic into your test setup or move it to
-  a `--pytest-arg` plugin invocation. Open an issue if this blocks
-  you — it's been requested before.
+  per-mutant hooks: mutants run as forks of one warm process, side by side.
+  To skip mutants, use `ignore_patterns` or `[[overrides]]`. Coverage picks
+  each mutant's tests. To reset state, use an autouse fixture. To add
+  mutations, write a [custom operator](custom-operators.md).
 - **`timeout_multiplier` / `timeout_constant` (3.x).** Different formula
   (see [Why the scores differ](#why-the-scores-differ)); the migrator
   notes them and leaves fermut's default `timeout_factor`.

@@ -166,6 +166,66 @@ pub(super) fn cmpop_lexeme(op: ast::CmpOp) -> &'static str {
     }
 }
 
+/// Classify an underscore-stripped Python integer lexeme as `(digits, radix)`
+/// for [`i64::from_str_radix`]. Returns `None` for anything that isn't a plain
+/// integer — floats, exponents (`1e3`), or lexemes with stray characters — so
+/// the caller falls through to float parsing.
+pub(super) fn split_radix(cleaned: &str) -> Option<(&str, u32)> {
+    if let Some(rest) = cleaned
+        .strip_prefix("0x")
+        .or_else(|| cleaned.strip_prefix("0X"))
+    {
+        return Some((rest, 16));
+    }
+    if let Some(rest) = cleaned
+        .strip_prefix("0o")
+        .or_else(|| cleaned.strip_prefix("0O"))
+    {
+        return Some((rest, 8));
+    }
+    if let Some(rest) = cleaned
+        .strip_prefix("0b")
+        .or_else(|| cleaned.strip_prefix("0B"))
+    {
+        return Some((rest, 2));
+    }
+    // Plain decimal only if every char is a digit; `1.5` / `1e3` fall through.
+    if !cleaned.is_empty() && cleaned.bytes().all(|b| b.is_ascii_digit()) {
+        return Some((cleaned, 10));
+    }
+    None
+}
+
+/// Format an `i128` back into a literal of the given radix, preserving the
+/// `0x`/`0o`/`0b` prefix (and sign) so a shifted `0xFF` reads as `0x100`. Widened
+/// past `i64` so literals above `i64::MAX` (e.g. `99999999999999999999`) still
+/// produce int-typed mutants instead of being silently dropped.
+pub(super) fn format_int(x: i128, radix: u32) -> String {
+    let (sign, mag) = if x < 0 {
+        ("-", x.unsigned_abs())
+    } else {
+        ("", x as u128)
+    };
+    match radix {
+        16 => format!("{sign}0x{mag:X}"),
+        8 => format!("{sign}0o{mag:o}"),
+        2 => format!("{sign}0b{mag:b}"),
+        _ => x.to_string(),
+    }
+}
+
+/// Format an `f64` as a Python float literal, ensuring a decimal point survives
+/// so integer-valued results (`6.0`) don't collapse to `int` syntax (`6`) and
+/// silently change the literal's type.
+pub(super) fn format_float(x: f64) -> String {
+    let s = x.to_string();
+    if s.contains('.') || s.contains('e') {
+        s
+    } else {
+        format!("{s}.0")
+    }
+}
+
 #[cfg(test)]
 mod sentinel_tests {
     use super::wrap_with_sentinel;

@@ -28,5 +28,9 @@ Use these when:
   + `bool-const` for `and` / `or` conditions; arithmetic code →
   `arith-op-swap` + `number-shift`).
 
+Your own [custom operators](../../guides/custom-operators.md) are named
+`custom:<name>` here. They are on once configured, but an `ops` allowlist has
+to name them like any other.
+
 See the **[filters guide](../../guides/filters.md)** for how
 `--ops` composes with the rest of the filter chain.

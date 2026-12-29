@@ -1,15 +1,64 @@
 //! Operator catalog: every mutation kind fermut knows + lexeme swap tables.
 //!
-//! [`Operator`] is the closed enum the visitor emits. The `*_SWAPS` tables
+//! [`Operator`] is the enum the visitor emits: the built-in operators, plus
+//! [`Operator::Custom`] for a project's own (see `custom`). The `*_SWAPS` tables
 //! drive the table-driven operators (arith, compare, boundary, bool, aug-
 //! assign, constant) — adding an entry adds a mutation without touching the
 //! visitor. Operators outside that pattern (return-to-None, decorator drop,
 //! slice bounds, etc.) have bespoke handlers in `visitor.rs`.
 
+use std::collections::HashSet;
+use std::sync::{Mutex, PoisonError};
+
 use serde::{Deserialize, Serialize};
 
+/// Name of a project's own operator, `custom:` included.
+// Interned, so `Operator` stays `Copy`: a process sees few distinct names.
+#[cfg_attr(test, derive(schemars::JsonSchema), schemars(inline))]
+#[derive(Copy, Clone, Debug, Serialize, PartialEq, Eq, Hash)]
+pub struct CustomOp(
+    #[cfg_attr(test, schemars(regex(pattern = r"^custom:[a-z0-9-]+$")))] &'static str,
+);
+
+impl CustomOp {
+    pub const PREFIX: &'static str = "custom:";
+
+    /// `None` unless `name` is `custom:` plus lowercase letters, digits or `-`
+    /// (mutant ids use `:` and `->` as separators).
+    pub fn new(name: &str) -> Option<Self> {
+        static NAMES: Mutex<Option<HashSet<&'static str>>> = Mutex::new(None);
+        let bare = name.strip_prefix(Self::PREFIX)?;
+        let valid = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-';
+        if bare.is_empty() || !bare.bytes().all(valid) {
+            return None;
+        }
+        let mut names = NAMES.lock().unwrap_or_else(PoisonError::into_inner);
+        let names = names.get_or_insert_with(HashSet::new);
+        if let Some(known) = names.get(name) {
+            return Some(Self(known));
+        }
+        let name: &'static str = Box::leak(name.into());
+        names.insert(name);
+        Some(Self(name))
+    }
+
+    /// The name in `custom_ops`, without `custom:`.
+    pub fn bare(self) -> &'static str {
+        &self.0[Self::PREFIX.len()..]
+    }
+}
+
+impl<'de> Deserialize<'de> for CustomOp {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let name = String::deserialize(d)?;
+        Self::new(&name)
+            .ok_or_else(|| serde::de::Error::custom(format!("unknown operator `{name}`")))
+    }
+}
+
 /// Operator name in kebab case, without the `exp:` / `parity:` prefix the
-/// mutant id carries. See the operators reference for what each does.
+/// mutant id carries. See the operators reference for what each does. One of
+/// the project's own operators (`custom_ops`) keeps its `custom:` prefix.
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Copy, Clone, Debug, Serialize, Deserialize, PartialEq, Eq, Hash)]
 #[serde(rename_all = "kebab-case")]
@@ -85,6 +134,11 @@ pub enum Operator {
     ExprToNone,
     PositionalDrop,
     StringCaseSwap,
+
+    /// One of the project's own (`custom_ops`). Any valid name reads back, so
+    /// reports open without the operator's code.
+    #[serde(untagged)]
+    Custom(CustomOp),
 }
 
 impl Operator {
@@ -136,6 +190,7 @@ impl Operator {
             Self::ExprToNone => "parity:expr-to-none",
             Self::PositionalDrop => "parity:positional-drop",
             Self::StringCaseSwap => "parity:string-case-swap",
+            Self::Custom(op) => op.0,
         }
     }
 
@@ -180,6 +235,7 @@ impl Operator {
         self.is_minimal_only() || self == Self::RegionRest
     }
 
+    /// The built-in operators.
     pub fn all() -> &'static [Operator] {
         &[
             Operator::ArithOpSwap,
@@ -232,7 +288,8 @@ impl Operator {
     }
 
     /// Look up an operator by its canonical name. Accepts the bare name with
-    /// or without the `exp:` / `parity:` prefix used by gated operators.
+    /// or without the `exp:` / `parity:` prefix used by gated operators. Any
+    /// valid `custom:` name is an operator, configured or not.
     pub fn from_name(s: &str) -> Option<Operator> {
         fn strip(n: &str) -> &str {
             n.strip_prefix("exp:")
@@ -240,6 +297,9 @@ impl Operator {
                 .unwrap_or(n)
         }
         let key = strip(s.trim());
+        if let Some(op) = CustomOp::new(key) {
+            return Some(Self::Custom(op));
+        }
         Self::all().iter().copied().find(|o| strip(o.name()) == key)
     }
 }
@@ -471,6 +531,10 @@ pub(crate) fn operator_hint(op: Operator) -> &'static str {
              Observable under runtime validation/coercion. Add a test that depends on \
              the concrete container type the annotation declares."
         }
+        Operator::Custom(_) => {
+            "changed by one of this project's own operators (`custom_ops`). Add a test \
+             that asserts on the behavior the diff changes."
+        }
     }
 }
 
@@ -513,13 +577,13 @@ pub(crate) fn operator_slug(op: Operator) -> &'static str {
         Operator::ExprToNone => "return_value",
         Operator::PositionalDrop => "arg_value",
         Operator::StringCaseSwap => "literal",
+        Operator::Custom(_) => "custom",
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::HashSet;
 
     #[test]
     fn operator_hint_covers_every_variant() {
@@ -747,6 +811,27 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn custom_names_round_trip_and_bad_ones_are_rejected() {
+        let op = Operator::from_name("custom:drop-timeout").unwrap();
+        assert_eq!(op.name(), "custom:drop-timeout");
+        assert_eq!(Operator::from_name(" custom:drop-timeout "), Some(op));
+        let json = serde_json::to_string(&op).unwrap();
+        assert_eq!(json, "\"custom:drop-timeout\"");
+        assert_eq!(serde_json::from_str::<Operator>(&json).unwrap(), op);
+        for bad in [
+            "custom:",
+            "custom:A",
+            "custom:a_b",
+            "custom:a:b",
+            "custom:a->b",
+        ] {
+            assert_eq!(Operator::from_name(bad), None, "{bad}");
+            assert!(serde_json::from_value::<Operator>(bad.into()).is_err());
+        }
+        assert!(serde_json::from_str::<Operator>("\"arith-op-swp\"").is_err());
     }
 
     #[test]

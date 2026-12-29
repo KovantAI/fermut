@@ -106,6 +106,7 @@ nav:
           - Survivor triage: guides/survivor-triage.md
           - Equivalent mutants: guides/equivalent-mutants.md
           - Filters: guides/filters.md
+          - Custom operators: guides/custom-operators.md
           - pytest plugin: guides/pytest-plugin.md
           - Jupyter notebooks: guides/notebooks.md
           - Framework compatibility: guides/frameworks.md

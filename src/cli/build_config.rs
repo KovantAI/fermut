@@ -5,7 +5,7 @@
 //! overrides the file's `ops` but leaves the file's `skip_ops` intact, and
 //! vice versa.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
@@ -17,7 +17,9 @@ use crate::config::{
     OperatorProfile, RunnerKind, SidecarConfig,
 };
 use crate::filter;
+use crate::mutator::custom::CustomOps;
 use crate::mutator::Operator;
+use crate::runner::python;
 use crate::util::absolutize;
 
 use super::merge::parse_shard_spec;
@@ -196,8 +198,10 @@ pub(crate) fn build_config(
         .or(file.operators)
         .unwrap_or_default();
 
-    let ops_allow = merge_op_list(f.ops, &file.ops)?;
-    let ops_deny = merge_op_list(f.skip_ops, &file.skip_ops)?.unwrap_or_default();
+    let custom_ops = file.custom_ops.clone().unwrap_or_default();
+    CustomOps::validate(&custom_ops)?;
+    let ops_allow = merge_op_list(f.ops, &file.ops, &custom_ops)?;
+    let ops_deny = merge_op_list(f.skip_ops, &file.skip_ops, &custom_ops)?.unwrap_or_default();
 
     let (diff_base, since) = if f.no_diff_only {
         (None, None)
@@ -342,6 +346,7 @@ pub(crate) fn build_config(
         &anchors,
         cli_sets,
         (operator_profile, &ops_allow, &ops_deny),
+        &custom_ops,
     )?;
     let ignore_patterns = file.ignore_patterns.clone().unwrap_or_default();
     for pat in &ignore_patterns {
@@ -381,6 +386,15 @@ pub(crate) fn build_config(
          point it at a directory above them, or use `runner = \"pytest\"`",
         tests.len()
     );
+
+    let custom_ops = (!custom_ops.is_empty()).then(|| CustomOps {
+        targets: custom_ops,
+        python: python::absolute_program(&python::runner_interpreter(
+            exec.runner,
+            exec.python.as_deref(),
+        )),
+        cwd: artifact_root,
+    });
 
     Ok(Config {
         source_root,
@@ -423,6 +437,7 @@ pub(crate) fn build_config(
         include,
         exclude,
         ignore_patterns,
+        custom_ops,
         record_kill_sets: cli_record_kill_sets.map(|p| absolutize(&p)),
         gradual,
         only_dominators,
@@ -781,6 +796,7 @@ fn resolve_overrides(
         &Option<HashSet<Operator>>,
         &HashSet<Operator>,
     ),
+    custom_ops: &BTreeMap<String, String>,
 ) -> Result<crate::config::PathOverrides> {
     let mut out = crate::config::PathOverrides {
         roots: canonical_roots(anchors),
@@ -802,11 +818,13 @@ fn resolve_overrides(
             globs: b.build().context("compiling overrides globs")?,
             operator_profile: o.operators.filter(|_| !cli_profile).unwrap_or(global.0),
             ops_allow: match &o.ops {
-                Some(_) if !cli_ops => merge_op_list(None, &o.ops)?,
+                Some(_) if !cli_ops => merge_op_list(None, &o.ops, custom_ops)?,
                 _ => global.1.clone(),
             },
             ops_deny: match &o.skip_ops {
-                Some(_) if !cli_skip => merge_op_list(None, &o.skip_ops)?.unwrap_or_default(),
+                Some(_) if !cli_skip => {
+                    merge_op_list(None, &o.skip_ops, custom_ops)?.unwrap_or_default()
+                }
                 _ => global.2.clone(),
             },
         });
@@ -819,24 +837,32 @@ fn resolve_overrides(
 /// Under `value_delimiter = ','`, clap turns `--ops ""` into `vec![""]`, not
 /// `vec![]`. Filter blanks before the empty-check so `--ops ""` clears the
 /// list (intended escape hatch) instead of erroring on an unknown operator.
+///
+/// A `custom:` name must be in `custom_ops`, so a typo is an error too.
 fn merge_op_list(
     cli: Option<Vec<String>>,
     file: &Option<Vec<String>>,
+    custom_ops: &BTreeMap<String, String>,
 ) -> Result<Option<HashSet<Operator>>> {
-    if let Some(list) = cli {
-        let cleaned: Vec<String> = list.into_iter().filter(|s| !s.trim().is_empty()).collect();
-        if cleaned.is_empty() {
-            return Ok(None);
-        }
-        return Ok(Some(filter::parse_op_names(&cleaned)?));
+    let list: Vec<String> = match (cli, file) {
+        (Some(list), _) => list.into_iter().filter(|s| !s.trim().is_empty()).collect(),
+        (None, Some(list)) => list.clone(),
+        (None, None) => return Ok(None),
+    };
+    if list.is_empty() {
+        return Ok(None);
     }
-    if let Some(list) = file {
-        if list.is_empty() {
-            return Ok(None);
+    let ops = filter::parse_op_names(&list)?;
+    for op in &ops {
+        if let Operator::Custom(op) = op {
+            anyhow::ensure!(
+                custom_ops.contains_key(op.bare()),
+                "unknown operator: custom:{0} (`{0}` isn't in the config's `custom_ops`)",
+                op.bare()
+            );
         }
-        return Ok(Some(filter::parse_op_names(list)?));
     }
-    Ok(None)
+    Ok(Some(ops))
 }
 
 #[cfg(test)]

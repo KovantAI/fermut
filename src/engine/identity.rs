@@ -763,6 +763,13 @@ mod tests {
         ("paths", |c| c.include.paths = vec!["a/**".into()]),
         ("exclude", |c| c.exclude = vec!["a/**".into()]),
         ("ignore_patterns", |c| c.ignore_patterns = vec!["x".into()]),
+        ("custom_ops", |c| {
+            c.custom_ops = Some(mutator::custom::CustomOps {
+                targets: [("x".into(), "m:f".into())].into(),
+                python: "python3".into(),
+                cwd: ".".into(),
+            })
+        }),
         ("only_dominators", |c| c.only_dominators = true),
     ];
 

@@ -399,6 +399,7 @@ fn resolve_overrides_takes_each_key_unless_its_cli_flag_is_set() {
             &[],
             cli,
             (OperatorProfile::Minimal, &allow, &deny),
+            &BTreeMap::new(),
         )
         .unwrap()
         .entries
@@ -928,12 +929,18 @@ fn isolation_env_parses_case_insensitively() {
 #[test]
 fn merge_op_list_cli_beats_file_and_empty_file_list_is_none() {
     let file = Some(vec!["arith-op-swap".to_string()]);
-    let got = merge_op_list(Some(vec!["number-shift".into(), " ".into()]), &file)
-        .unwrap()
-        .unwrap();
+    let got = merge_op_list(
+        Some(vec!["number-shift".into(), " ".into()]),
+        &file,
+        &BTreeMap::new(),
+    )
+    .unwrap()
+    .unwrap();
     assert_eq!(got, HashSet::from([Operator::NumberShift]));
-    assert!(merge_op_list(None, &Some(vec![])).unwrap().is_none());
-    assert!(merge_op_list(Some(vec!["bogus".into()]), &None).is_err());
+    assert!(merge_op_list(None, &Some(vec![]), &BTreeMap::new())
+        .unwrap()
+        .is_none());
+    assert!(merge_op_list(Some(vec!["bogus".into()]), &None, &BTreeMap::new()).is_err());
 }
 
 #[test]
@@ -1146,6 +1153,41 @@ fn invalid_ignore_pattern_regex_rejected() {
 }
 
 #[test]
+fn custom_operator_names_must_be_configured() {
+    let tmp = tempfile::tempdir().unwrap();
+    let load = |toml: &str| {
+        std::fs::write(tmp.path().join("fermut.toml"), toml).unwrap();
+        call(tmp.path().to_path_buf(), None)
+    };
+    const OPS: &str = "[custom_ops]\ndrop-timeout = \"acme:drop\"\n";
+
+    let cfg = load(&format!("skip_ops = [\"custom:drop-timeout\"]\n{OPS}")).unwrap();
+    assert!(cfg
+        .ops_deny
+        .iter()
+        .any(|o| o.name() == "custom:drop-timeout"));
+    let custom = cfg.custom_ops.unwrap();
+    assert_eq!(custom.targets["drop-timeout"], "acme:drop");
+    assert_eq!(custom.cwd, tmp.path());
+    assert!(load("jobs = 1\n").unwrap().custom_ops.is_none());
+
+    for typo in [
+        format!("ops = [\"custom:drop-timeuot\"]\n{OPS}"),
+        format!("{OPS}[[overrides]]\npaths = [\"a/**\"]\nops = [\"custom:drop-timeuot\"]\n"),
+    ] {
+        let err = load(&typo).unwrap_err().to_string();
+        assert!(
+            err.contains("unknown operator: custom:drop-timeuot"),
+            "{err}"
+        );
+    }
+    let err = load("[custom_ops]\na = \"acme\"\n")
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("module:function"), "{err}");
+}
+
+#[test]
 fn no_cache_audit_zeroes_the_rate() {
     let tmp = tempfile::tempdir().unwrap();
     let mut args = run_args(empty_filter());
@@ -1162,9 +1204,12 @@ fn op_lists_from_cli_and_empty_file_list() {
     f.ops = Some(vec!["arith-op-swap".into()]);
     let cfg = call_with_filter(tmp.path().to_path_buf(), None, f).unwrap();
     assert_eq!(cfg.ops_allow, Some(HashSet::from([Operator::ArithOpSwap])));
-    assert_eq!(merge_op_list(None, &Some(Vec::new())).unwrap(), None);
-    assert_eq!(merge_op_list(None, &None).unwrap(), None);
-    assert!(merge_op_list(Some(vec!["no-such-op".into()]), &None).is_err());
+    assert_eq!(
+        merge_op_list(None, &Some(Vec::new()), &BTreeMap::new()).unwrap(),
+        None
+    );
+    assert_eq!(merge_op_list(None, &None, &BTreeMap::new()).unwrap(), None);
+    assert!(merge_op_list(Some(vec!["no-such-op".into()]), &None, &BTreeMap::new()).is_err());
 }
 
 #[test]

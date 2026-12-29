@@ -1670,6 +1670,7 @@ mod helper_tests {
                 body_line: 0,
                 truth_positions: Default::default(),
                 identity_operands: Default::default(),
+                stmts: Vec::new(),
             };
             c.op_range_between(0.into(), (gap.len() as u32).into(), lexeme)
                 .map(|r| (u32::from(r.start()), u32::from(r.end())))

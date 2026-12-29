@@ -95,6 +95,7 @@ mod chain_order_tests {
             include: Default::default(),
             exclude: Vec::new(),
             ignore_patterns: Vec::new(),
+            custom_ops: None,
             record_kill_sets: None,
         }
     }

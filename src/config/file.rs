@@ -4,6 +4,7 @@
 //! args on top of these defaults. Unknown keys are rejected so typos surface
 //! immediately.
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use serde::Deserialize;
@@ -158,6 +159,8 @@ pub struct FileConfig {
     /// are dropped, as if the line carried `# fermut: ignore`. mutmut 3's
     /// `do_not_mutate_patterns`.
     pub ignore_patterns: Option<Vec<String>>,
+    /// `[custom_ops]`: the project's own operators, name → `module:function`.
+    pub custom_ops: Option<BTreeMap<String, String>>,
     /// `[[overrides]]`: operator settings for a subtree. The first entry whose
     /// `paths` match a file decides its operators; others get the global ones.
     pub overrides: Option<Vec<FileOverride>>,

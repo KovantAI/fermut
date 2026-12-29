@@ -15,6 +15,7 @@ use std::sync::Arc;
 use serde::Deserialize;
 
 use crate::coverage::CoverageContexts;
+use crate::mutator::custom::CustomOps;
 use crate::mutator::Operator;
 
 pub(crate) use loader::{explicit_config, use_config_file};
@@ -125,6 +126,8 @@ pub struct Config {
     /// Regexes matched against each source line; mutants on a matching line
     /// are dropped at collection. Empty = none.
     pub ignore_patterns: Vec<String>,
+    /// The project's own operators (`custom_ops`). `None` = none configured.
+    pub custom_ops: Option<CustomOps>,
     /// Experiment hook: when `Some(path)`, the pytest runner drops `-x` and
     /// records, per mutant, the FULL set of covering tests that fail (the
     /// mutant's kill-set `K(m)`), writing one JSON object per mutant to `path`
@@ -536,6 +539,7 @@ impl Config {
             |f| self.include.allows(f),
             &self.exclude,
             &self.ignore_patterns,
+            self.custom_ops.as_ref(),
         )?;
         // A typo here would otherwise look like a clean run.
         if mutants.is_empty() && !self.include.paths.is_empty() {

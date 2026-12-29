@@ -26,6 +26,8 @@ or `parity = true`, for cross-tool comparison only).
 - **[Inline ignore markers](inline-ignore.md)** — `# fermut: ignore`
   on a line to drop one or all operators from that line.
 
-To add a new operator, see the
+To add an operator for your own project, write a Python function: see
+**[Custom operators](../../guides/custom-operators.md)**. To add one to
+fermut itself, see the
 **[Internals → adding an operator](../internals/adding-operators.md)**
 walkthrough.

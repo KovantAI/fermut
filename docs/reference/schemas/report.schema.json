@@ -429,8 +429,8 @@
       ]
     },
     "Operator": {
-      "description": "Operator name in kebab case, without the `exp:` / `parity:` prefix the\nmutant id carries. See the operators reference for what each does.",
-      "oneOf": [
+      "description": "Operator name in kebab case, without the `exp:` / `parity:` prefix the\nmutant id carries. See the operators reference for what each does. One of\nthe project's own operators (`custom_ops`) keeps its `custom:` prefix.",
+      "anyOf": [
         {
           "type": "string",
           "enum": [
@@ -485,6 +485,11 @@
           "description": "The remaining region-model forms of a site, so the subsumption gate can\ncheck all 7 ROR mutants. Kept only under the hidden `ror-all` profile.",
           "type": "string",
           "const": "region-rest"
+        },
+        {
+          "description": "One of the project's own (`custom_ops`). Any valid name reads back, so\nreports open without the operator's code.",
+          "type": "string",
+          "pattern": "^custom:[a-z0-9-]+$"
         }
       ]
     },

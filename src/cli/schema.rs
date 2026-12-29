@@ -228,13 +228,14 @@ fn render_table(s: &mut String, obj: &Map<String, Value>) {
 }
 
 /// The string values of an `enum`, or of a `oneOf` whose every branch is a
-/// `const` (schemars' shape for an enum with documented variants).
+/// `const` (schemars' shape for an enum with documented variants). A `pattern`
+/// branch (`anyOf` then) stands for the names it matches.
 fn enum_values(obj: &Map<String, Value>) -> Option<Vec<String>> {
     let tick = |v: &Value| v.as_str().map(|v| format!("`{v}`"));
     if let Some(Value::Array(values)) = obj.get("enum") {
         return values.iter().map(tick).collect();
     }
-    let Some(Value::Array(variants)) = obj.get("oneOf") else {
+    let Some(Value::Array(variants)) = obj.get("oneOf").or_else(|| obj.get("anyOf")) else {
         return None;
     };
     // Undocumented variants come grouped as one `enum` branch.
@@ -245,7 +246,7 @@ fn enum_values(obj: &Map<String, Value>) -> Option<Vec<String>> {
             (None, Some(Value::Array(e))) => {
                 values.extend(e.iter().map(tick).collect::<Option<Vec<_>>>()?)
             }
-            _ => return None,
+            _ => values.push(format!("a match of {}", tick(v.get("pattern")?)?)),
         }
     }
     Some(values)

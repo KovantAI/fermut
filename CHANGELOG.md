@@ -9,6 +9,12 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
 ## [Unreleased]
 
 ### Added
+- Custom operators: a Python function that yields replacements for `ast` nodes,
+  listed in the config as `[custom_ops]` `name = "module:function"`, adds its
+  own mutants. They are named `custom:<name>` in `--ops`, `--skip-ops`,
+  `[[overrides]]`, ignore markers and reports. Such a config makes every command
+  that generates mutants, `fermut list` included, import that code. In the
+  report's JSON Schema, `Operator` is now an `anyOf` that allows these names.
 - Scores from `fermut run --sample` and `fermut baseline` come with a 95%
   confidence interval and the sample size, in the terminal, Markdown and HTML
   reports and as `score_interval` in JSON.

@@ -242,7 +242,12 @@ review" instead of getting silently dropped.
   `ty` + `--coverage` + `--ops` / `--skip-ops` + inline `# fermut:
   ignore` markers. If `spor` was load-bearing, plan the migration
   scope accordingly.
-- **No `pre_mutation` / `post_mutation` hooks (mutmut).** Fold the
+- **Custom operators are listed, not discovered (cosmic-ray).** Write a
+  Python function and name it in
+  [`custom_ops`](../guides/custom-operators.md); cosmic-ray's plugin
+  classes don't carry over as they are.
+- **No `pre_mutation` / `post_mutation` hooks (mutmut).** Skip mutants with
+  `ignore_patterns` or `[[overrides]]`; for anything else, fold the
   logic into pytest setup/teardown or a `--pytest-arg` plugin
   invocation.
 - **No `dict_synonyms` (mutmut).** Names are matched syntactically;

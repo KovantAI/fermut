@@ -94,8 +94,10 @@ entries that lookups will trust.
 repository and run `fermut` inside it, the project's committed config
 governs the run.
 
-The config cannot execute code directly — it's TOML, not Python — but it
-can redirect:
+The config is TOML, but it can name code to run: `custom_ops` lists Python
+functions that fermut imports whenever it generates mutants. That includes
+commands that run no tests, such as `fermut list` and `fermut cache why`. It
+can also redirect:
 
 - `tests` (where the mutation runner invokes pytest)
 - `pytest_args` (verbatim args forwarded to pytest)

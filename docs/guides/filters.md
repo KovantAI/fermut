@@ -139,8 +139,8 @@ Setting both keys in the config is an error.
 A `--diff-only` or `--since` run also lists what the diff adds that can
 raise the score without a test: `# fermut: ignore` markers, entries in
 `.fermut/ledger.toml`, and changes to `ops`, `skip_ops`, `operators`,
-`include`, `exclude`, `ignore_patterns`, `fail_under` or `sample` (also inside
-`[[overrides]]`) in `fermut.toml` or `[tool.fermut]`. The list goes to
+`include`, `exclude`, `ignore_patterns`, `custom_ops`, `fail_under` or `sample`
+(also inside `[[overrides]]`) in `fermut.toml` or `[tool.fermut]`. The list goes to
 stderr, to `suppressions` in the JSON report and to a *Suppressions*
 section in the Markdown report, so `fermut pr-comment` shows it to the
 reviewer whoever made the change. That section also counts the mutants the

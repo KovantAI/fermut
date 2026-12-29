@@ -125,6 +125,7 @@ fn hash_settings(cfg: &Config, purpose: Purpose) -> String {
         include,
         exclude,
         ignore_patterns,
+        custom_ops,
         record_kill_sets: _, // extra output, same verdicts
         gradual: _,          // order, and re-runs of cached verdicts
         only_dominators,
@@ -320,6 +321,12 @@ fn hash_settings(cfg: &Config, purpose: Purpose) -> String {
     if !ignore_patterns.is_empty() {
         h.history("|ignore_patterns=", list(&sorted(ignore_patterns)));
     }
+    // Their code isn't fed, as fermut's own version isn't. A verdict is keyed on
+    // the replacement text, so an edited operator can't make one wrong.
+    if let Some(custom) = custom_ops {
+        let ops = custom.targets.iter().map(|(n, t)| format!("{n}={t}"));
+        h.history("|custom_ops=", list(&ops.collect::<Vec<_>>()));
+    }
     // One slice of a run: index and total both pick the mutants, and a leftover
     // wave tests only what its report left unresolved.
     let whole = purpose == Purpose::Universe;
@@ -506,6 +513,7 @@ mod tests {
             include: Default::default(),
             exclude: Vec::new(),
             ignore_patterns: Vec::new(),
+            custom_ops: None,
             record_kill_sets: None,
         }
     }

@@ -10,13 +10,16 @@ flavors:
   (e.g. drop a decorator, replace a return value with `None`). One
   visitor branch + one operator catalog entry.
 
+This is for operators in fermut itself. For one of your own, no Rust is
+needed: see **[Custom operators](../../guides/custom-operators.md)**.
+
 Read **[Internals](index.md)** first if you haven't yet.
 
 ## Vocabulary
 
 | Term         | Meaning                                                                                                     |
 |--------------|-------------------------------------------------------------------------------------------------------------|
-| Operator     | The closed enum `mutator::operators::Operator`. One variant per *kind* of mutation.                          |
+| Operator     | The enum `mutator::operators::Operator`. One variant per *kind* of mutation, plus `Custom` for `custom_ops`.  |
 | Mutant       | One specific application of an operator: byte range + replacement bytes.                                     |
 | Collector    | `mutator::visitor::Collector`. Walks the ruff AST and pushes mutants; `visit_expr` dispatches to `emit_*` helpers. |
 | Swap table   | A `&[(&str, &str)]` of `(original, replacement)` lexeme pairs. Drives the table-driven operators.            |

@@ -50,6 +50,9 @@ couldn't map, with a short reason. Common cases:
   `post_mutation`, `simple_output`, `only_mutate` (fermut has no include
   list; narrow `source_root` or use `exclude`), `timeout_multiplier`,
   `timeout_constant`, `max_stack_depth`, `debug`, `use_setproctitle`.
+- mutmut: the older of two spellings of one key (`tests_dir` beside
+  `pytest_add_cli_args_test_selection`, `paths_to_mutate` beside
+  `source_paths`) when they name different paths. The current one is used.
 - mutmut: lines in CI files (`.github/workflows/*.yml`, `tox.ini`,
   `noxfile.py`, `Makefile`, `.pre-commit-config.yaml`, `.gitlab-ci.yml`,
   `.gitignore`) that call mutmut or ignore `mutants/`, each with its

@@ -79,18 +79,19 @@ works too:
 
 If your project was on 2.x and the team has been gradually
 porting keys to 3.x in the same `[tool.mutmut]` block, the migrator
-reads both halves and merges them. Keys are processed in sorted
-order, so when both spellings of the same knob are set to different
-values, the alphabetically later key wins. That is the current spelling
-for `source_paths` (beats `paths_to_mutate`), but the **older** spelling
-for the tests path: `tests_dir` sorts after
-`pytest_add_cli_args_test_selection`, so `tests_dir` wins. The coverage
-pair (`use_coverage` / `mutate_only_covered_lines`) isn't a conflict:
-either one set to `true` turns coverage on. `type_check_command` goes
-to manual review. `pytest_add_cli_args` and `runner` are additive — both
-contribute to the final `pytest_args` list. Conflicts are **not**
-flagged today, so prefer to delete the stale spelling before running
-migrate. (Tracking issue welcome if this hits you in practice.)
+reads both halves and merges them. When both spellings of a path key are
+set, the current one wins: `source_paths` over `paths_to_mutate`, and
+`pytest_add_cli_args_test_selection` over `tests_dir`. The older spelling
+is used only if the current one is empty or starts with a pytest option
+(`-m unit`) instead of a path. If that drops a path, the dropped key is
+listed under manual review with its value. Check the tests path in
+particular: mutmut 3 runs `tests_dir` *and* the test selection, while
+fermut takes one `tests` path.
+
+The other pairs don't conflict. Either of `use_coverage` /
+`mutate_only_covered_lines` set to `true` turns coverage on, and
+`pytest_add_cli_args` and `runner` both contribute to the final
+`pytest_args` list.
 
 ## Ignore markers
 

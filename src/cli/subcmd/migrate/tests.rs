@@ -271,6 +271,55 @@ fn mutmut_mixed_1x_and_3x_block_merges_additively() {
     assert!(tx.unmapped.is_empty(), "unmapped: {:?}", tx.unmapped);
 }
 
+/// Translate a whole `[tool.mutmut]` table, conflicts included.
+fn translate_table(body: &str) -> Translation {
+    let tmp = tempdir().unwrap();
+    let text = format!("[tool.mutmut]\n{body}");
+    fs::write(tmp.path().join("pyproject.toml"), text).unwrap();
+    super::mutmut::translate_mutmut(tmp.path(), None).unwrap()
+}
+
+#[test]
+fn mutmut_conflicting_old_and_new_keys_prefer_current_and_warn() {
+    let tx = translate_table(
+        "paths_to_mutate = \"old/\"\nsource_paths = [\"src/\"]\n\
+         tests-dir = \"tests_old/\"\npytest_add_cli_args_test_selection = [\"tests/\"]\n",
+    );
+    assert_eq!(tx.config.source_root, [PathBuf::from("src/")]);
+    assert_eq!(tx.config.tests, Some(PathBuf::from("tests/")));
+    let keys: Vec<_> = tx.unmapped.iter().map(|(k, _)| k.as_str()).collect();
+    assert_eq!(keys, ["paths_to_mutate", "tests-dir"]);
+    assert!(tx.unmapped[1].1.contains("tests_old/"), "{:?}", tx.unmapped);
+}
+
+#[test]
+fn mutmut_old_and_new_keys_that_agree_do_not_warn() {
+    let tx = translate_table(
+        "tests_dir = [\"tests\"]\npytest_add_cli_args_test_selection = [\"tests/\"]\n",
+    );
+    assert_eq!(tx.config.tests, Some(PathBuf::from("tests")));
+    assert!(tx.unmapped.is_empty(), "{:?}", tx.unmapped);
+}
+
+#[test]
+fn mutmut_old_key_wins_when_current_one_has_no_path() {
+    let tx = translate_table("tests_dir = \"t\"\npytest_add_cli_args_test_selection = []\n");
+    assert_eq!(tx.config.tests, Some(PathBuf::from("t")));
+    assert!(tx.unmapped.is_empty(), "{:?}", tx.unmapped);
+
+    let tx = translate_table(
+        "tests_dir = \"t\"\npytest_add_cli_args_test_selection = [\"-m\", \"unit\"]\n",
+    );
+    assert_eq!(tx.config.tests, Some(PathBuf::from("t")));
+    assert_eq!(tx.unmapped[0].0, "pytest_add_cli_args_test_selection");
+}
+
+#[test]
+fn mutmut_3_tests_dir_list_is_read_as_paths() {
+    let tx = translate_table("tests_dir = [\"tests/\"]\n");
+    assert_eq!(tx.config.tests, Some(PathBuf::from("tests/")));
+}
+
 #[test]
 fn mutmut_3_pytest_args_non_list_surfaces_manual_review() {
     // Bare string is malformed for a list-valued key; must surface

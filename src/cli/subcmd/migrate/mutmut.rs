@@ -16,13 +16,14 @@ pub(super) fn translate_mutmut(
     project_root: &Path,
     explicit: Option<&Path>,
 ) -> Result<Translation> {
-    let (path, table) = match explicit {
+    let (path, mut table) = match explicit {
         Some(p) => load_table_at(p)?,
         None => find_mutmut_table(project_root)?,
     };
     println!("  source config: {}", path.display());
 
     let mut out = Translation::default();
+    resolve_renamed_keys(&mut table, &mut out);
     for (key, value) in &table {
         translate_mutmut_key(key, value, &mut out);
     }
@@ -32,6 +33,49 @@ pub(super) fn translate_mutmut(
     );
     scan_mutmut_ci(project_root, &mut out.notes);
     Ok(out)
+}
+
+/// `(deprecated, current, what mutmut 3 does when both are set)`.
+const RENAMED_KEYS: &[(&str, &str, &str)] = &[
+    (
+        "paths_to_mutate",
+        "source_paths",
+        "mutmut 3 reads only `source_paths`",
+    ),
+    (
+        "tests_dir",
+        "pytest_add_cli_args_test_selection",
+        "mutmut 3 runs both, fermut takes one tests path",
+    ),
+];
+
+/// When both spellings of a renamed key are set, keep one and drop the other
+/// from `table`, reporting any path that is lost. The current spelling wins
+/// unless it is empty or holds pytest options (`-m unit`) rather than paths.
+fn resolve_renamed_keys(table: &mut BTreeMap<String, String>, out: &mut Translation) {
+    for (old, new, mutmut_does) in RENAMED_KEYS {
+        let find = |name: &str| table.keys().find(|k| k.replace('-', "_") == name).cloned();
+        let (Some(old_key), Some(new_key)) = (find(old), find(new)) else {
+            continue;
+        };
+        let old_paths = path_list(&table[&old_key]);
+        let new_paths = path_list(&table[&new_key]);
+        let new_usable = new_paths
+            .first()
+            .is_some_and(|p| !p.to_string_lossy().starts_with('-'));
+        let (kept, dropped, kept_paths, dropped_paths) = if new_usable || old_paths.is_empty() {
+            (new_key, old_key, new_paths, old_paths)
+        } else {
+            (old_key, new_key, old_paths, new_paths)
+        };
+        let raw = table.remove(&dropped).unwrap_or_default();
+        if dropped_paths.iter().any(|p| !kept_paths.contains(p)) {
+            out.unmapped.push((
+                dropped,
+                format!("conflicts with `{kept}`, which was used instead (dropped value was `{raw}`; {mutmut_does}). Check the result."),
+            ));
+        }
+    }
 }
 
 /// mutmut CLI invocations → fermut. First match wins, so subcommands
@@ -191,10 +235,8 @@ pub(super) fn translate_mutmut_key(key: &str, raw: &str, out: &mut Translation) 
                 out.config.source_root = roots;
             }
         }
-        "tests_dir" => {
-            out.config.tests = Some(PathBuf::from(unquote(raw)));
-        }
-        "pytest_add_cli_args_test_selection" => {
+        // `tests_dir` is a string in 2.x and a list in 3.x.
+        "tests_dir" | "pytest_add_cli_args_test_selection" => {
             if let Some(p) = take_single_path(
                 raw,
                 key,

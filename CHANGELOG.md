@@ -44,6 +44,11 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
   can't read that and start their history over.
 
 ### Fixed
+- `fermut migrate mutmut` prefers mutmut's current key when an old spelling is
+  set too. `tests_dir` used to beat `pytest_add_cli_args_test_selection`
+  silently, so the config could point at the wrong tests. A dropped path is now
+  listed under manual review. `tests_dir` written as a list is read as paths; it
+  used to end up in the config as the list's text.
 - `fermut coverage` no longer prints `CoverageWarning: Couldn't use data file
   '.coverage.fermut-fingerprints.json': file is not a database` when it
   refreshes an existing `.coverage`. The refresh itself was right.

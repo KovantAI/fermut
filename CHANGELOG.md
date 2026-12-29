@@ -47,6 +47,9 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
   can't read that and start their history over.
 
 ### Fixed
+- `fermut migrate mutmut` reads `do_not_mutate`, `do_not_mutate_patterns` and
+  `pytest_add_cli_args` from `setup.cfg`, where a list is one item per line.
+  They went to manual review. Quotes in a migrated value are escaped.
 - `fermut migrate mutmut` prefers mutmut's current key when an old spelling is
   set too. `tests_dir` used to beat `pytest_add_cli_args_test_selection`
   silently, so the config could point at the wrong tests. A dropped path is now

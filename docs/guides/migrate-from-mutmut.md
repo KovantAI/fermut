@@ -58,10 +58,11 @@ works too:
   or a multi-line `setup.cfg` value.
 - **mutmut 3.x uses TOML lists.** `source_paths = ["src/"]`
   and `pytest_add_cli_args = ["-x", "-q"]` are the canonical forms.
-  A scalar value here is a config error in mutmut itself; the
-  migrator treats a non-list `pytest_add_cli_args` as malformed and
-  surfaces it under manual review rather than guessing how to split
-  it.
+  In `setup.cfg` they are one item per line. The migrator reads both.
+  A quoted scalar in `pyproject.toml` is a config error in mutmut
+  itself, so for `pytest_add_cli_args`, `only_mutate` and
+  `do_not_mutate*` it goes under manual review rather than being split
+  by guesswork.
 - **`pytest_add_cli_args_test_selection` is a *list* of test paths.**
   fermut still expects a single `tests` directory; if the list has
   more than one entry, the extras are surfaced as a note. Either

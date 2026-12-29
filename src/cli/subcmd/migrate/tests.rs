@@ -1071,10 +1071,39 @@ fn find_mutmut_table_reads_setup_cfg() {
 }
 
 #[test]
-fn mutmut_only_mutate_reads_the_setup_cfg_form() {
-    let mut tx = Translation::default();
-    translate_mutmut_key("only_mutate", "src/a/*\nsrc/b.py", &mut tx);
-    assert_eq!(tx.config.include, ["src/a/*", "src/b.py"]);
+fn mutmut_list_keys_read_the_setup_cfg_form() {
+    let tmp = tempdir().unwrap();
+    fs::write(
+        tmp.path().join("setup.cfg"),
+        r#"[mutmut]
+only_mutate =
+    src/a/*
+    src/b.py
+do_not_mutate = src/gen.py
+do_not_mutate_patterns =
+    [a-z]+\.debug\(
+    log\("x", 1\)
+pytest_add_cli_args =
+    -k
+    not "slow"
+"#,
+    )
+    .unwrap();
+    let tx = super::mutmut::translate_mutmut(tmp.path(), None).unwrap();
+    assert!(tx.unmapped.is_empty(), "{:?}", tx.unmapped);
+    // Through the rendered config, so quoting is checked too.
+    let body: toml::Table = toml::from_str(&render_fermut_body(&tx.config)).unwrap();
+    let list = |k: &str| -> Vec<&str> {
+        let items = body[k].as_array().unwrap();
+        items.iter().map(|v| v.as_str().unwrap()).collect()
+    };
+    assert_eq!(list("include"), ["src/a/*", "src/b.py"]);
+    assert_eq!(list("exclude"), ["src/gen.py"]);
+    assert_eq!(
+        list("ignore_patterns"),
+        [r"[a-z]+\.debug\(", r#"log\("x", 1\)"#]
+    );
+    assert_eq!(list("pytest_args"), ["-k", r#"not "slow""#]);
 }
 
 #[test]

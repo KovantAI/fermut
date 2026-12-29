@@ -8,8 +8,8 @@ use std::path::{Path, PathBuf};
 use anyhow::{anyhow, Context, Result};
 
 use super::{
-    apply_runner_command, as_bool, normalize_excludes_against_source_root, parse_ini_section,
-    parse_string_list, path_list, take_single_path, toml_table_to_strings, unquote, Translation,
+    apply_runner_command, as_bool, list_value, normalize_excludes_against_source_root,
+    parse_ini_section, path_list, take_single_path, toml_table_to_strings, unquote, Translation,
 };
 
 pub(super) fn translate_mutmut(
@@ -246,7 +246,7 @@ pub(super) fn translate_mutmut_key(key: &str, raw: &str, out: &mut Translation) 
                 out.config.tests = Some(p);
             }
         }
-        "pytest_add_cli_args" => match parse_string_list(raw) {
+        "pytest_add_cli_args" => match list_value(raw) {
             Some(args) => out.config.pytest_args.extend(args),
             None => out.unmapped.push((
                 key.into(),
@@ -266,30 +266,26 @@ pub(super) fn translate_mutmut_key(key: &str, raw: &str, out: &mut Translation) 
         // Known mutmut keys without an equivalent — surface them so the
         // user knows what we dropped, with the *original* hyphen/underscore
         // spelling preserved.
-        "do_not_mutate" => match parse_string_list(raw) {
+        "do_not_mutate" => match list_value(raw) {
             Some(globs) => out.config.exclude.extend(globs),
             None => out.unmapped.push((
                 key.into(),
                 format!("expected a list of globs, got `{raw}`. Move them to `exclude` by hand."),
             )),
         },
-        "do_not_mutate_patterns" => match parse_string_list(raw) {
+        "do_not_mutate_patterns" => match list_value(raw) {
             Some(pats) => out.config.ignore_patterns.extend(pats),
             None => out.unmapped.push((
                 key.into(),
                 format!("expected a list of regexes, got `{raw}`. Move them to `ignore_patterns` by hand."),
             )),
         },
-        // setup.cfg gives one glob or one per line, pyproject.toml a list.
-        "only_mutate" => match path_list(raw) {
-            globs if globs.is_empty() && raw.trim() != "[]" => out.unmapped.push((
+        "only_mutate" => match list_value(raw) {
+            Some(globs) => out.config.include.extend(globs),
+            None => out.unmapped.push((
                 key.into(),
                 format!("expected a list of globs, got `{raw}`. Move them to `include` by hand."),
             )),
-            globs => out
-                .config
-                .include
-                .extend(globs.iter().map(|g| g.to_string_lossy().into_owned())),
         },
         "backup" => out.unmapped.push((
             key.into(),

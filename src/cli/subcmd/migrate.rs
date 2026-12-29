@@ -341,16 +341,7 @@ fn render_fermut_body(c: &FermutConfig) -> String {
         out.push_str(&format!("runner = \"{r}\"\n"));
     }
     if !c.pytest_args.is_empty() {
-        out.push_str("pytest_args = [");
-        for (i, a) in c.pytest_args.iter().enumerate() {
-            if i > 0 {
-                out.push_str(", ");
-            }
-            out.push('"');
-            out.push_str(a);
-            out.push('"');
-        }
-        out.push_str("]\n");
+        out.push_str(&format!("pytest_args = {}\n", toml_list(&c.pytest_args)));
     }
     if let Some(t) = c.timeout {
         out.push_str(&format!("timeout = {t}\n"));
@@ -362,31 +353,27 @@ fn render_fermut_body(c: &FermutConfig) -> String {
         out.push_str(&format!("isolation = \"{iso}\"\n"));
     }
     if !c.include.is_empty() {
-        let quoted: Vec<String> = c.include.iter().map(|p| toml_quote(p)).collect();
-        out.push_str(&format!("include = [{}]\n", quoted.join(", ")));
+        out.push_str(&format!("include = {}\n", toml_list(&c.include)));
     }
     if !c.exclude.is_empty() {
-        out.push_str("exclude = [");
-        for (i, p) in c.exclude.iter().enumerate() {
-            if i > 0 {
-                out.push_str(", ");
-            }
-            out.push('"');
-            out.push_str(p);
-            out.push('"');
-        }
-        out.push_str("]\n");
+        out.push_str(&format!("exclude = {}\n", toml_list(&c.exclude)));
     }
     if !c.ignore_patterns.is_empty() {
-        let quoted: Vec<String> = c.ignore_patterns.iter().map(|p| toml_quote(p)).collect();
-        out.push_str(&format!("ignore_patterns = [{}]\n", quoted.join(", ")));
+        out.push_str(&format!(
+            "ignore_patterns = {}\n",
+            toml_list(&c.ignore_patterns)
+        ));
     }
     out
 }
 
-/// A TOML basic string; regexes carry backslashes.
-fn toml_quote(s: &str) -> String {
-    format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
+/// A TOML array of basic strings; regexes carry backslashes.
+fn toml_list(items: &[String]) -> String {
+    let quoted: Vec<String> = items
+        .iter()
+        .map(|s| format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\"")))
+        .collect();
+    format!("[{}]", quoted.join(", "))
 }
 
 /// Rewrite `# pragma: no mutate` → `# fermut: ignore` in every `.py` file
@@ -547,6 +534,24 @@ fn path_list(raw: &str) -> Vec<PathBuf> {
         .filter(|p| !p.is_empty())
         .map(PathBuf::from)
         .collect()
+}
+
+/// A list-valued mutmut 3 key: a TOML list, or `setup.cfg`'s one item per line,
+/// taken literally as mutmut does. A quoted scalar comes from pyproject.toml,
+/// where mutmut wants a list too, and gives `None`.
+fn list_value(raw: &str) -> Option<Vec<String>> {
+    let v = raw.trim();
+    let toml_list = || toml::from_str::<toml::Table>(&format!("v = {v}")).is_ok();
+    if v.starts_with(['"', '\'']) || (v.starts_with('[') && toml_list()) {
+        return parse_string_list(v);
+    }
+    Some(
+        v.lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty())
+            .map(String::from)
+            .collect(),
+    )
 }
 
 /// Parse a TOML list of strings (`["-x", "-q"]`) into `Vec<String>`.

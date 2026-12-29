@@ -97,6 +97,7 @@ nav:
       - Features: getting-started/features.md
       - Getting help: getting-started/getting-help.md
       - Evaluating fermut for your team: getting-started/evaluating.md
+      - Case study: getting-started/case-study.md
   - Guides:
       - guides/index.md
       - Local use:
@@ -105,6 +106,7 @@ nav:
           - Survivor triage: guides/survivor-triage.md
           - Equivalent mutants: guides/equivalent-mutants.md
           - Filters: guides/filters.md
+          - Custom operators: guides/custom-operators.md
           - pytest plugin: guides/pytest-plugin.md
           - Jupyter notebooks: guides/notebooks.md
           - Framework compatibility: guides/frameworks.md
@@ -206,6 +208,7 @@ nav:
       - mutmut parity: reference/parity.md
       - Policies:
           - reference/policies/index.md
+          - Governance: reference/policies/governance.md
           - Versioning: reference/policies/versioning.md
           - MSRV: reference/policies/msrv.md
           - Python versions: reference/policies/python-versions.md

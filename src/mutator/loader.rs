@@ -1,27 +1,37 @@
 //! Tree walk: read every `.py` file under a root and emit mutation candidates.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use globset::{Glob, GlobSet, GlobSetBuilder};
 use walkdir::WalkDir;
 
+use super::custom::CustomOps;
 use super::encoding::{is_utf8_compatible_encoding, strip_bom};
 use super::visitor;
 use super::Mutant;
 
-/// Walk a Python source tree and return every mutation candidate.
+/// Walk Python source trees and return every mutation candidate.
 ///
 /// `exclude` is a list of glob patterns matched against paths relative to
-/// `root`. Matching files (and directories — pruned before descent) are
-/// skipped, so excluded subtrees never reach the parser.
+/// `base`, a directory holding every root. Matching files (and directories —
+/// pruned before descent) are skipped, so excluded subtrees never reach the
+/// parser.
+///
+/// `include` says whether a file may be mutated at all; `exclude` still
+/// applies to the files it keeps.
 ///
 /// `ignore_patterns` are regexes matched against each source line; mutants on
 /// a matching line are dropped, like a `# fermut: ignore` on that line.
-pub fn collect_from_tree(
-    root: &Path,
+///
+/// `custom` runs over every file too, in one interpreter process.
+pub fn collect_from_roots(
+    roots: &[PathBuf],
+    base: &Path,
+    include: impl Fn(&Path) -> bool,
     exclude: &[String],
     ignore_patterns: &[String],
+    custom: Option<&CustomOps>,
 ) -> Result<Vec<Mutant>> {
     let excludes = build_globset(exclude)?;
     let patterns = if ignore_patterns.is_empty() {
@@ -29,15 +39,17 @@ pub fn collect_from_tree(
     } else {
         Some(regex::RegexSet::new(ignore_patterns).context("invalid ignore_patterns regex")?)
     };
-    let mut out = Vec::new();
-    let walker = WalkDir::new(root)
-        .into_iter()
-        .filter_entry(|e| !is_excluded(e.path(), root, &excludes));
-    for entry in walker.filter_map(|e| e.ok()) {
+    let entries = roots.iter().flat_map(|root| {
+        WalkDir::new(root)
+            .into_iter()
+            .filter_entry(|e| !is_excluded(e.path(), base, &excludes))
+            .filter_map(|e| e.ok())
+            .filter(move |e| is_python_source(e.path(), root))
+            .filter(|e| include(e.path()))
+    });
+    let mut files = Vec::new();
+    for entry in entries {
         let path = entry.path();
-        if !is_python_source(path, root) {
-            continue;
-        }
         let raw =
             std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
         let source = strip_bom(&raw);
@@ -48,7 +60,17 @@ pub fn collect_from_tree(
             );
             continue;
         }
-        let mut mutants = visitor::collect(path, source)?;
+        files.push((path.to_path_buf(), source.to_owned()));
+    }
+    let mut candidates = match custom {
+        Some(custom) => custom.generate(&files)?,
+        None => Vec::new(),
+    }
+    .into_iter();
+    let mut out = Vec::new();
+    for (path, source) in &files {
+        let custom = candidates.next().unwrap_or_default();
+        let mut mutants = visitor::collect_with(path, source, &custom)?;
         if let Some(set) = &patterns {
             let lines: Vec<&str> = source.lines().collect();
             mutants.retain(|m| {
@@ -61,6 +83,23 @@ pub fn collect_from_tree(
         out.append(&mut mutants);
     }
     Ok(out)
+}
+
+/// [`collect_from_roots`] over one tree.
+#[cfg(test)]
+pub(crate) fn collect_from_tree(
+    root: &Path,
+    exclude: &[String],
+    ignore_patterns: &[String],
+) -> Result<Vec<Mutant>> {
+    collect_from_roots(
+        &[root.to_path_buf()],
+        root,
+        |_| true,
+        exclude,
+        ignore_patterns,
+        None,
+    )
 }
 
 fn build_globset(patterns: &[String]) -> Result<Option<GlobSet>> {
@@ -144,6 +183,24 @@ mod tests {
             Path::new("/home/ci/tests/myrepo/tests/test_x.py"),
             root
         ));
+    }
+
+    #[test]
+    fn several_roots_share_the_excludes_and_nothing_else_is_walked() {
+        let tmp = tempdir().unwrap();
+        let base = tmp.path();
+        for f in ["src/a.py", "src/gen/g.py", "lib/b.py", "tools/c.py"] {
+            fs::create_dir_all(base.join(f).parent().unwrap()).unwrap();
+            fs::write(base.join(f), "def f(x):\n    return x + 1\n").unwrap();
+        }
+        let roots = [base.join("lib"), base.join("src")];
+        let mutants =
+            collect_from_roots(&roots, base, |_| true, &["src/gen/**".into()], &[], None).unwrap();
+        let files: std::collections::BTreeSet<_> = mutants
+            .iter()
+            .map(|m| m.file.strip_prefix(base).unwrap().to_path_buf())
+            .collect();
+        assert_eq!(files, ["lib/b.py".into(), "src/a.py".into()].into());
     }
 
     #[test]

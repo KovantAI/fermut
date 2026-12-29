@@ -88,8 +88,9 @@ fn hash_settings(cfg: &Config, purpose: Purpose) -> String {
     // here by name. Ignored fields change neither which mutants are scored nor
     // what their verdicts mean.
     let Config {
-        source_root, // paths are relative to its project; itself not hashed
-        tests: _,    // fed through `tests_path()`
+        source_root,     // paths are relative to its project; itself not hashed
+        source_roots: _, // which targets, like `source_root`
+        tests: _,        // fed through `tests_paths()`
         jobs: _,
         exec,
         ty_filter,
@@ -121,8 +122,10 @@ fn hash_settings(cfg: &Config, purpose: Purpose) -> String {
         equiv_detect,
         fail_under: _,         // a gate on the score, not part of it
         stryker_thresholds: _, // display only
+        include,
         exclude,
         ignore_patterns,
+        custom_ops,
         record_kill_sets: _, // extra output, same verdicts
         gradual: _,          // order, and re-runs of cached verdicts
         only_dominators,
@@ -310,10 +313,19 @@ fn hash_settings(cfg: &Config, purpose: Purpose) -> String {
         }
         None => h.history("none", ""),
     }
+    if !include.paths.is_empty() {
+        h.history("|include=", list(&sorted(&include.paths)));
+    }
     let excluded = (!exclude.is_empty()).then(|| list(&sorted(exclude)));
     h.history("|exclude=", excluded.unwrap_or_else(none));
     if !ignore_patterns.is_empty() {
         h.history("|ignore_patterns=", list(&sorted(ignore_patterns)));
+    }
+    // Their code isn't fed, as fermut's own version isn't. A verdict is keyed on
+    // the replacement text, so an edited operator can't make one wrong.
+    if let Some(custom) = custom_ops {
+        let ops = custom.targets.iter().map(|(n, t)| format!("{n}={t}"));
+        h.history("|custom_ops=", list(&ops.collect::<Vec<_>>()));
     }
     // One slice of a run: index and total both pick the mutants, and a leftover
     // wave tests only what its report left unresolved.
@@ -338,8 +350,14 @@ fn hash_settings(cfg: &Config, purpose: Purpose) -> String {
     h.history("|equiv=", on_off(*equiv_detect));
     // A different suite or coverage file. The cache keys the tests that run
     // against each mutant: `compute_mutant_scope`.
-    let tests = rel_to(&root, &absolutize(&cfg.tests_path()));
-    h.history("|tests=", sized(&tests));
+    let tests = cfg.tests_paths();
+    let mut tests: Vec<String> = tests
+        .iter()
+        .map(|t| rel_to(&root, &absolutize(t)))
+        .collect();
+    tests.sort(); // the same suite in another order
+    let tests: Vec<u8> = tests.iter().flat_map(|t| sized(t)).collect();
+    h.history("|tests=", tests);
     let covpath = coverage_path.as_deref().map(absolutize);
     let covpath = covpath.map(|p| sized(&rel_to(&root, &p)));
     h.history("|covpath=", covpath.unwrap_or_else(none));
@@ -426,7 +444,8 @@ mod tests {
         use crate::config::{CacheScope, IsolationMode, RunnerKind};
         Config {
             source_root: PathBuf::from("."),
-            tests: None,
+            source_roots: Vec::new(),
+            tests: Vec::new(),
             jobs: None,
             exec: ExecConfig {
                 timeout_secs: 30,
@@ -491,8 +510,10 @@ mod tests {
             equiv_detect: false,
             fail_under: None,
             stryker_thresholds: Default::default(),
+            include: Default::default(),
             exclude: Vec::new(),
             ignore_patterns: Vec::new(),
+            custom_ops: None,
             record_kill_sets: None,
         }
     }
@@ -684,7 +705,7 @@ mod tests {
         // Test-suite / coverage-file selection: pointing at a different suite
         // or coverage file is a shape change, so the hash must differ.
         let tests = config_hash(&Config {
-            tests: Some(PathBuf::from("other_tests")),
+            tests: vec![PathBuf::from("other_tests")],
             ..cfg()
         });
         let covpath = config_hash(&Config {
@@ -716,12 +737,12 @@ mod tests {
         // suite's location in the project, not the checkout prefix.
         let a = config_hash(&Config {
             source_root: PathBuf::from("/checkout-a"),
-            tests: Some(PathBuf::from("/checkout-a/tests")),
+            tests: vec![PathBuf::from("/checkout-a/tests")],
             ..cfg()
         });
         let b = config_hash(&Config {
             source_root: PathBuf::from("/checkout-b"),
-            tests: Some(PathBuf::from("/checkout-b/tests")),
+            tests: vec![PathBuf::from("/checkout-b/tests")],
             ..cfg()
         });
         assert_eq!(a, b, "same relative suite across checkouts must match");
@@ -736,7 +757,7 @@ mod tests {
             std::fs::create_dir(root.join("src")).unwrap();
             let mut c = Config {
                 source_root: root.join("src"),
-                tests: Some(root.join("src/tests")),
+                tests: vec![root.join("src/tests")],
                 ..cfg()
             };
             f(root, &mut c);

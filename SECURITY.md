@@ -75,7 +75,8 @@ To defend against this, set `FERMUT_CACHE_KEY` to a CI-secret value:
 
 - When set, every cache entry is signed with HMAC-SHA256 on insert and
   verified on load. Entries with a missing or mismatching MAC are
-  dropped (with a warning).
+  dropped (with a warning). The ty verdict cache (`.fermut/ty-cache.json`) is
+  signed as a whole: if it fails verification, all of it is dropped.
 - When unset, the cache behaves as it always has — no signing, no
   verification. Local-dev workflows that don't share cache between
   untrusted contributors don't need to opt in.
@@ -93,10 +94,12 @@ entries that lookups will trust.
 repository and run `fermut` inside it, the project's committed config
 governs the run.
 
-The config cannot execute code directly — it's TOML, not Python — but it
-can redirect:
+The config is TOML, but it can name code to run: `custom_ops` lists Python
+functions that fermut imports whenever it generates mutants. That includes
+commands that run no tests, such as `fermut list` and `fermut cache why`. It
+can also redirect:
 
-- `tests_path` (where the mutation runner invokes pytest)
+- `tests` (where the mutation runner invokes pytest)
 - `pytest_args` (verbatim args forwarded to pytest)
 - `cache_path` / `history_path` (where state is written)
 
@@ -116,7 +119,7 @@ symlink under `tests/` that redirects the write outside the project.
 
 ## LLM features — data egress
 
-`fermut suggest`, `fermut explain --llm`, and `--equiv-llm` send portions
+`fermut suggest`, `fermut autofix` and `fermut explain --llm` send portions
 of your source code (the surrounding context of each mutated line, the
 enclosing symbol, and optional sample tests) to the configured LLM
 provider — by default Anthropic's Messages API.
@@ -131,9 +134,9 @@ What this means in practice:
   hex tokens, and `password=`/`token=`/`api_key=`-style assignments)
   before sending. Redaction is **not** a guarantee; novel key formats
   or context-dependent secrets will get through.
-- Disable LLM features (`--no-llm` flags, or simply don't pass
-  `--equiv-llm`/`suggest`/`explain --llm`) if your source tree contains
-  data that must not leave the host.
+- No other command calls an LLM, and none does by default. If your source
+  tree contains data that must not leave the host, don't run `suggest`,
+  `autofix` or `explain --llm`, or leave the API key unset.
 - API keys (`ANTHROPIC_API_KEY` / `FERMUT_ANTHROPIC_API_KEY`) are read
   from the environment and never logged or persisted to the cache.
 

@@ -6,15 +6,27 @@ flags, update both the clap defs and these pages.
 ## Top-level
 
 ```sh
-fermut [-v|-vv|-q] <subcommand> [flags...]
+fermut [-v|-vv|-q] [--config <file>] <subcommand> [flags...]
 ```
 
 | Flag             | Effect                                                              |
 |------------------|---------------------------------------------------------------------|
 | `-v` / `-vv`     | Increase tracing verbosity (DEBUG / TRACE).                         |
 | `-q` / `--quiet` | Suppress all non-error logs. Wins over `-v`.                        |
+| `--config <file>` | Read this config file instead of [searching for one](../configuration.md#discovery). |
 
 `RUST_LOG` env var, when set, takes precedence over `-v` / `-q`.
+
+## Exit codes
+
+| Code | Meaning |
+|---|---|
+| `0` | Success. |
+| `1` | A gate or check failed: survivors, a score below `--fail-under`, a regression, a failed `doctor` check. |
+| `2` | Usage error: unknown flag or bad value. |
+| `3` | fermut itself failed: bad config, red baseline, git or I/O error. `--no-fail` doesn't hide it. |
+
+Per command: [Coding agents → Exit codes](../../guides/coding-agents.md#exit-codes).
 
 ## Subcommands
 

@@ -4,17 +4,18 @@ Everything fermut writes for programs to read: the run report, and the JSON
 from `next`, `explain`, `score`, `baseline` and the history log. Read these
 instead of human output: stdout formatting for people can change in any
 release. Under the [versioning policy](policies/versioning.md), a patch
-release (`0.7.x`) only ever **adds** optional fields; renaming, retyping or
-removing a field, or changing the set of `status` values, waits for a
-`0.MINOR` release and is called out in the changelog. Ignore fields you
-don't know.
+release (`0.7.x`) only ever **adds**: optional fields, or a new `status`
+value. Renaming, retyping or removing a field, or renaming or removing a
+`status` value, waits for a `0.MINOR` release and is called out in the
+changelog. Ignore fields and `status` values you don't know.
 
 The run report, `next`, `score` and the history log have generated field
 tables and JSON Schemas on [Output schemas](output-schemas.md).
 
 Mutant paths are **absolute** in every JSON shape (`id`, `file`), so ids
-from one checkout don't match another. Key long-lived state on `file`
-relative to your repo, plus `line` and `operator`, not on `id`.
+from one checkout don't match another. For long-lived state, use the
+project-relative `key` that `fermut next` and `fermut show --format ids`
+print, not `id`. The run report's own `key` starts with the absolute path.
 
 ## Run report
 
@@ -68,6 +69,7 @@ Trimmed from a real run of `examples/sample` (checkout path shortened to
 | `survivor_targets` | Survivors left once those another survivor at the same site subsumes are folded in: the number of tests to write. Equals `survived` when nothing folds. The score still counts every survivor. |
 | `dominator_score` | Present only when a fresh [`fermut subsume`](cli/subsume.md) store covers every scored mutant. |
 | `skipped_by_filter` | `skipped` split by the filter that dropped each mutant (`ty`, `coverage`, `operator`, ...). Absent when nothing was skipped. |
+| `score_interval` | Present only for `--sample` runs: `{low, high}`, the 95% confidence interval of the score in percent. `scored` is the sample size. See [Reading a sampled score](../guides/filters.md#reading-a-sampled-score). |
 | `inferred_killed`, `observed_score` | Present only for `--only-dominators` runs: kills inferred rather than run, and the score over observed verdicts alone. |
 
 ### Top level

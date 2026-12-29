@@ -497,3 +497,41 @@ fn report_with_summary_deserializes_back() {
     let parsed: Report = serde_json::from_str(&s).unwrap();
     assert_eq!(parsed.counts().total(), 2);
 }
+
+#[test]
+fn sampled_score_carries_an_interval_only_when_the_sample_is_uniform() {
+    let sampled = || {
+        vec![
+            MutantOutcome::killed(make_mutant()),
+            MutantOutcome::survived(make_mutant()),
+            MutantOutcome::skipped(make_mutant(), "sample"),
+        ]
+    };
+    let r = Report::new(sampled());
+    assert_eq!(r.score_label(), "50.0% (95% CI 9.5–90.5%, n=2)");
+    let json = serde_json::to_value(&r).unwrap();
+    assert_eq!(json["summary"]["score_interval"]["low"], 9.5);
+    // Derived from the outcomes, so a reloaded report still has it.
+    let back: Report = serde_json::from_value(json).unwrap();
+    assert_eq!(back.score_interval(), r.score_interval());
+
+    // Nothing left out by the sample: the score is exact.
+    let full = Report::new(sampled()[..2].to_vec());
+    assert_eq!(full.score_label(), "50.0%");
+    let json = serde_json::to_value(&full).unwrap();
+    assert!(json["summary"].get("score_interval").is_none());
+
+    // `--max-time` stopped the run part-way through the sample.
+    let mut cut = sampled();
+    cut.push(MutantOutcome::skipped(make_mutant(), "time-budget"));
+    assert_eq!(Report::new(cut).score_interval(), None);
+
+    // Pooled projects may each have their own ratio.
+    let mut pooled = Report::new(sampled());
+    pooled.projects = vec![ProjectSummary {
+        dir: "a".into(),
+        config_hash: None,
+        counts: pooled.counts(),
+    }];
+    assert_eq!(pooled.score_interval(), None);
+}

@@ -26,7 +26,8 @@ mod chain_order_tests {
     fn empty_config() -> Config {
         Config {
             source_root: PathBuf::from("."),
-            tests: None,
+            source_roots: Vec::new(),
+            tests: Vec::new(),
             jobs: None,
             exec: ExecConfig {
                 timeout_secs: 30,
@@ -91,8 +92,10 @@ mod chain_order_tests {
             equiv_detect: false,
             fail_under: None,
             stryker_thresholds: Default::default(),
+            include: Default::default(),
             exclude: Vec::new(),
             ignore_patterns: Vec::new(),
+            custom_ops: None,
             record_kill_sets: None,
         }
     }

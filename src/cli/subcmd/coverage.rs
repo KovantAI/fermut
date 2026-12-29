@@ -82,7 +82,7 @@ pub(crate) struct Refreshed {
 
 pub(crate) fn coverage(opts: CoverageArgs) -> Result<Refreshed> {
     let loaded = LoadedConfig::load(&opts.path)?;
-    let mut s = session(&opts, &loaded);
+    let mut s = session(&opts, &loaded)?;
     eprintln!("Measuring coverage with {}.", s.exe);
 
     let mut current = current_fingerprints(&s.tests, &s.source, &s.base_dir);
@@ -93,6 +93,13 @@ pub(crate) fn coverage(opts: CoverageArgs) -> Result<Refreshed> {
     let recorded_subprocess = prior.as_ref().is_some_and(|p| p.subprocess);
     current.subprocess = opts.subprocess || (recorded_subprocess && !opts.full);
     s.subprocess = current.subprocess;
+    // Other `pytest_args` can select other tests, and one a dropped
+    // `--deselect` brings back is in no changed file. Unknown in a sidecar
+    // from an older fermut: left alone, dead ids still go.
+    current.config_args = Some(config_pytest_args(&loaded));
+    let new_args = prior
+        .as_ref()
+        .is_some_and(|p| p.config_args.is_some() && p.config_args != current.config_args);
     let turned_on = current.subprocess && !recorded_subprocess;
 
     // Full rebuild — forced, no DB yet, or a DB with no fermut sidecar (an old
@@ -105,10 +112,17 @@ pub(crate) fn coverage(opts: CoverageArgs) -> Result<Refreshed> {
         .as_ref()
         .and_then(|p| p.source.as_deref())
         .filter(|recorded| Some(*recorded) != current.source.as_deref());
-    let full =
-        opts.full || !s.db_path.exists() || prior.is_none() || other_source.is_some() || turned_on;
+    let full = opts.full
+        || !s.db_path.exists()
+        || prior.is_none()
+        || other_source.is_some()
+        || turned_on
+        || new_args;
     let (passed, done) = if full {
         let sources = other_source.zip(current.source.as_deref().or(Some("?")));
+        if new_args && !opts.full {
+            eprintln!("`pytest_args` changed in the config.");
+        }
         eprintln!(
             "{}",
             rebuild_notice(
@@ -138,34 +152,43 @@ pub(crate) fn coverage(opts: CoverageArgs) -> Result<Refreshed> {
     })
 }
 
+/// The config's `pytest_args` for measuring: the suite is the one mutants run.
+/// Without `--no-cov`, which mutation runs may want but would record nothing
+/// here. None for the unittest runner, which ignores the key.
+pub(crate) fn config_pytest_args(loaded: &LoadedConfig) -> Vec<String> {
+    if loaded.file.runner == Some(crate::config::RunnerKind::Unittest) {
+        return Vec::new();
+    }
+    let args = loaded.file.pytest_args.iter().flatten();
+    args.filter(|a| *a != "--no-cov").cloned().collect()
+}
+
 /// Resolve what to measure, where and with what, from the flags and config.
-fn session(opts: &CoverageArgs, loaded: &LoadedConfig) -> Session {
+fn session(opts: &CoverageArgs, loaded: &LoadedConfig) -> Result<Session> {
     // CLI paths are relative to the user's cwd; pytest runs elsewhere.
     let absolute = |p: PathBuf| std::path::absolute(&p).unwrap_or(p);
-    let source = opts
-        .source
-        .clone()
-        .map(absolute)
-        .or_else(|| {
-            loaded
-                .file
-                .source_root
-                .clone()
-                .map(|p| loaded.resolve_path(p))
-        })
-        .unwrap_or_else(|| loaded.base_dir.clone());
+    let configured = loaded.source_roots();
+    let source = match opts.source.clone() {
+        Some(p) => absolute(p),
+        None if configured.is_empty() => loaded.base_dir.clone(),
+        // ponytail: several roots measure their whole common directory, the
+        // tree `run` refreshes. One `--cov` per root would need a sidecar that
+        // records several sources; add it if measuring the rest costs too much.
+        None => crate::util::root::resolve_source_roots(configured)?.0,
+    };
     // Run pytest where `fermut run` does, the project root above the source,
     // so recorded node ids, the default DB location and the sidecar keys are
     // the ones `run` looks for. The config's directory can be an ancestor (a
     // monorepo root config) or, with no config, the PATH argument itself.
     let base_dir = crate::util::project_root(&source).unwrap_or_else(|| loaded.base_dir.clone());
 
-    let tests = opts
-        .tests
-        .clone()
-        .map(absolute)
-        .or_else(|| loaded.file.tests.clone().map(|p| loaded.resolve_path(p)))
-        .unwrap_or_else(|| crate::util::root::default_tests_dir(&source));
+    let tests = if opts.tests.is_empty() {
+        loaded.tests()
+    } else {
+        opts.tests.iter().cloned().map(absolute).collect()
+    };
+    let tests = crate::util::root::resolve_tests(&tests, &source)?;
+    let tests = crate::util::root::tests_or_default(&tests, &source);
 
     // Absolute: pytest runs from `base_dir`, not our cwd, and gets this path
     // via `COVERAGE_FILE`, so a relative `--output` would resolve differently
@@ -198,21 +221,26 @@ fn session(opts: &CoverageArgs, loaded: &LoadedConfig) -> Session {
     let rstest_found = loaded.file.runner == Some(crate::config::RunnerKind::Rstest)
         || (auto && rstest_beside(python.as_deref()) && !pre9_pytest(python.as_deref()));
     let exe = coverage_exe(chosen, rstest_found);
-    Session {
+    Ok(Session {
         base_dir,
         source,
         tests,
         db_path,
         python,
         exe,
-        extra: opts.pytest_args.clone(),
+        // Replaced, not merged, as `fermut run --pytest-arg` does.
+        extra: if opts.pytest_args.is_empty() {
+            config_pytest_args(loaded)
+        } else {
+            opts.pytest_args.clone()
+        },
         subprocess: opts.subprocess,
-    }
+    })
 }
 
 /// Measure the whole suite into a new database. Returns whether it passed.
 fn rebuild(s: &Session, current: &Fingerprints) -> Result<bool> {
-    let ran_ok = s.run(std::slice::from_ref(&s.tests), false)?;
+    let ran_ok = s.run(&s.tests, false)?;
     // Only record the baseline if the suite actually passed. A failed full
     // run wrote partial coverage; saving the sidecar would mark it complete
     // and make the next `fermut coverage` skip as "up to date". Leaving no
@@ -241,7 +269,7 @@ fn refresh(
         &s.db_path,
         &s.base_dir,
         &s.tests,
-        &dead_id_files(s)?,
+        &collect(s)?,
     )?
     else {
         eprintln!(
@@ -334,10 +362,31 @@ fn refresh(
     Ok(Some((ran_ok, done)))
 }
 
-/// Test files that recorded ids pytest no longer collects, though the file
-/// itself didn't change. Checked on every refresh: what changed them (a data file, an env var)
-/// leaves no trace in the fingerprints.
-fn dead_id_files(s: &Session) -> Result<Vec<String>> {
+/// What `pytest --collect-only` says about the suite now.
+#[derive(Debug, Default)]
+struct Collected {
+    /// Test files that recorded ids pytest no longer collects, though the file
+    /// itself didn't change.
+    dead: Vec<String>,
+    /// Base-dir-relative files pytest collects tests from; `None` when unknown.
+    live: Option<std::collections::BTreeSet<String>>,
+}
+
+impl Collected {
+    /// Whether pytest collects nothing at or below `path` (`--ignore`,
+    /// `--deselect`, no tests left). Such a path must not be re-run: named on
+    /// the command line it beats `--ignore`, so its tests would be recorded.
+    fn leaves_out(&self, path: &Path, base_dir: &Path) -> bool {
+        self.live
+            .as_ref()
+            .is_some_and(|live| !live.iter().any(|f| base_dir.join(f).starts_with(path)))
+    }
+}
+
+/// Collect the suite and compare it with the recorded ids. Done on every
+/// refresh: what changed them (a data file, an env var) leaves no trace in the
+/// fingerprints.
+fn collect(s: &Session) -> Result<Collected> {
     Ok(match s.collect_ids()? {
         Some(live) => {
             let (files, example) = files_with_dead_ids(&s.db_path, &live, &s.base_dir, &s.tests)
@@ -349,7 +398,20 @@ fn dead_id_files(s: &Session) -> Result<Vec<String>> {
                     files.len()
                 );
             }
-            files
+            let live: std::collections::BTreeSet<String> = live
+                .iter()
+                .map(|id| {
+                    id.split_once("::")
+                        .map_or(id.as_str(), |(f, _)| f)
+                        .to_owned()
+                })
+                .filter(|f| s.base_dir.join(f).is_file())
+                .collect();
+            Collected {
+                dead: files,
+                // Ids relative to some other directory say nothing here.
+                live: (!live.is_empty()).then_some(live),
+            }
         }
         None => {
             eprintln!(
@@ -357,7 +419,7 @@ fn dead_id_files(s: &Session) -> Result<Vec<String>> {
                  exist can't be found; a mutant they cover may score `error`. Run \
                  `fermut coverage --full` if that happens."
             );
-            Vec::new()
+            Collected::default()
         }
     })
 }
@@ -495,7 +557,8 @@ struct IncrementalPlan {
 /// covered them re-run — after a move they most likely exercise the module's
 /// new path, which otherwise would have no coverage until `--full`.
 ///
-/// `dead_id_files` (from [`files_with_dead_ids`]) re-run like changed tests.
+/// `collected.dead` files re-run like changed tests. A path pytest collects
+/// nothing from only has its contexts purged.
 ///
 /// Must run before [`prune_orphan_files`]: the coverer query reads the very
 /// `file` rows the prune deletes.
@@ -504,11 +567,11 @@ fn plan_incremental(
     prior: &Fingerprints,
     db_path: &Path,
     base_dir: &Path,
-    tests: &Path,
-    dead_id_files: &[String],
+    tests: &[PathBuf],
+    collected: &Collected,
 ) -> Result<Option<IncrementalPlan>> {
     let mut changed_tests = changed_paths(&current.tests, &prior.tests, base_dir);
-    for f in dead_id_files {
+    for f in &collected.dead {
         let path = base_dir.join(f);
         if !changed_tests.contains(&path) {
             changed_tests.push(path);
@@ -550,7 +613,7 @@ fn plan_incremental(
             .with_context(|| format!("querying {} for source coverage", db_path.display()))?
             .into_iter()
             .map(|rel| base_dir.join(rel))
-            .filter(|f| f.exists())
+            .filter(|f| f.exists() && !collected.leaves_out(f, base_dir))
             .collect())
     };
     let mut tests_for_sources = std::collections::BTreeSet::<PathBuf>::new();
@@ -568,7 +631,7 @@ fn plan_incremental(
     // A changed or removed support file under the tests tree holds no tests of
     // its own: pytest collects nothing from it and exits 5. Re-run what it
     // affects instead, scoped like `test_tree`: a `conftest.py` its directory,
-    // any other module (a helper some unknown tests import) the whole tree.
+    // any other module (a helper some unknown tests import) every tests path.
     let mut dirs = std::collections::BTreeSet::<PathBuf>::new();
     let mut test_files: Vec<PathBuf> = Vec::new();
     for f in changed_tests.into_iter().chain(
@@ -581,7 +644,13 @@ fn plan_incremental(
         } else if crate::test_tree::is_conftest(&f) {
             dirs.extend(f.parent().map(Path::to_path_buf));
         } else {
-            dirs.insert(tests.to_path_buf());
+            for t in tests {
+                if t.is_file() {
+                    test_files.push(t.clone());
+                } else {
+                    dirs.insert(t.clone());
+                }
+            }
         }
     }
     let dirs: Vec<PathBuf> = dirs
@@ -592,7 +661,11 @@ fn plan_incremental(
 
     // Union the re-run sets by base-dir-relative key, skipping any path that no
     // longer exists on disk (see above) or that a re-run directory already holds.
-    let mut rerun: Vec<PathBuf> = dirs.clone();
+    let mut rerun: Vec<PathBuf> = dirs
+        .iter()
+        .filter(|d| !collected.leaves_out(d, base_dir))
+        .cloned()
+        .collect();
     let mut seen = std::collections::BTreeSet::new();
     for f in test_files.iter().chain(tests_for_sources.iter()) {
         if !f.exists() || dirs.iter().any(|d| f.starts_with(d)) {
@@ -601,7 +674,7 @@ fn plan_incremental(
         if let Some(key) =
             rel_to(f, base_dir).and_then(|p| p.to_str().map(|s| s.replace('\\', "/")))
         {
-            if seen.insert(key) {
+            if seen.insert(key) && !collected.leaves_out(f, base_dir) {
                 rerun.push(f.clone());
             }
         }
@@ -638,7 +711,7 @@ fn files_with_dead_ids(
     db_path: &Path,
     live: &std::collections::BTreeSet<String>,
     base_dir: &Path,
-    tests: &Path,
+    tests: &[PathBuf],
 ) -> Result<(Vec<String>, Option<String>)> {
     let contexts = crate::coverage::db::contexts(db_path)?;
     let mut files = std::collections::BTreeSet::new();
@@ -650,7 +723,7 @@ fn files_with_dead_ids(
             continue; // `<module>|collect` or the shared `""`
         };
         let path = base_dir.join(file);
-        if live.contains(id) || !path.starts_with(tests) || !path.is_file() {
+        if live.contains(id) || !tests.iter().any(|t| path.starts_with(t)) || !path.is_file() {
             continue;
         }
         example.get_or_insert_with(|| id.to_owned());
@@ -749,8 +822,9 @@ pub(crate) struct CoverageArgs {
     pub(crate) source: Option<std::path::PathBuf>,
 
     /// Tests location. Defaults to the configured `tests`, else `<source>/tests`.
-    #[arg(long)]
-    pub(crate) tests: Option<std::path::PathBuf>,
+    /// Repeat for several.
+    #[arg(long, value_name = "PATH")]
+    pub(crate) tests: Vec<std::path::PathBuf>,
 
     /// Re-run the full suite even when an up-to-date `.coverage` exists.
     #[arg(long)]
@@ -771,7 +845,8 @@ pub(crate) struct CoverageArgs {
     #[arg(long, value_name = "PATH")]
     pub(crate) python: Option<std::path::PathBuf>,
 
-    /// Extra arguments forwarded to pytest. Repeatable.
+    /// Extra arguments forwarded to pytest, in place of the configured
+    /// `pytest_args`. Repeatable.
     #[arg(long = "pytest-arg", value_name = "ARG")]
     pub(crate) pytest_args: Vec<String>,
 

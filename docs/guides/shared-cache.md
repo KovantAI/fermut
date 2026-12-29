@@ -54,6 +54,8 @@ Two things make step 1 work after a failure:
 
 ## Nightly gradual run
 
+`--gradual` and `fermut cache report` need a fermut release newer than 0.11.0.
+
 When a full sweep doesn't fit in one night,
 [`--gradual`](../reference/cli/run.md#gradual-runs-gradual) spreads it over
 several. Each night tests the next folders, and once every mutant has a
@@ -72,7 +74,24 @@ from the last night's cache, so:
 - **Run one at a time.** Two overlapping runs test the same mutants.
 
 Each run's report covers the cached verdicts too, so its score is the score so
-far. `time-budget` in the summary's `skipped` count is what's left to test.
+far. `time-budget` in the summary's `skipped` count is what's left to test. To
+gate on it, or to report without a run, use
+[`fermut cache report`](../reference/cli/cache.md#accumulated-report).
+
+### Parts on different machines
+
+Jobs that each mutate one folder (`fermut run src/billing` here, `src/auth`
+there) add up with `fermut cache merge`. They need no shared `.coverage`, but
+each must measure the **whole** source root, not just its folder:
+
+```sh
+fermut coverage --source src    # the same on every machine
+fermut run src/billing --coverage .coverage --no-fail
+```
+
+A verdict's key covers the code its tests run, as far as the database measured
+it. Databases measured over different folders give different keys, and none of
+the merged verdicts would be reused.
 
 ### GitHub, packaged actions
 
@@ -192,8 +211,9 @@ reads as a kill. So:
   signatures and relies on who can write the store.
 
 - **Share only the files in the table above** through a store others can
-  write to. `ty-cache.json`, which remembers the mutants `ty` rejects, isn't
-  signed: a forged entry skips a mutant without testing it.
+  write to. `ty-cache.json`, which remembers the mutants `ty` rejects, is
+  checked only by a job that has `FERMUT_CACHE_KEY`: without the key, a forged
+  entry skips a mutant without testing it.
 
 The cache holds file paths, test node ids and hashes, not source code.
 

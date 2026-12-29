@@ -151,15 +151,28 @@ fn gaming_reason(input: &PreToolInput) -> Option<String> {
     None
 }
 
-/// Lines setting a guarded key, trimmed, in order.
+/// Lines setting a guarded key or an entry of the `custom_ops` table, trimmed,
+/// in order. An edit may not show the table's header, so its entries are told
+/// by their `"module:function"` value.
 fn guarded_lines(text: &str) -> Vec<&str> {
     text.lines()
         .map(str::trim)
         .filter(|l| {
-            GUARDED_KEYS.iter().any(|k| {
-                l.strip_prefix(k)
-                    .is_some_and(|rest| rest.trim_start().starts_with('='))
-            })
+            let value = l.split_once('=').map(|(_, v)| v.trim());
+            let custom_op = value
+                .and_then(|v| v.split(['"', '\'']).nth(1)?.split_once(':'))
+                .is_some_and(|(module, function)| {
+                    let dotted = |s: &str| {
+                        s.split('.')
+                            .all(|p| p.starts_with(|c: char| c.is_alphabetic() || c == '_'))
+                    };
+                    dotted(module) && dotted(function)
+                });
+            custom_op
+                || GUARDED_KEYS.iter().any(|k| {
+                    l.strip_prefix(k)
+                        .is_some_and(|rest| rest.trim_start().starts_with('='))
+                })
         })
         .collect()
 }
@@ -385,6 +398,9 @@ mod tests {
         assert!(pre("Edit", json!({"file_path": "fermut.toml", "old_string": "x", "new_string": "x\nskip_ops = [\"number-shift\"]"})).is_some());
         assert!(pre("Edit", json!({"file_path": "pyproject.toml", "old_string": "[tool.ruff]\nexclude = []", "new_string": "[tool.ruff]\nexclude = [\"a\"]"})).is_none());
         assert!(pre("Edit", json!({"file_path": "pyproject.toml", "old_string": "[tool.fermut]\nexclude = []", "new_string": "[tool.fermut]\nexclude = [\"a/**\"]"})).is_some());
+        // An entry of `[custom_ops]`, its header out of sight; not other strings.
+        assert!(pre("Edit", json!({"file_path": "fermut.toml", "old_string": "drop-timeout = \"acme.ops:drop\"", "new_string": ""})).is_some());
+        assert!(pre("Edit", json!({"file_path": "fermut.toml", "old_string": "python = \"C:/a\"", "new_string": "python = \"C:/b\""})).is_none());
         // Ordinary edits.
         assert!(pre("Edit", json!({"file_path": "tests/test_a.py", "old_string": "a", "new_string": "assert f() == 2"})).is_none());
         assert!(pre("Read", json!({"file_path": ".fermut/ledger.toml"})).is_none());

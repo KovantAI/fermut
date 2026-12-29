@@ -160,7 +160,7 @@ qualitative picture:
 Mixed but competitive. fermut is faster on **typer** at a similar
 score, and out-scores mutmut on **pyjwt** at similar speed. The two tie
 on time on **more-itertools**, where mutmut scores higher. mutmut wins
-on **markupsafe** — a tiny suite where the full-suite-per-mutant cost is
+on **markupsafe** — a tiny suite where each test run is
 already cheap and fermut's ty + coverage overhead doesn't pay off. Both tools run only
 the tests that reach a mutant, at different granularity: mutmut per
 mutated *function* (from its stats run), fermut per mutated *line* (from
@@ -219,8 +219,8 @@ review" instead of getting silently dropped.
 ### Before you migrate — known gotchas
 
 - **`# pragma: no mutate` is not recognized.** `fermut migrate
-  mutmut` rewrites it to `# fermut: ignore` (combined pragmas such as
-  `# pragma: no cover, no mutate` need a hand edit). If you
+  mutmut` rewrites it to `# fermut: ignore` (and keeps the other
+  items of a combined pragma such as `# pragma: no cover, no mutate`). If you
   skip the migrator, you must rewrite by hand or accept that those
   lines mutate.
 - **Operator names differ.** mutmut turns off operator groups by type,
@@ -242,7 +242,12 @@ review" instead of getting silently dropped.
   `ty` + `--coverage` + `--ops` / `--skip-ops` + inline `# fermut:
   ignore` markers. If `spor` was load-bearing, plan the migration
   scope accordingly.
-- **No `pre_mutation` / `post_mutation` hooks (mutmut).** Fold the
+- **Custom operators are listed, not discovered (cosmic-ray).** Write a
+  Python function and name it in
+  [`custom_ops`](../guides/custom-operators.md); cosmic-ray's plugin
+  classes don't carry over as they are.
+- **No `pre_mutation` / `post_mutation` hooks (mutmut).** Skip mutants with
+  `ignore_patterns` or `[[overrides]]`; for anything else, fold the
   logic into pytest setup/teardown or a `--pytest-arg` plugin
   invocation.
 - **No `dict_synonyms` (mutmut).** Names are matched syntactically;

@@ -24,8 +24,10 @@ pub const GUARDED_KEYS: &[&str] = &[
     "ops",
     "skip_ops",
     "operators",
+    "include",
     "exclude",
     "ignore_patterns",
+    "custom_ops",
     "fail_under",
     "fail-under",
     "sample",
@@ -42,7 +44,12 @@ pub fn added(commit: &str, cwd: &Path) -> Result<Vec<String>> {
         top,
         &["diff", "--unified=0", "--no-color", "--no-ext-diff", commit],
     )?;
-    let scan = scan(&diff);
+    // A `--config` file can have any name, so the scan has to be told.
+    let explicit = crate::config::explicit_config().and_then(|p| {
+        let rel = p.strip_prefix(top.canonicalize().ok()?).ok()?;
+        Some(rel.to_string_lossy().replace('\\', "/"))
+    });
+    let scan = scan(&diff, explicit.as_deref());
     let mut out = Vec::new();
     for (file, n) in &scan.ignores {
         if *n > 0 {
@@ -85,12 +92,13 @@ struct Scan {
     ignores: BTreeMap<String, i64>,
     /// Net ledger `key =` lines added, per ledger file.
     ledger: BTreeMap<String, i64>,
-    /// fermut.toml / pyproject.toml files the diff touches.
+    /// fermut.toml / pyproject.toml files the diff touches, and the `--config` one.
     configs: Vec<String>,
 }
 
 /// Reads a `git diff --unified=0` (no `--relative`: paths from the top).
-fn scan(diff: &str) -> Scan {
+/// `config`: the `--config` file, spelled the same way.
+fn scan(diff: &str, config: Option<&str>) -> Scan {
     let mut s = Scan::default();
     let mut file = String::new();
     for line in diff.lines() {
@@ -98,7 +106,7 @@ fn scan(diff: &str) -> Scan {
             // `/dev/null` for a deleted file: nothing it adds.
             file = path.strip_prefix("b/").unwrap_or("").to_string();
             let name = file.rsplit('/').next().unwrap_or("");
-            if matches!(name, "fermut.toml" | "pyproject.toml") {
+            if matches!(name, "fermut.toml" | "pyproject.toml") || config == Some(file.as_str()) {
                 s.configs.push(file.clone());
             }
             continue;
@@ -222,12 +230,16 @@ diff --git a/src/a.py b/src/a.py
 @@ -1 +0,0 @@
 -w = 1  # fermut: ignore
 ";
-        let s = scan(diff);
+        let s = scan(diff, None);
         assert_eq!(s.ignores.get("src/a.py"), Some(&1));
         assert_eq!(s.ignores.get("src/b.py"), Some(&-1));
         assert_eq!(s.ignores.get("gone.py"), None);
         assert_eq!(s.ledger.get(".fermut/ledger.toml"), Some(&1));
         assert_eq!(s.configs, vec!["fermut.toml".to_string()]);
+
+        let diff = "--- a/ci/pr.toml\n+++ b/ci/pr.toml\n@@ -1 +1 @@\n-a = 1\n+a = 2\n";
+        assert!(scan(diff, None).configs.is_empty());
+        assert_eq!(scan(diff, Some("ci/pr.toml")).configs, vec!["ci/pr.toml"]);
     }
 
     #[test]

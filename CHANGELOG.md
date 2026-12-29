@@ -9,10 +9,41 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
 ## [Unreleased]
 
 ### Added
+- Custom operators: a Python function that yields replacements for `ast` nodes,
+  listed in the config as `[custom_ops]` `name = "module:function"`, adds its
+  own mutants. They are named `custom:<name>` in `--ops`, `--skip-ops`,
+  `[[overrides]]`, ignore markers and reports. Such a config makes every command
+  that generates mutants, `fermut list` included, import that code. In the
+  report's JSON Schema, `Operator` is now an `anyOf` that allows these names.
+- Scores from `fermut run --sample` and `fermut baseline` come with a 95%
+  confidence interval and the sample size, in the terminal, Markdown and HTML
+  reports and as `score_interval` in JSON.
+- `--config <file>` on every command reads that config file instead of searching
+  for `fermut.toml` or `[tool.fermut]`. Paths in it are relative to its own
+  directory. `fermut migrate --config` still names the file to translate.
+- `fermut list --estimate` prints about how much test time the listed mutants
+  need, from the timings earlier runs left in the cache. `--jobs` sets the
+  worker count to estimate for.
+- `include` globs (config key and `--include`) limit a run to the matching
+  files; `exclude` still applies. `fermut migrate mutmut` writes mutmut's
+  `only_mutate` there instead of leaving it for manual review.
+- `tests` takes a list (`tests = ["tests", "integration"]`), and `--tests` on
+  `fermut run` and `fermut coverage` can be repeated, for the pytest and rstest
+  runners. `fermut migrate mutmut` writes the list instead of keeping only the
+  first path, and merges `tests_dir` with
+  `pytest_add_cli_args_test_selection`, as mutmut 3 does.
+- `source_root` takes a list (`source_root = ["src", "lib"]`), and `fermut run`,
+  `list`, `hom` and `cache` take several `PATH`s: one run, score and cache over
+  all of them. `fermut migrate mutmut` writes the list instead of keeping only
+  the first path, and reads multi-line `source_paths` in `setup.cfg`, which it
+  used to join into one wrong path.
 - A PR's first run of the PR gate action starts from the verdicts of the default
   branch's sharded `sweep`. Only an unsharded sweep's were used before.
 - `fermut cache prune --stale-days <DAYS>` also drops old entries that changed
   code, tests or run flags have made useless. Verdicts that still hold stay.
+- `fermut cache report` writes the whole-project report that runs on parts of a
+  project add up to, without running tests. `--max-pending <PCT>` and
+  `--fail-under <SCORE>` gate on it.
 - `fermut run --gradual --max-time <SECS>` builds a whole-project result over
   several runs: untested mutants first, one folder at a time, then the oldest
   cached verdicts again with the time left.
@@ -24,6 +55,16 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
   alerts and in IDE SARIF viewers. Paths and fingerprints match
   `--codequality`: a survivor inside a function stays the same alert when code
   above it moves.
+- With `FERMUT_CACHE_KEY` set, the ty verdict cache (`.fermut/ty-cache.json`) is
+  signed too, and ignored when it fails verification. A forged entry could skip
+  a mutant without testing it. An existing unsigned file is rebuilt once.
+
+### Changed
+- fermut forgets a flaky test (`flaky.json`) that hasn't flaked for 90 days, so
+  a fixed one stops costing re-checks, and a test's kill history
+  (`kill-order.json`) 90 days after its last kill. Existing files keep working.
+  `kill-order.json` now stores `[kills, last kill]` per test; 0.11.0 and older
+  can't read that and start their history over.
 
 ### Fixed
 - Files that git tracks although a `.gitignore` matches them are now in fermut's
@@ -34,6 +75,28 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
 - fermut's copy of the project no longer gets `__pycache__` folders in test data
   directories. A suite that lists such a directory (black's `tests/data`) saw an
   extra entry, and the run stopped on a failing baseline.
+- `include` and `[[overrides]]` match when the config's `source_root` starts
+  with `..` (`source_root = "../src"`). They matched no file there.
+- `fermut coverage`, and the refresh inside `fermut run`, apply the config's
+  `pytest_args`. They ignored the key, so tests left out with `--ignore` or
+  `--deselect` still ran while measuring. `--no-cov` is dropped there, and
+  changing `pytest_args` rebuilds the database.
+- A coverage refresh no longer re-runs an edited test file that `--ignore`
+  leaves out. Its tests were recorded and then selected for mutants.
+- `fermut migrate mutmut` reads `do_not_mutate`, `do_not_mutate_patterns` and
+  `pytest_add_cli_args` from `setup.cfg`, where a list is one item per line.
+  They went to manual review. Quotes in a migrated value are escaped.
+- `fermut migrate mutmut` points CI lines that call `mutmut apply` to
+  `fermut show <id> --apply`. It said there was no equivalent.
+- `fermut migrate mutmut` lists `paths_to_mutate` under manual review when
+  `source_paths` overrides it and a path is lost. `tests_dir` written as a list
+  is read as paths; it used to end up in the config as the list's text. In
+  `pytest_add_cli_args_test_selection`, `--opt=value` items such as
+  `--ignore=tests/slow` move to `pytest_args`; other options and node ids go
+  under manual review. An option could end up as the tests path.
+- `fermut coverage` no longer prints `CoverageWarning: Couldn't use data file
+  '.coverage.fermut-fingerprints.json': file is not a database` when it
+  refreshes an existing `.coverage`. The refresh itself was right.
 - The PR gate action, and `sweep` without `shard`, save their verdict cache on
   every run. They saved only when the gate passed and a source or config file
   had changed, so a push after a failed gate re-tested the whole diff, and a

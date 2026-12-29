@@ -17,8 +17,8 @@ Each list (`ops`, `skip_ops`) merges independently — a CLI `--ops`
 overrides the file's `ops` but leaves the file's `skip_ops` intact,
 and vice versa. `pytest_args` does **not** merge: when CLI passes
 any `--pytest-arg`, the full CLI list replaces the file's list.
-`exclude` follows the same replace rule (CLI `--exclude` replaces
-file `exclude` when set).
+`include` and `exclude` follow the same replace rule (CLI `--include` /
+`--exclude` replaces the file's list when set).
 
 Paths in the config file resolve **relative to the config file's
 directory**, not the cwd. Unknown keys are rejected (typos surface
@@ -33,8 +33,8 @@ TOML primitives: `string`, `bool`, `int`, `float`, `array<string>`.
 
 | Key                | Type            | Default                                        | Effect                                                                                          |
 |--------------------|-----------------|------------------------------------------------|-------------------------------------------------------------------------------------------------|
-| `source_root`      | `string` (path) | cwd or `path` argument                          | Python source root.                                                                              |
-| `tests`            | `string` (path) | `<source_root>/tests`                           | Test directory. A file `source_root` looks beside the file; if that `tests/` is missing, the project root's `tests/` is used. |
+| `source_root`      | `string` or `array<string>` (paths) | cwd or `path` argument      | Python source root, or [several](#several-source-roots).                                         |
+| `tests`            | `string` or `array<string>` (paths) | `<source_root>/tests`       | Test directory, or [several](#several-tests-paths). A file `source_root` looks beside the file; if that `tests/` is missing, the project root's `tests/` is used. |
 | `jobs`             | `int`           | logical CPU count                               | Parallel workers (one mutant per worker at a time).                                              |
 | `timeout`          | `int` (s)       | `30`                                            | Per-mutant test timeout.                                                                          |
 | `runner`           | `string`        | `"pytest"`                                      | `"pytest"`, `"rstest"` (pytest-compatible drop-in), or `"unittest"`.                              |
@@ -56,7 +56,7 @@ TOML primitives: `string`, `bool`, `int`, `float`, `array<string>`.
 | `since`            | `string`        | none                                            | Restrict to lines touched since commit or date. Can't be combined with `diff_only`; a CLI `--diff-only` replaces it. |
 | `coverage`         | `string` (path) | auto-discovered `.coverage`                     | Path to a per-test-context coverage database. Enables coverage-based test selection. fermut sniffs the format — a coverage.py `.coverage` SQLite DB (e.g. `".coverage"`) or a legacy `coverage.json` export both work. When unset, fermut auto-discovers a `.coverage` SQLite DB at the project root; `--no-coverage` disables selection entirely. |
 | `hypothesis_seed`  | `int`           | none                                            | Pin Hypothesis seed across mutants (passes `--hypothesis-seed=<N>` to pytest). Ignored with a warning when `hypothesis` isn't importable. `init` writes it only when Hypothesis is a declared dependency. |
-| `pytest_args`      | `array<string>` | `[]`                                            | Extra args forwarded to pytest. Ignored by the unittest runner.                                    |
+| `pytest_args`      | `array<string>` | `[]`                                            | Extra args forwarded to pytest, by `fermut coverage` too (except `--no-cov`; 0.11.0 and older ignore the key there). Ignored by the unittest runner.                                    |
 | `cache`            | `bool`          | `true`                                          | Enable the per-mutant result cache. **Critical for fast iteration.**                              |
 | `cache_path`       | `string` (path) | `<project root>/.fermut/cache.json`             | Custom cache file location.                                                                       |
 | `cache_audit_rate` | `float` (0–1)   | `0.05`                                          | Fraction of killer-keyed cache hits re-run against their killing test each run (at least one when any occur), and a fifth of that share of full hits re-run in full (no minimum). `0` disables. See [Caching](../concepts/caching.md#killed-verdicts-keyed-on-the-killing-test). |
@@ -66,6 +66,7 @@ TOML primitives: `string`, `bool`, `int`, `float`, `array<string>`.
 | `sample_seed`      | `int`           | `0`                                             | Seed for `sample` selection.                                                                       |
 | `shard`            | `string`        | none                                            | `"i/n"` — process only the i-th of n disjoint slices. Both 1-based.                                |
 | `isolation`        | `string`        | `"auto"`                                        | `"auto" \| "copy" \| "hardlink" \| "reflink"`. See [Isolation modes](cli/run-isolation.md#isolation-modes).      |
+| `include`          | `array<string>` | `[]`                                            | Mutate only files matching one of these globs, written relative to `source_root` or to the project root. A directory covers everything below it. `exclude` still applies. Empty = all files. Also limits files named on the command line. Example: `["src/api/**"]`. CLI `--include` (when passed at least once) replaces this list. mutmut 3's `only_mutate`. Needs a fermut release newer than 0.11.0. |
 | `exclude`          | `array<string>` | `[]`                                            | Glob patterns excluding files/directories from mutation collection. Patterns may be written relative to `source_root` or to the project root (`src/...`); both match. Examples: `"tests/integration/**"`, `"vendor/**"`. CLI `--exclude` (when passed at least once) replaces this list. |
 | `ignore_patterns`  | `array<string>` | `[]`                                            | Regexes matched against each source line; every mutant on a matching line is dropped, as if the line carried `# fermut: ignore`. Keyed on line text, so it survives edits elsewhere in the file. Example: `["log\\.debug\\(", "^\\s*raise NotImplementedError"]`. mutmut 3's `do_not_mutate_patterns`. File only — no CLI flag. |
 | `equiv_detect`     | `bool`          | `true`                                          | Run the equivalent-mutant detector on survivors. When `true`, AST-pattern + CPython-bytecode checks promote provably-equivalent survivors to `equivalent` and drop them from the score denominator. Set `false` (or `--no-equiv-detect`) to see the raw `SURVIVED` set. |
@@ -83,6 +84,7 @@ TOML primitives: `string`, `bool`, `int`, `float`, `array<string>`.
 | `max_time`         | `int`           | unset (whole catalogue)                         | Wall-clock ceiling (seconds) on the testing phase. Mutants are evaluated highest-value first (covered before uncovered); once the deadline passes, mutants that would still have run are recorded as `skipped`/`time-budget` and excluded from the score (shard- and coverage-skipped mutants keep those filters). Bounds the testing phase only — not baseline, generation, or the `ty` pre-filter. CLI `--max-time` overrides. See [Time-boxed runs](cli/run.md#time-boxed-runs-max-time). |
 | `timeout_factor`   | `float`         | `3.0` (`0` = flat `timeout`)                    | Per-mutant timeout of `timeout_factor × baseline wall + 5 s`, capped at `timeout` when set (flag or config), else at `baseline_timeout`. At least 2, or 0 to turn it off. Needs the baseline run, or with it skipped `--baseline-secs` / `FERMUT_BASELINE_SECS` (which `pytest --fermut` sets). CLI `--timeout-factor` overrides. See [Timeout budgets](cli/run.md#timeout-budgets). |
 | `max_memory`       | `string`        | auto                                            | Per-mutant memory cap, e.g. `"4G"`, `"512M"`; `"0"` = off. Unset = 4 × the baseline's peak memory, at least 2 GiB; off when no baseline ran. Linux, macOS and Windows. CLI `--max-memory` / `--no-max-memory` override. See [Memory cap](cli/run.md#memory-cap). |
+| `custom_ops`       | `table`         | `{}`                                            | Your own operators, `name = "module:function"`. Names are lowercase letters, digits and `-`. See [Custom operators](../guides/custom-operators.md). File only — no CLI flag. Needs a fermut release newer than 0.11.0. |
 | `overrides`        | `array<table>`  | `[]`                                            | Per-path `operators` / `ops` / `skip_ops`. See [Per-path overrides](#per-path-overrides). |
 
 ## Examples
@@ -133,6 +135,44 @@ ops = ["arith-op-swap", "compare-op-swap", "boundary-shift", "ror-equality", "ro
 diff_only = "main"
 coverage = ".coverage"
 ```
+
+### Several source roots
+
+```toml
+source_root = ["src", "lib"]
+tests = "tests"
+```
+
+One run mutates every root and gives one score, report and cache. On the
+command line, `fermut run src lib` does the same and replaces the config's
+list. Needs a fermut release newer than 0.11.0.
+
+- Each root must exist, and a root inside another one is dropped.
+- `include`, `exclude` and `[[overrides]]` globs match relative to any of the roots or
+  to the project root.
+- Without `tests`, fermut looks for `tests/` in the nearest directory that
+  holds all the roots, usually the project root.
+- `fermut coverage` measures that whole directory, so the coverage report
+  also lists files outside the roots. They aren't mutated.
+
+### Several tests paths
+
+```toml
+tests = ["tests", "integration"]
+```
+
+Mutants run against all of them, and an edit under any of them counts as a
+test change for the cache and for coverage. On the command line, repeat
+`--tests`; that replaces the config's list. Needs a fermut release newer than
+0.11.0.
+
+- Each path (a directory or a file) must exist and lie inside the source's
+  project, which needs a marker such as `pyproject.toml`. A path inside
+  another one is dropped.
+- `runner = "unittest"` takes one path: `unittest discover` has one start
+  directory.
+- `fermut autofix` reads style samples and picks its target file from the first path;
+  pass `--tests` for another.
 
 ### Per-path overrides
 
@@ -225,6 +265,21 @@ directory it checks `fermut.toml` first, then a `pyproject.toml` that has a
 
 Set `FERMUT_NO_CONFIG=1` to skip discovery entirely.
 
-To force a specific config file when both exist, pass `path` to point at
-the directory containing the file you want. (A dedicated `--config
-<path>` flag is on the roadmap.)
+`--config <file>` names the config file outright and skips discovery, also
+when `FERMUT_NO_CONFIG` is set:
+
+```sh
+fermut run --config ci/fermut-nightly.toml
+```
+
+- The file can have any name and uses the same keys as `fermut.toml`. A file
+  called `pyproject.toml` must have a `[tool.fermut]` table.
+- It replaces the discovered config; the two aren't merged.
+- Paths in it are relative to the file's own directory, so
+  `ci/fermut-nightly.toml` writes `source_root = "../src"`. Globs (`include`,
+  `exclude`, `[[overrides]]`) also match from the project root, as usual.
+- Every command takes it. A missing or invalid file exits `3`. Only
+  [`migrate`](cli/migrate.md) differs: there `--config` is the mutmut or
+  cosmic-ray file to translate.
+- Pass the same file to `fermut coverage`, `list` and `run`, or they work from
+  different settings.

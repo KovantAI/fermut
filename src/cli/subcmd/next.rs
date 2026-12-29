@@ -114,7 +114,7 @@ fn ease(op: Operator) -> Ease {
         }
         ReturnValueToNone | AssignValueToNone | DefaultArgToNone | LambdaBodyToNone | ArgToNone
         | NoneToValue | ExprToNone | KeywordArgDrop | DictItemDrop | PositionalDrop
-        | SliceBoundDrop | SliceStepMutate | AugAssignSwap | AwaitDrop => Ease::Medium,
+        | SliceBoundDrop | SliceStepMutate | AugAssignSwap | AwaitDrop | Custom(_) => Ease::Medium,
         BreakContinueSwap | RemoveDecorator | ExceptionClassSwap | BareExcept
         | ZeroIterationForLoop | OneIterationForLoop | AsyncForToSync | AsyncWithToSync
         | RaiseFromDrop | NumericTypeSwap | OptionalTypeDrop | ContainerTypeSwap => Ease::Low,

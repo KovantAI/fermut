@@ -139,17 +139,39 @@ Setting both keys in the config is an error.
 A `--diff-only` or `--since` run also lists what the diff adds that can
 raise the score without a test: `# fermut: ignore` markers, entries in
 `.fermut/ledger.toml`, and changes to `ops`, `skip_ops`, `operators`,
-`exclude`, `ignore_patterns`, `fail_under` or `sample` (also inside
-`[[overrides]]`) in `fermut.toml` or `[tool.fermut]`. The list goes to
+`include`, `exclude`, `ignore_patterns`, `custom_ops`, `fail_under` or `sample`
+(also inside `[[overrides]]`) in `fermut.toml` or `[tool.fermut]`. The list goes to
 stderr, to `suppressions` in the JSON report and to a *Suppressions*
 section in the Markdown report, so `fermut pr-comment` shows it to the
 reviewer whoever made the change. That section also counts the mutants the
 ledger excludes. Files not yet committed or staged are not checked.
 
+## `--include`
+
+Mutate only the files matching a glob, to start with one part of a codebase
+or keep a run to the code that matters. Needs a fermut release newer than
+0.11.0.
+
+```sh
+fermut run src/ --include 'src/api/**' --include 'src/billing.py'
+```
+
+Config:
+
+```toml
+include = ["src/api/**", "src/billing.py"]
+```
+
+Globs are relative to a source root or to the project root, and a directory
+covers everything below it. `exclude` then removes files from what `include`
+keeps. The config list also limits files named on the command line:
+`fermut run src/db.py` mutates nothing here. CLI `--include` replaces the
+config list. fermut warns when `include` leaves no mutants.
+
 ## `--exclude`
 
 Prune files from mutation collection entirely. Patterns are globs
-matched against paths relative to `source_root` (not project root).
+matched against paths relative to a source root or to the project root.
 Excluded files never reach the filter chain, so this is cheaper
 than skipping mutants downstream.
 
@@ -215,6 +237,30 @@ fermut run src/ --sample 0.25 --sample-seed 0
 Deterministic per `--sample-seed`. The `local` profile uses
 `sample = 0.25, sample_seed = 0`.
 
+### Reading a sampled score
+
+A sampled score is an estimate, so fermut prints a 95% confidence interval and
+the sample size (the mutants that got a verdict) next to it:
+
+```text
+score: 60.7% (95% CI 50.0–70.5%, n=84)
+```
+
+Testing every mutant would most likely give a score inside that range. Two
+sampled scores whose ranges overlap a lot may not differ at all: raise the
+ratio before reading anything into the gap. The range narrows with the square
+root of the sample size, so halving it takes about four times the mutants.
+
+It is a [Wilson interval](https://en.wikipedia.org/wiki/Binomial_proportion_confidence_interval#Wilson_score_interval),
+which stays usable for small samples and scores near 0% or 100%. It covers
+sampling error only, not flaky tests or equivalent mutants, and is a little too
+wide when the ratio is high. `--fail-under` compares the score itself, not the
+range.
+
+There is no interval when `--max-time` stopped the run early or `fermut merge`
+pooled several projects: the tested mutants are then not a uniform sample. In
+JSON it is [`summary.score_interval`](../reference/json.md).
+
 ## `--ruff-filter`
 
 Skip mutants that introduce new ruff lints. Off by default.
@@ -273,6 +319,8 @@ above comes from. Cache key is
 - AST hash invalidates on any structural source change.
 - ty version invalidates on `ty` binary upgrade.
 - Schema bumps drop the cache entirely.
+- With [`FERMUT_CACHE_KEY`](../reference/environment-variables.md) set, a file
+  that is unsigned or was changed by hand is ignored.
 
 No flag — the cache is always on. Delete `.fermut/ty-cache.json` to
 force a cold rerun.

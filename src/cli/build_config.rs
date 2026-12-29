@@ -5,7 +5,7 @@
 //! overrides the file's `ops` but leaves the file's `skip_ops` intact, and
 //! vice versa.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
@@ -17,7 +17,9 @@ use crate::config::{
     OperatorProfile, RunnerKind, SidecarConfig,
 };
 use crate::filter;
+use crate::mutator::custom::CustomOps;
 use crate::mutator::Operator;
+use crate::runner::python;
 use crate::util::absolutize;
 
 use super::merge::parse_shard_spec;
@@ -53,10 +55,10 @@ fn resolve_smart_order(cli_no: bool, cli_yes: bool, file: Option<bool>) -> bool 
     }
 }
 
-/// Merge the parsed `run` CLI args (`cli_path` positional + the flattened
+/// Merge the parsed `run` CLI args (`PATH` positionals + the flattened
 /// [`RunConfigArgs`]) with the loaded config file into a runtime `Config`.
 ///
-/// `cli_path` is `None` only when no path was given; then the config's
+/// `cli_paths` is empty only when no path was given; then the config's
 /// `source_root` applies. Any explicit path — `.` included — is the mutation
 /// root, so `exclude` globs written relative to the project root match.
 #[expect(
@@ -64,10 +66,10 @@ fn resolve_smart_order(cli_no: bool, cli_yes: bool, file: Option<bool>) -> bool 
     reason = "predates the limit; split it when next changing it"
 )]
 pub(crate) fn build_config(
-    cli_path: impl Into<Option<PathBuf>>,
+    cli_paths: impl IntoIterator<Item = PathBuf>,
     args: RunConfigArgs,
 ) -> Result<Config> {
-    let cli_path: Option<PathBuf> = cli_path.into();
+    let cli_paths: Vec<PathBuf> = cli_paths.into_iter().map(|p| absolutize(&p)).collect();
     let RunConfigArgs {
         tests: cli_tests,
         jobs: cli_jobs,
@@ -118,7 +120,9 @@ pub(crate) fn build_config(
         warn!("`--record-kill-sets` is experimental: its output format may change");
     }
 
-    let loaded = LoadedConfig::load(cli_path.as_deref().unwrap_or(Path::new(".")))?;
+    let loaded = LoadedConfig::load(
+        &crate::util::root::common_ancestor(&cli_paths).unwrap_or_else(|| PathBuf::from(".")),
+    )?;
     let file = &loaded.file;
 
     if loaded.source != ConfigSource::None {
@@ -129,18 +133,32 @@ pub(crate) fn build_config(
         );
     }
 
-    let source_root = cli_path.unwrap_or_else(|| {
-        file.source_root
-            .clone()
-            .map(|p| loaded.resolve_path(p))
-            .unwrap_or_else(|| PathBuf::from("."))
-    });
+    let configured_roots = loaded.source_roots();
+    let given = [
+        cli_paths,
+        configured_roots.clone(),
+        vec![PathBuf::from(".")],
+    ]
+    .into_iter()
+    .find(|paths| !paths.is_empty())
+    .unwrap_or_default();
     // Mirror::build → find_project_root walks parents looking for a
     // project marker (`util::is_project_root`). With a relative `source_root` or `tests`
     // the walk's empty PathBuf can match a sibling marker in cwd and yield
     // an empty project_root, breaking the mirror copy. Absolutize both so
     // the walk always anchors on a real directory.
-    let source_root = absolutize(&source_root);
+    let (source_root, source_roots) = crate::util::root::resolve_source_roots(given)?;
+    // Workers copy the project; without one that would be whatever directory
+    // two unrelated paths happen to share, up to `/`.
+    anyhow::ensure!(
+        source_roots.is_empty()
+            || loaded.source != ConfigSource::None
+            || crate::util::project_root(&source_root).is_some()
+            || std::env::current_dir().is_ok_and(|cwd| source_root.starts_with(cwd)),
+        "the source roots have no project in common (nearest shared directory: {}); \
+         run fermut once per project",
+        source_root.display()
+    );
     // `.fermut/` sidecars (cache + history) share one anchor — the project
     // root (`crate::util::root::resolve_root`: nearest project marker, else an
     // existing `.fermut/`, else the target dir; a file target resolves to its
@@ -149,9 +167,12 @@ pub(crate) fn build_config(
     // (and the `actions/cache` CI key) actually points at where the cache
     // lands instead of `src/.fermut/`.
     let artifact_root = crate::util::root::resolve_root(&source_root);
-    let tests = cli_tests
-        .or_else(|| file.tests.clone().map(|p| loaded.resolve_path(p)))
-        .map(|p| absolutize(&p));
+    let tests = if cli_tests.is_empty() {
+        loaded.tests()
+    } else {
+        cli_tests
+    };
+    let tests = crate::util::root::resolve_tests(&tests, &source_root)?;
 
     let jobs = cli_jobs.or(file.jobs);
 
@@ -177,8 +198,10 @@ pub(crate) fn build_config(
         .or(file.operators)
         .unwrap_or_default();
 
-    let ops_allow = merge_op_list(f.ops, &file.ops)?;
-    let ops_deny = merge_op_list(f.skip_ops, &file.skip_ops)?.unwrap_or_default();
+    let custom_ops = file.custom_ops.clone().unwrap_or_default();
+    CustomOps::validate(&custom_ops)?;
+    let ops_allow = merge_op_list(f.ops, &file.ops, &custom_ops)?;
+    let ops_deny = merge_op_list(f.skip_ops, &file.skip_ops, &custom_ops)?.unwrap_or_default();
 
     let (diff_base, since) = if f.no_diff_only {
         (None, None)
@@ -221,7 +244,7 @@ pub(crate) fn build_config(
         },
         &loaded,
         &source_root,
-        tests.as_deref(),
+        &tests,
     )?;
 
     let hypothesis_seed = cli_hypothesis_seed.or(file.hypothesis_seed);
@@ -295,16 +318,35 @@ pub(crate) fn build_config(
     for pat in &exclude {
         globset::Glob::new(pat).with_context(|| format!("invalid exclude glob: {pat:?}"))?;
     }
-    let configured_root = file.source_root.clone().map(|p| loaded.resolve_path(p));
     let anchors: Vec<&Path> = std::iter::once(loaded.base_dir.as_path())
-        .chain(configured_root.as_deref())
+        .chain(configured_roots.iter().map(PathBuf::as_path))
+        // A `--config` file can live outside the project root (`ci/pr.toml`);
+        // globs written from the root must match there too.
+        .chain(crate::config::explicit_config().map(|_| artifact_root.as_path()))
         .collect();
-    let exclude = rebase_excludes(exclude, &source_root, &anchors);
+    // Several `PATH`s: globs relative to any of them work, as with one.
+    let exclude_anchors: Vec<&Path> = anchors
+        .iter()
+        .copied()
+        .chain(source_roots.iter().map(PathBuf::as_path))
+        .collect();
+    let exclude = rebase_excludes(exclude, &source_root, &exclude_anchors);
+    // CLI `--include` replaces the file's list. Only it is also relative to a
+    // `PATH`: config globs must select the same files whatever `PATH` is run.
+    let include = if f.include.is_empty() {
+        resolve_include(file.include.clone().unwrap_or_default(), &anchors)?
+    } else {
+        let mut anchors = exclude_anchors;
+        // One `PATH`: it is `source_root`, and `source_roots` is empty.
+        anchors.push(&source_root);
+        resolve_include(f.include, &anchors)?
+    };
     let overrides = resolve_overrides(
         file.overrides.as_deref().unwrap_or_default(),
         &anchors,
         cli_sets,
         (operator_profile, &ops_allow, &ops_deny),
+        &custom_ops,
     )?;
     let ignore_patterns = file.ignore_patterns.clone().unwrap_or_default();
     for pat in &ignore_patterns {
@@ -338,9 +380,25 @@ pub(crate) fn build_config(
         &loaded,
         &source_root,
     )?;
+    anyhow::ensure!(
+        tests.len() < 2 || exec.runner != RunnerKind::Unittest,
+        "the unittest runner takes one `tests` path (`unittest discover -s`), got {}; \
+         point it at a directory above them, or use `runner = \"pytest\"`",
+        tests.len()
+    );
+
+    let custom_ops = (!custom_ops.is_empty()).then(|| CustomOps {
+        targets: custom_ops,
+        python: python::absolute_program(&python::runner_interpreter(
+            exec.runner,
+            exec.python.as_deref(),
+        )),
+        cwd: artifact_root,
+    });
 
     Ok(Config {
         source_root,
+        source_roots,
         tests,
         jobs,
         exec,
@@ -376,8 +434,10 @@ pub(crate) fn build_config(
         equiv_detect,
         fail_under,
         stryker_thresholds: file.stryker_thresholds.unwrap_or_default().validated()?,
+        include,
         exclude,
         ignore_patterns,
+        custom_ops,
         record_kill_sets: cli_record_kill_sets.map(|p| absolutize(&p)),
         gradual,
         only_dominators,
@@ -701,6 +761,29 @@ fn parse_isolation_env(s: String) -> Option<IsolationMode> {
     }
 }
 
+fn canonical_roots(anchors: &[&Path]) -> Vec<PathBuf> {
+    let mut roots: Vec<PathBuf> = anchors
+        .iter()
+        .map(|a| a.canonicalize().unwrap_or_else(|_| a.to_path_buf()))
+        .collect();
+    roots.dedup();
+    roots
+}
+
+fn resolve_include(paths: Vec<String>, anchors: &[&Path]) -> Result<crate::config::IncludePaths> {
+    let mut b = globset::GlobSetBuilder::new();
+    for p in &paths {
+        // `src/api/` means the directory; no path ends in a slash.
+        let glob = p.trim_end_matches('/');
+        b.add(globset::Glob::new(glob).with_context(|| format!("invalid include glob: {p:?}"))?);
+    }
+    Ok(crate::config::IncludePaths {
+        roots: canonical_roots(anchors),
+        globs: b.build().context("compiling include globs")?,
+        paths,
+    })
+}
+
 /// Resolve `[[overrides]]`: validate globs and fill each entry's unset keys
 /// (and keys a CLI flag set, `cli_sets` = operators/ops/skip_ops) from the
 /// global values, so the first match decides alone.
@@ -713,15 +796,12 @@ fn resolve_overrides(
         &Option<HashSet<Operator>>,
         &HashSet<Operator>,
     ),
+    custom_ops: &BTreeMap<String, String>,
 ) -> Result<crate::config::PathOverrides> {
     let mut out = crate::config::PathOverrides {
-        roots: anchors
-            .iter()
-            .map(|a| a.canonicalize().unwrap_or_else(|_| a.to_path_buf()))
-            .collect(),
+        roots: canonical_roots(anchors),
         entries: Vec::new(),
     };
-    out.roots.dedup();
     for (i, o) in entries.iter().enumerate() {
         anyhow::ensure!(
             !o.paths.is_empty(),
@@ -738,11 +818,13 @@ fn resolve_overrides(
             globs: b.build().context("compiling overrides globs")?,
             operator_profile: o.operators.filter(|_| !cli_profile).unwrap_or(global.0),
             ops_allow: match &o.ops {
-                Some(_) if !cli_ops => merge_op_list(None, &o.ops)?,
+                Some(_) if !cli_ops => merge_op_list(None, &o.ops, custom_ops)?,
                 _ => global.1.clone(),
             },
             ops_deny: match &o.skip_ops {
-                Some(_) if !cli_skip => merge_op_list(None, &o.skip_ops)?.unwrap_or_default(),
+                Some(_) if !cli_skip => {
+                    merge_op_list(None, &o.skip_ops, custom_ops)?.unwrap_or_default()
+                }
                 _ => global.2.clone(),
             },
         });
@@ -755,24 +837,32 @@ fn resolve_overrides(
 /// Under `value_delimiter = ','`, clap turns `--ops ""` into `vec![""]`, not
 /// `vec![]`. Filter blanks before the empty-check so `--ops ""` clears the
 /// list (intended escape hatch) instead of erroring on an unknown operator.
+///
+/// A `custom:` name must be in `custom_ops`, so a typo is an error too.
 fn merge_op_list(
     cli: Option<Vec<String>>,
     file: &Option<Vec<String>>,
+    custom_ops: &BTreeMap<String, String>,
 ) -> Result<Option<HashSet<Operator>>> {
-    if let Some(list) = cli {
-        let cleaned: Vec<String> = list.into_iter().filter(|s| !s.trim().is_empty()).collect();
-        if cleaned.is_empty() {
-            return Ok(None);
-        }
-        return Ok(Some(filter::parse_op_names(&cleaned)?));
+    let list: Vec<String> = match (cli, file) {
+        (Some(list), _) => list.into_iter().filter(|s| !s.trim().is_empty()).collect(),
+        (None, Some(list)) => list.clone(),
+        (None, None) => return Ok(None),
+    };
+    if list.is_empty() {
+        return Ok(None);
     }
-    if let Some(list) = file {
-        if list.is_empty() {
-            return Ok(None);
+    let ops = filter::parse_op_names(&list)?;
+    for op in &ops {
+        if let Operator::Custom(op) = op {
+            anyhow::ensure!(
+                custom_ops.contains_key(op.bare()),
+                "unknown operator: custom:{0} (`{0}` isn't in the config's `custom_ops`)",
+                op.bare()
+            );
         }
-        return Ok(Some(filter::parse_op_names(list)?));
     }
-    Ok(None)
+    Ok(Some(ops))
 }
 
 #[cfg(test)]

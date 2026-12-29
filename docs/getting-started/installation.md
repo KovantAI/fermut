@@ -176,46 +176,9 @@ To install the source-built binary on `PATH`:
 cargo install --path .
 ```
 
-### Pre-commit hooks (optional)
-
-```sh
-pipx install pre-commit          # or: brew install pre-commit
-pre-commit install               # installs the git hook
-pre-commit run --all-files       # runs fmt, clippy, check on the whole tree
-```
-
-The hook config (`.pre-commit-config.yaml`) runs:
-
-| Hook                          | What                                                                                              |
-|-------------------------------|---------------------------------------------------------------------------------------------------|
-| `cargo fmt --check`           | rejects unformatted Rust                                                                          |
-| `cargo clippy -D warnings`    | rejects lints / warnings                                                                          |
-| `cargo check --all-targets`   | rejects build breaks across lib/bin/tests                                                          |
-| generic hooks                 | trailing whitespace, EOF newline, line endings, YAML/TOML parse, large files, merge conflict markers |
-
-Tests are intentionally **not** in pre-commit — they run in CI / pre-push.
-
-## MSRV (Minimum Supported Rust Version)
-
-fermut declares `rust-version = "1.83"` in `Cargo.toml`. Builds on earlier
-toolchains fail with a clear cargo message. CI runs a dedicated `msrv` job
-on every PR (`cargo check --locked` on 1.83) to catch accidental use of
-post-MSRV features.
-
-**`Cargo.lock` is committed** — it pins exact dependency versions for
-reproducible builds and is what the MSRV job uses (`--locked`). Do not
-delete it. `cargo update` produces lockfile churn that should land in its
-own PR.
-
-### MSRV bump policy
-
-- Bump only when a required dependency forces it (typically a `ruff_*` tag
-  upgrade or a hard-pinned `clap` / `toml` major).
-- Bump in a dedicated PR, never alongside feature work.
-- Bump `Cargo.toml::package.rust-version` **and** the `toolchain:` line in
-  `.github/workflows/ci.yml::msrv` together — they're the source of truth
-  for the contract.
-- Mention the bump in `CHANGELOG.md` as a breaking change.
+The oldest supported Rust version is in the [MSRV policy](../reference/policies/msrv.md).
+To work on fermut itself, including the pre-commit hooks, see
+[CONTRIBUTING.md](https://github.com/KovantAI/fermut/blob/main/CONTRIBUTING.md).
 
 ## Verify the install
 

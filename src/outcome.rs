@@ -205,6 +205,16 @@ impl MutantOutcome {
         }
         self
     }
+    /// How long the run behind this verdict took, when measured.
+    pub fn timing(&self) -> Option<Timing> {
+        match self {
+            Self::Killed { timing, .. }
+            | Self::Survived { timing, .. }
+            | Self::TimedOut { timing, .. }
+            | Self::Error { timing, .. } => *timing,
+            Self::Skipped { .. } | Self::Equivalent { .. } => None,
+        }
+    }
     pub fn skipped(m: impl Into<Arc<Mutant>>, filter: impl Into<String>) -> Self {
         Self::Skipped {
             mutant: m.into(),
@@ -370,6 +380,27 @@ impl Counts {
         Some(100.0 * (detected as f64) / (scored as f64))
     }
 
+    /// 95% Wilson score interval around [`mutation_score_opt`](Self::mutation_score_opt),
+    /// treating the scored mutants as a random sample. `None` when nothing was
+    /// scored. Leaves out the finite-population correction, so it is a little
+    /// wide when the sample is a large share of the mutants.
+    pub fn wilson_interval(&self) -> Option<ScoreInterval> {
+        const Z: f64 = 1.959_964;
+        if self.scored() == 0 {
+            return None;
+        }
+        let n = self.scored() as f64;
+        let p = (self.killed + self.timed_out) as f64 / n;
+        let z2n = Z * Z / n;
+        let center = p + z2n / 2.0;
+        let half = Z * (p * (1.0 - p) / n + z2n / (4.0 * n)).sqrt();
+        let pct = |x: f64| (100.0 * x / (1.0 + z2n)).clamp(0.0, 100.0);
+        Some(ScoreInterval {
+            low: pct(center - half),
+            high: pct(center + half),
+        })
+    }
+
     /// Score over observed verdicts only (inferred kills dropped from both
     /// sides). `None` when nothing was inferred, or nothing was observed.
     pub fn observed_score_opt(&self) -> Option<f64> {
@@ -402,6 +433,17 @@ impl Counts {
             None => "N/A".to_string(),
         }
     }
+}
+
+/// 95% confidence interval (Wilson) for a score measured on a sample of the
+/// mutants.
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ScoreInterval {
+    /// Lower bound, in percent, one decimal.
+    pub low: f64,
+    /// Upper bound, in percent, one decimal.
+    pub high: f64,
 }
 
 /// One project's slice of an aggregated (`fermut merge DIR=REPORT`) report.
@@ -621,6 +663,28 @@ mod tests {
             MutantOutcome::survived(make_mutant()),
         ]);
         assert!((r.counts().mutation_score() - 50.0).abs() < 0.001);
+    }
+
+    #[test]
+    fn wilson_interval_matches_known_values() {
+        let want = |low: &str, high: &str| Some((low.to_string(), high.to_string()));
+        let at = |killed, timed_out, survived| {
+            Counts {
+                killed,
+                timed_out,
+                survived,
+                ..Counts::default()
+            }
+            .wilson_interval()
+            .map(|i| (format!("{:.1}", i.low), format!("{:.1}", i.high)))
+        };
+        assert_eq!(at(0, 0, 0), None);
+        // Timeouts count as detected.
+        assert_eq!(at(4, 1, 5), want("23.7", "76.3"));
+        assert_eq!(at(50, 0, 50), want("40.4", "59.6"));
+        // Never collapses to a point, nor leaves 0..=100, at the edges.
+        assert_eq!(at(10, 0, 0), want("72.2", "100.0"));
+        assert_eq!(at(0, 0, 10), want("0.0", "27.8"));
     }
 
     #[test]

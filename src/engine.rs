@@ -24,7 +24,7 @@ use crate::equiv::EquivPipeline;
 use crate::filter::select::TIME_BUDGET_FILTER;
 use crate::filter::{self, Filter};
 use crate::history::{compute_scope_prefix, HistoryEntry};
-use crate::mutator::{self, Mutant};
+use crate::mutator::Mutant;
 use crate::report::{MutantOutcome, Report};
 use crate::runner::{self, Runner};
 use crate::sync::lock_recover;
@@ -108,7 +108,11 @@ pub fn run_cancellable(
     // Before any test runs: an edit made during the run must count as one.
     let test_hashes = cfg.record_kill_sets.as_ref().map(|_| {
         let root = crate::util::root::resolve_root(&cfg.source_root);
-        crate::util::fingerprint_tree(&cfg.tests_path(), &root)
+        let trees = cfg.tests_paths();
+        trees
+            .iter()
+            .flat_map(|t| crate::util::fingerprint_tree(t, &root))
+            .collect()
     });
     info!(path = %cfg.source_root.display(), "collecting mutations");
     // Wrap each mutant in an `Arc` once, here, so the per-mutant testing loop
@@ -116,12 +120,12 @@ pub fn run_cancellable(
     // deep-copying the four heap fields on every outcome construction, cache
     // insert, and cache-hit lookup. Nothing mutates a `Mutant` after collection
     // — only the Vec is reordered — so the shared `Arc` needs no interior mut.
-    let mut mutants: Vec<Arc<Mutant>> =
-        mutator::collect_from_tree(&cfg.source_root, &cfg.exclude, &cfg.ignore_patterns)
-            .with_context(|| format!("collecting mutations under {}", cfg.source_root.display()))?
-            .into_iter()
-            .map(Arc::new)
-            .collect();
+    let mut mutants: Vec<Arc<Mutant>> = cfg
+        .collect_mutants()
+        .with_context(|| format!("collecting mutations under {}", cfg.source_root.display()))?
+        .into_iter()
+        .map(Arc::new)
+        .collect();
     info!(count = mutants.len(), "mutations generated");
     retain_requested_ops(&mut mutants, cfg);
 
@@ -402,7 +406,7 @@ fn prepare(cfg: &Config, mutants: &[Arc<Mutant>]) -> Result<RunState> {
     ) {
         files.cov = Some(CovIdentity::build(
             ctx,
-            &cfg.tests_path(),
+            &cfg.tests_paths(),
             files.hashes.keys().map(PathBuf::as_path),
         ));
     }
@@ -429,7 +433,7 @@ fn prepare(cfg: &Config, mutants: &[Arc<Mutant>]) -> Result<RunState> {
     let mut filters = chain(cfg)?;
     let scope_prefix = compute_scope_prefix(cfg);
     // Walked and hashed once; each mutant's test fingerprint folds from it.
-    let test_tree = TestTree::walk(&cfg.tests_path());
+    let test_tree = TestTree::walk(&cfg.tests_paths());
     let cache = if cfg.sidecars.cache {
         let mut c = Cache::load(&cfg.sidecars.cache_path);
         c.relativize_keys(&files.root);
@@ -605,17 +609,24 @@ fn selection_baseline_ids(cfg: &Config, to_run: &[Arc<Mutant>]) -> Option<Vec<St
 fn prepare_candidates(filters: &[Box<dyn Filter>], mutants: &[Arc<Mutant>]) -> Vec<Arc<Mutant>> {
     mutants
         .iter()
-        .filter(|m| {
-            filters.iter().all(|f| {
-                if f.costly() {
-                    f.cached_verdict(m) != Some(false)
-                } else {
-                    f.admits(m).unwrap_or(true)
-                }
-            })
-        })
+        .filter(|m| known_rejector(filters, m).is_none())
         .cloned()
         .collect()
+}
+
+/// The filter that skips `m`, as far as [`prepare_candidates`] can tell.
+fn known_rejector<'a>(filters: &'a [Box<dyn Filter>], m: &Mutant) -> Option<&'a str> {
+    let rejects = |f: &dyn Filter| {
+        if f.costly() {
+            f.cached_verdict(m) == Some(false)
+        } else {
+            !f.admits(m).unwrap_or(true)
+        }
+    };
+    filters
+        .iter()
+        .find(|f| rejects(f.as_ref()))
+        .map(|f| f.name())
 }
 
 /// Every mutant generated this run, in the forms a `--mutant` selector may

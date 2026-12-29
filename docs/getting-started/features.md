@@ -15,6 +15,13 @@ guide or reference page.
 - **Inline ignore markers.** `# fermut: ignore[op-name]` on a line
   drops one or all operators from that line. Useful for
   known-equivalent mutants.
+- **Mutant ledger.** `fermut ledger add` marks a mutant equivalent or
+  accepted in `.fermut/ledger.toml`, without touching the source. See
+  **[`fermut ledger`](../reference/cli/ledger.md)**.
+- **Per-path overrides.** Different operators for legacy or generated code. See
+  **[Configuration](../reference/configuration.md#per-path-overrides)**.
+- **Dominator score.** `fermut subsume` finds the few mutants whose kills imply
+  the rest. See **[`fermut subsume`](../reference/cli/subsume.md)**.
 - **Docstring auto-skip.** Docstrings and other bare string
   statements (e.g. attribute docstrings) are never mutated.
 
@@ -51,6 +58,11 @@ guide or reference page.
 
 ## CI integration
 
+- **GitHub Action.** PR gate, sharded sweep, merge and trend as four packaged
+  actions. See **[GitHub Action](../guides/github-action.md)**; for other
+  systems, **[GitLab CI and Jenkins](../guides/ci-gitlab-jenkins.md)**.
+- **`pytest --fermut`.** Runs fermut after a green pytest session. See
+  **[pytest plugin](../guides/pytest-plugin.md)**.
 - **`--diff-only`.** Restrict to lines changed vs. a base ref. Right
   default for PR-time gates.
 - **`--coverage`.** Per-mutant test selection from coverage.py's native
@@ -83,6 +95,12 @@ guide or reference page.
 
 ## Observability
 
+- **`fermut baseline`.** Line coverage next to the mutation score, a grade and
+  the worst files. See **[`fermut baseline`](../reference/cli/baseline.md)**.
+- **`fermut dashboard`.** One HTML file with the score trend and current
+  survivors. See **[`fermut dashboard`](../reference/cli/dashboard.md)**.
+- **`fermut badge`.** A Shields badge for the score. See
+  **[`fermut badge`](../reference/cli/badge.md)**.
 - **Run history.** Every run appends a line to
   `.fermut/history.jsonl`. See **[Trends](../guides/trends.md)**.
 - **`fermut trend`.** Sparkline + delta table of mutation score over

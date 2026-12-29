@@ -1,9 +1,11 @@
 //! Config-file discovery and parse.
 //!
 //! Walks the source path's ancestors looking for `fermut.toml` (preferred)
-//! or `pyproject.toml` containing `[tool.fermut]`.
+//! or `pyproject.toml` containing `[tool.fermut]`. `--config` names the file
+//! instead.
 
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 use anyhow::{Context, Result};
 use tracing::info;
@@ -15,11 +17,33 @@ use super::file::{FileConfig, PyprojectRoot};
 ///
 /// Threat model: running `fermut` inside a freshly cloned, untrusted repo
 /// loads whatever `fermut.toml` the author committed at the project root
-/// (or any ancestor). The config can't execute code directly, but it can
+/// (or any ancestor). The config can name Python to import (`custom_ops`) and
 /// redirect `tests_path`, `pytest_args`, `cache_path`, etc. Users who
 /// audit before running can flip `FERMUT_NO_CONFIG=1` to opt out of the
 /// implicit discovery and rely on explicit CLI flags only.
 const NO_CONFIG_ENV: &str = "FERMUT_NO_CONFIG";
+
+/// The `--config` file, absolute. Process-wide, like [`NO_CONFIG_ENV`]: every
+/// command that reads a config goes through [`LoadedConfig::load`].
+static EXPLICIT: OnceLock<PathBuf> = OnceLock::new();
+
+/// Use `path` (`--config`) wherever a config is loaded, instead of searching.
+///
+/// # Errors
+/// When the file is missing or isn't a valid fermut config, so a typo stops
+/// every command, also those that treat an unreadable config as none.
+pub(crate) fn use_config_file(path: &Path) -> Result<()> {
+    let loaded = LoadedConfig::from_file(path)?;
+    if let Some(name) = path.file_name() {
+        let _ = EXPLICIT.set(loaded.base_dir.join(name));
+    }
+    Ok(())
+}
+
+/// The `--config` file, when one was given.
+pub(crate) fn explicit_config() -> Option<&'static Path> {
+    EXPLICIT.get().map(PathBuf::as_path)
+}
 
 fn no_config_requested() -> bool {
     matches!(
@@ -48,10 +72,66 @@ pub enum ConfigSource {
 }
 
 impl LoadedConfig {
-    /// Walk `start` and its ancestors looking for `fermut.toml`, then any
-    /// `pyproject.toml` containing `[tool.fermut]`. Returns an empty config
-    /// anchored at `start` if neither is found.
+    /// The configured `source_root` paths, resolved. Empty when unset.
+    pub fn source_roots(&self) -> Vec<PathBuf> {
+        self.resolve_paths(&self.file.source_root)
+    }
+
+    /// The configured `tests` paths, resolved. Empty when unset.
+    pub fn tests(&self) -> Vec<PathBuf> {
+        self.resolve_paths(&self.file.tests)
+    }
+
+    fn resolve_paths(&self, paths: &[PathBuf]) -> Vec<PathBuf> {
+        paths.iter().map(|p| self.resolve_path(p.clone())).collect()
+    }
+
+    /// The config in `path`: `[tool.fermut]` in a `pyproject.toml`, else a file
+    /// with `fermut.toml`'s keys, whatever its name.
+    fn from_file(path: &Path) -> Result<Self> {
+        let dir = match path.parent() {
+            Some(p) if !p.as_os_str().is_empty() => p,
+            _ => Path::new("."),
+        };
+        // A bare or relative name: base_dir must be absolute, like `load`'s.
+        let base_dir = dir
+            .canonicalize()
+            .with_context(|| format!("reading {}", path.display()))?;
+        Self::read(path, &base_dir)?
+            .with_context(|| format!("{} has no [tool.fermut] table", path.display()))
+    }
+
+    /// Parse `path`, rooted at `base_dir`. `None` for a `pyproject.toml`
+    /// without `[tool.fermut]`.
+    fn read(path: &Path, base_dir: &Path) -> Result<Option<Self>> {
+        let raw =
+            std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
+        let parsing = || format!("parsing {}", path.display());
+        let (file, source) = if path.file_name().is_some_and(|n| n == "pyproject.toml") {
+            let root: PyprojectRoot = toml::from_str(&raw).with_context(parsing)?;
+            (root.tool.fermut, ConfigSource::Pyproject)
+        } else {
+            let file: FileConfig = toml::from_str(&raw).with_context(parsing)?;
+            (Some(file), ConfigSource::FermutToml)
+        };
+        Ok(file.map(|file| Self {
+            file,
+            base_dir: base_dir.to_path_buf(),
+            source,
+        }))
+    }
+
+    /// The `--config` file when given. Otherwise walk `start` and its
+    /// ancestors looking for `fermut.toml`, then any `pyproject.toml`
+    /// containing `[tool.fermut]`. Returns an empty config anchored at `start`
+    /// if neither is found.
     pub fn load(start: &Path) -> Result<Self> {
+        // Named outright, so it also beats `FERMUT_NO_CONFIG`, which only turns
+        // the search off.
+        if let Some(path) = explicit_config() {
+            info!(path = %path.display(), "config: loaded --config file");
+            return Self::from_file(path);
+        }
         let abs = start.canonicalize().unwrap_or_else(|_| start.to_path_buf());
         if no_config_requested() {
             info!(
@@ -65,39 +145,18 @@ impl LoadedConfig {
             });
         }
         for dir in abs.ancestors() {
-            let fermut_path = dir.join("fermut.toml");
-            if fermut_path.is_file() {
-                let raw = std::fs::read_to_string(&fermut_path)
-                    .with_context(|| format!("reading {}", fermut_path.display()))?;
-                let file: FileConfig = toml::from_str(&raw)
-                    .with_context(|| format!("parsing {}", fermut_path.display()))?;
-                // Log discovered path so users see which config governs
-                // this run. Critical when running in an unfamiliar repo
-                // — the walk-up can pick up a config from an ancestor
-                // directory the user didn't realize controlled fermut.
-                info!(path = %fermut_path.display(), "config: loaded fermut.toml");
-                return Ok(Self {
-                    file,
-                    base_dir: dir.to_path_buf(),
-                    source: ConfigSource::FermutToml,
-                });
-            }
-            let pyproject_path = dir.join("pyproject.toml");
-            if pyproject_path.is_file() {
-                let raw = std::fs::read_to_string(&pyproject_path)
-                    .with_context(|| format!("reading {}", pyproject_path.display()))?;
-                let root: PyprojectRoot = toml::from_str(&raw)
-                    .with_context(|| format!("parsing {}", pyproject_path.display()))?;
-                if let Some(file) = root.tool.fermut {
-                    info!(
-                        path = %pyproject_path.display(),
-                        "config: loaded [tool.fermut] from pyproject.toml"
-                    );
-                    return Ok(Self {
-                        file,
-                        base_dir: dir.to_path_buf(),
-                        source: ConfigSource::Pyproject,
-                    });
+            for name in ["fermut.toml", "pyproject.toml"] {
+                let path = dir.join(name);
+                if !path.is_file() {
+                    continue;
+                }
+                if let Some(loaded) = Self::read(&path, dir)? {
+                    // Log discovered path so users see which config governs
+                    // this run. Critical when running in an unfamiliar repo
+                    // — the walk-up can pick up a config from an ancestor
+                    // directory the user didn't realize controlled fermut.
+                    info!(path = %path.display(), "config: loaded {name}");
+                    return Ok(loaded);
                 }
             }
         }
@@ -109,13 +168,18 @@ impl LoadedConfig {
     }
 
     /// Resolve `p` against the config base dir. Absolute paths are returned
-    /// unchanged.
+    /// unchanged. Leading `..`s are folded into the (canonical) base dir:
+    /// `ci/../src` would never match the canonical `src` globs compare with.
     pub fn resolve_path(&self, p: PathBuf) -> PathBuf {
-        if p.is_absolute() {
-            p
-        } else {
-            self.base_dir.join(p)
+        let (mut base, mut rest) = (self.base_dir.as_path(), p.as_path());
+        while let Ok(below) = rest.strip_prefix("..") {
+            base = base.parent().unwrap_or(base);
+            rest = below;
         }
+        if rest.as_os_str().is_empty() {
+            return base.to_path_buf(); // `join("")` would add a slash
+        }
+        base.join(rest) // an absolute `rest` replaces `base`
     }
 }
 
@@ -128,7 +192,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let loaded = LoadedConfig::load(tmp.path()).unwrap();
         assert!(matches!(loaded.source, ConfigSource::None));
-        assert!(loaded.file.source_root.is_none());
+        assert!(loaded.file.source_root.is_empty());
     }
 
     #[test]
@@ -178,6 +242,28 @@ mod tests {
     }
 
     #[test]
+    fn from_file_reads_any_name_and_needs_a_fermut_table_in_pyproject() {
+        let tmp = tempfile::tempdir().unwrap();
+        let write = |name: &str, body: &str| {
+            let p = tmp.path().join(name);
+            std::fs::write(&p, body).unwrap();
+            p
+        };
+        let loaded = LoadedConfig::from_file(&write("nightly.toml", "jobs = 5\n")).unwrap();
+        assert_eq!(loaded.file.jobs, Some(5));
+        assert_eq!(loaded.base_dir, tmp.path().canonicalize().unwrap());
+
+        let err = |p: PathBuf| match LoadedConfig::from_file(&p) {
+            Ok(_) => panic!("{} should fail", p.display()),
+            Err(e) => format!("{e:#}"),
+        };
+        let bare = write("pyproject.toml", "[project]\nname = \"x\"\n");
+        assert!(err(bare).contains("no [tool.fermut] table"));
+        assert!(err(tmp.path().join("missing.toml")).contains("missing.toml"));
+        assert!(err(write("typo.toml", "jbos = 5\n")).contains("jbos"));
+    }
+
+    #[test]
     fn resolve_path_handles_absolute_and_relative() {
         let tmp = tempfile::tempdir().unwrap();
         let loaded = LoadedConfig {
@@ -187,6 +273,10 @@ mod tests {
         };
         let resolved = loaded.resolve_path(PathBuf::from("src/calculator.py"));
         assert_eq!(resolved, tmp.path().join("src/calculator.py"));
+        let up = tmp.path().parent().unwrap();
+        let resolve = |p: &str| loaded.resolve_path(PathBuf::from(p)).into_os_string();
+        assert_eq!(resolve("../src"), up.join("src"));
+        assert_eq!(resolve(".."), up);
         #[cfg(windows)]
         let abs = PathBuf::from("C:\\tmp\\absolute.py");
         #[cfg(not(windows))]

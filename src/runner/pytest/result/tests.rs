@@ -16,7 +16,7 @@ fn read_reported_maps_result_ids_out_of_the_mirror() {
     let proj = tmp.path().canonicalize().unwrap().join(name);
     std::fs::create_dir_all(proj.join("tests")).unwrap();
     std::fs::write(proj.join("pyproject.toml"), "").unwrap();
-    let mirror = crate::runner::build_mirror(&proj.join("tests"), IsolationMode::Copy).unwrap();
+    let mirror = crate::runner::build_mirror(&[proj.join("tests")], IsolationMode::Copy).unwrap();
     let path = next_result_path(tmp.path());
     let id = |root: &Path| format!("tests/t.py::k[{}/x]", crate::runner::id_path(root));
     let event = |ev: &str, nodeid: &Path| {
@@ -58,7 +58,8 @@ fn result_file_is_removed_on_drop_and_paths_are_unique() {
     let tests = tmp.path().join("tests");
     std::fs::create_dir_all(&tests).unwrap();
     std::fs::write(tmp.path().join("pyproject.toml"), "").unwrap();
-    let mirror = crate::runner::build_mirror(&tests, IsolationMode::Copy).unwrap();
+    let mirror =
+        crate::runner::build_mirror(std::slice::from_ref(&tests), IsolationMode::Copy).unwrap();
     let a = next_result_path(tmp.path());
     let b = next_result_path(tmp.path());
     assert_ne!(a, b);

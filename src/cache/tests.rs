@@ -345,7 +345,7 @@ fn hmac_matches_rfc4231_test_case_2() {
     // underlying hash. Either way the integrity story collapses.
     let key = b"Jefe";
     let data = b"what do ya want for nothing?";
-    let got = hex::encode(hmac_sha256(key, data).unwrap());
+    let got = hex::encode(crate::util::signing::hmac_sha256(key, data).unwrap());
     assert_eq!(
         got,
         "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"

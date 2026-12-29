@@ -40,9 +40,10 @@ use crate::report::{MutantOutcome, Report, ReportSinks};
         ])
 ))]
 pub(crate) struct RunArgs {
-    /// Python source root (package or module path).
+    /// Python source roots (package or module paths).
     /// Omitted: the config's `source_root`, else the current directory.
-    pub(crate) path: Option<PathBuf>,
+    #[arg(value_name = "PATH")]
+    pub(crate) paths: Vec<PathBuf>,
 
     #[command(flatten)]
     pub(crate) cfg_args: RunConfigArgs,
@@ -165,7 +166,7 @@ pub(crate) struct RunArgs {
 /// dispatch arm destructures `Cmd::Run` straight into this struct.
 #[derive(Debug)]
 pub struct RunOpts {
-    pub path: Option<PathBuf>,
+    pub paths: Vec<PathBuf>,
     pub cfg_args: RunConfigArgs,
     pub annotate: bool,
     pub watch: bool,
@@ -184,7 +185,7 @@ pub struct RunOpts {
 impl From<RunArgs> for RunOpts {
     fn from(a: RunArgs) -> Self {
         let RunArgs {
-            path,
+            paths,
             cfg_args,
             annotate,
             watch,
@@ -206,7 +207,7 @@ impl From<RunArgs> for RunOpts {
             keep_mirror,
         } = a;
         RunOpts {
-            path,
+            paths,
             cfg_args,
             annotate,
             watch,
@@ -234,12 +235,8 @@ impl From<RunArgs> for RunOpts {
 
 /// A `--watch` pass's config: rebuilt so coverage refreshes after edits, but
 /// testing the same mutants as the first pass.
-fn rebuild(
-    path: &Option<PathBuf>,
-    args: &RunConfigArgs,
-    select: &Option<Selection>,
-) -> Result<Config> {
-    let mut c = build_config(path.clone(), args.clone())?;
+fn rebuild(paths: &[PathBuf], args: &RunConfigArgs, select: &Option<Selection>) -> Result<Config> {
+    let mut c = build_config(paths.to_vec(), args.clone())?;
     c.select.clone_from(select);
     Ok(c)
 }
@@ -250,7 +247,7 @@ fn rebuild(
 )]
 pub fn run(opts: RunOpts) -> Result<()> {
     let RunOpts {
-        path,
+        paths,
         cfg_args,
         annotate,
         watch,
@@ -266,8 +263,8 @@ pub fn run(opts: RunOpts) -> Result<()> {
         keep_mirror,
     } = opts;
     // `--watch` rebuilds the config per pass, so coverage refreshes after edits.
-    let rebuild_args = watch.then(|| (path.clone(), cfg_args.clone()));
-    let mut cfg = build_config(path, cfg_args)?;
+    let rebuild_args = watch.then(|| (paths.clone(), cfg_args.clone()));
+    let mut cfg = build_config(paths, cfg_args)?;
     let want_annotations = annotate || std::env::var("GITHUB_ACTIONS").as_deref() == Ok("true");
     let fmt = format.into();
     let last_report = crate::cli::last_report_path(&cfg.source_root);
@@ -342,9 +339,9 @@ pub fn run(opts: RunOpts) -> Result<()> {
         }
         Ok(())
     };
-    if let Some((path, args)) = rebuild_args {
+    if let Some((paths, args)) = rebuild_args {
         let select = cfg.select.clone();
-        crate::cli::watch::watch_loop(&cfg, || rebuild(&path, &args, &select), on_report)
+        crate::cli::watch::watch_loop(&cfg, || rebuild(&paths, &args, &select), on_report)
     } else {
         let prior_snapshot = if cfg.sidecars.history {
             crate::history::load(&cfg.sidecars.history_path).unwrap_or_default()
@@ -949,9 +946,9 @@ mod tests {
 
     fn run_opts(root: &Path, no_history: bool) -> RunOpts {
         RunOpts {
-            path: Some(root.to_path_buf()),
+            paths: vec![root.to_path_buf()],
             cfg_args: RunConfigArgs {
-                tests: Some(root.join("tests")),
+                tests: vec![root.join("tests")],
                 jobs: Some(1),
                 timeout: Some(30),
                 history_path: Some(root.join("history.jsonl")),
@@ -1070,7 +1067,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         calc_project(tmp.path());
         let args = run_opts(tmp.path(), true).cfg_args;
-        let path = Some(tmp.path().to_path_buf());
+        let path = [tmp.path().to_path_buf()];
         let select = Some(Selection {
             selectors: vec!["calc.py*".into()],
             ..Default::default()

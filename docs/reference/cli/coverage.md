@@ -22,13 +22,13 @@ rebuild. fermut reads the
 | Flag                 | Default                                  | Effect                                                                                          |
 |----------------------|------------------------------------------|-------------------------------------------------------------------------------------------------|
 | `PATH`               | `.`                                      | Where to start project-root discovery (same walk as `run`).                                     |
-| `--source <dir>`     | configured `source_root`, else project root | Measured source root (`--cov=<this>`).                                                       |
-| `--tests <dir>`      | configured `tests`, else `<source>/tests` | Tests location.                                                                                 |
+| `--source <dir>`     | configured `source_root`, else project root | Measured source root (`--cov=<this>`). With [several](../configuration.md#several-source-roots) configured, the directory that holds them all.                                                     |
+| `--tests <dir>`      | configured `tests`, else `<source>/tests` | Tests location. Repeat for [several](../configuration.md#several-tests-paths).                  |
 | `--full`             | off                                      | Re-run the full suite even when an up-to-date `.coverage` exists.                               |
 | `--output <path>`    | `<project>/.coverage`                    | Database output path.                                                                            |
 | `--runner <tool>`    | `coverage_runner`, else `auto`           | What measures coverage. `auto`: rstest when the venv has the `rstest` binary and pytest 9+ (or `runner = "rstest"`), else pytest. rstest runs the full rebuild on its worker pool ([details](../../guides/coverage.md#faster-full-rebuilds-with-rstest)). |
 | `--python <path>`    | auto-discover                            | Interpreter or virtualenv to run pytest with (`<python> -m pytest`) — coverage generation with no `pytest` on PATH. Same discovery as [`fermut run`](run.md#python-interpreter). |
-| `--pytest-arg <arg>` | none                                     | Extra argument forwarded to pytest. Repeatable.                                                 |
+| `--pytest-arg <arg>` | configured `pytest_args`, without `--no-cov` | Extra argument forwarded to pytest. Repeatable; replaces the configured list. Changing `pytest_args` in the config rebuilds the database. |
 | `--subprocess`       | off                                      | Credit lines a test's child Python processes run to that test ([details](../../guides/coverage.md)). Slower runs on suites with many such tests. Kept by later refreshes until a `--full` rebuild without it. |
 
 ## Python 3.14

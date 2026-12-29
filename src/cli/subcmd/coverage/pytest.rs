@@ -8,7 +8,7 @@ use std::process::Command;
 use anyhow::{bail, Context, Result};
 
 use super::shown;
-use crate::coverage::fingerprints::fingerprints_path;
+use crate::coverage::fingerprints::{fingerprints_path, hide_fingerprints};
 use crate::util::rel_to;
 
 /// What one `fermut coverage` call measures, where and with what: shared by
@@ -19,7 +19,7 @@ pub(super) struct Session {
     pub(super) base_dir: PathBuf,
     /// The source tree to measure.
     pub(super) source: PathBuf,
-    pub(super) tests: PathBuf,
+    pub(super) tests: Vec<PathBuf>,
     pub(super) db_path: PathBuf,
     /// `None`: whatever is on PATH.
     pub(super) python: Option<PathBuf>,
@@ -61,7 +61,7 @@ impl Session {
         cmd.args(&self.extra);
         cmd.args(["--collect-only", "--no-cov", "-p", "no:cacheprovider"]);
         self.serial(&mut cmd);
-        cmd.arg(self.relative(&self.tests));
+        cmd.args(self.tests.iter().map(|t| self.relative(t)));
         // Can't spawn is no worse than a failed collection: a refresh with nothing
         // to re-run needs no pytest at all.
         let ok = cmd
@@ -135,8 +135,12 @@ impl Session {
         // server's JSON-RPC stream, both of which run this in-process.
         cmd.stdout(std::process::Stdio::from(std::io::stderr()));
         let fragments_before = fragments(db_path);
+        // Only for an append run: a full one starts with coverage.py erasing the
+        // sidecar, which is what keeps a failed rebuild without a baseline.
+        let hidden = append.then(|| hide_fingerprints(db_path));
         let status = crate::util::retry_etxtbsy(|| cmd.status())
             .with_context(|| format!("spawning {exe} (is {exe} + pytest-cov installed?)"))?;
+        drop(hidden);
         // pytest exits non-zero when tests fail. Coverage data is still written for
         // the tests that ran, so warn rather than abort — the user wants the
         // `.coverage` either way. Returns whether it succeeded so the caller can

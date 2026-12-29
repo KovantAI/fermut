@@ -3,13 +3,13 @@
 Generate mutants, run tests against each, report killed / survived.
 
 ```sh
-fermut run [PATH] [flags...]
+fermut run [PATH]... [flags...]
 ```
 
 | Flag                        | Default                          | Effect                                                              |
 |-----------------------------|----------------------------------|---------------------------------------------------------------------|
-| `PATH`                      | config `source_root`, else `.`   | Python source root.                                                 |
-| `--tests <dir>`             | `<PATH>/tests`                   | Test directory. A file `PATH` looks beside the file; if that `tests/` is missing, the project root's `tests/` is used. |
+| `PATH`                      | config `source_root`, else `.`   | Python source root. Give [several](../configuration.md#several-source-roots) to mutate them in one run. |
+| `--tests <dir>`             | `<PATH>/tests`                   | Test directory. A file `PATH` looks beside the file; if that `tests/` is missing, the project root's `tests/` is used. Repeat for [several](../configuration.md#several-tests-paths). |
 | `--jobs <n>`                | num CPUs                         | Parallel workers (one mutant per worker at a time).                  |
 | `--timeout <s>`             | `30`                             | Per-mutant test timeout.                                            |
 | `--no-ty-filter`            | off                              | Skip the ty pre-filter.                                             |
@@ -43,7 +43,7 @@ fermut run [PATH] [flags...]
 | `--markdown <p>`            | none                             | Also write Markdown summary (for PR comments).                        |
 | `--stryker <p>`             | none                             | Also write a Stryker [`mutation-testing-elements`](https://github.com/stryker-mutator/mutation-testing-elements) JSON report (schema 2) for its viewers. Embeds the full source of each mutated file. Lists only mutants this run considered: `coverage` skips as `NoCoverage`, `ruff`/`ty`/`tce` rejects as `CompileError`, `time-budget` as `Pending`, equivalent as `Ignored`; scoping skips (`shard`, `sample`, `operator`, …) are left out. Score colour bands: `stryker_thresholds` in [configuration](../configuration.md). |
 | `--codequality <p>`         | none                             | Also write a GitLab [Code Quality](https://docs.gitlab.com/ci/testing/code_quality/) JSON report for `artifacts:reports:codequality`: one issue per survived (`major`) or errored (`minor`) mutant, paths relative to the git repository top. The fingerprint hashes the mutant's [`key`](../json.md#mutant), so a survivor inside a `def` or `class` stays the same issue when code above it moves (module-level mutants are keyed by byte offset, so they don't). |
-| `--sarif <p>`               | none                             | Also write a [SARIF](https://sarifweb.azurewebsites.net/) 2.1.0 report for [GitHub code scanning](../../guides/github-action.md#code-scanning) and IDE SARIF viewers: one result per survived (`warning`) or errored (`note`) mutant, one rule per operator. Same paths and fingerprints as `--codequality`. |
+| `--sarif <p>`               | none                             | Also write a [SARIF](https://sarifweb.azurewebsites.net/) 2.1.0 report for [GitHub code scanning](../../guides/github-action.md#code-scanning) and IDE SARIF viewers: one result per survived (`warning`) or errored (`note`) mutant, one rule per operator. Same paths and fingerprints as `--codequality`. Needs a release newer than 0.11.0. |
 | `--trend`                   | off                              | Include a compact trend block at the top of the Markdown report.      |
 | `--experimental`            | off                              | Include experimental operators.                                       |
 | `--mutate-migrations`       | off                              | Mutate Django `migrations/0001_*.py` and Alembic `versions/*.py` too. Skipped by default, shown as `migrations` in the summary. Also `mutate_migrations`. |
@@ -57,6 +57,7 @@ fermut run [PATH] [flags...]
 | `--coverage [path]`         | flag absent: auto-discover `.coverage`; bare `--coverage`: `coverage.json` | Per-mutant test selection from coverage contexts. Accepts a `.coverage` SQLite DB or a `coverage.json` export (format sniffed). Auto-discovery of `.coverage` at the project root happens only when the flag is absent; a bare `--coverage` with no path means `coverage.json`. See [Coverage](#coverage-integration). |
 | `--no-coverage`             | off                              | Override `coverage` from config — disable coverage filtering for this run. Mutually exclusive with `--coverage`. |
 | `--select-tests <FILE>`     | off                              | Only use the tests listed in `FILE`. Mutants that only unselected tests cover are skipped as `selection`. The run isn't recorded in history. Needs coverage. See [Test selection](run-test-selection.md#a-subset-of-the-suite-select-tests). |
+| `--include <GLOB>`          | all files, repeatable            | Mutate only files matching one of these globs (relative to source root or project root). `--exclude` still applies. Example: `--include 'src/api/**'`. When passed at least once, replaces config `include` (no merge). Needs a fermut release newer than 0.11.0. |
 | `--exclude <GLOB>`          | none, repeatable                 | Glob patterns excluding paths from mutation collection (relative to source root or project root). Example: `--exclude 'alembic/**' --exclude 'tests/integration/**'`. When passed at least once, replaces config `exclude` (no merge). |
 | `--no-equiv-detect`         | detector on                      | Skip the equivalent-mutant detector (AST patterns + CPython bytecode). Survivors are not post-processed; equivalents stay counted. |
 | `--cache-scope coverage\|file\|scope` | `coverage`             | Cache-key granularity. `coverage` hashes the code each mutant's covering tests ran (any file) plus all import-time code, so an edit re-runs only the mutants whose tests run it (`file` without coverage). `file` hashes the mutant's whole file. `scope` hashes the enclosing top-level def/class only; it can return stale verdicts when one test indirectly exercises another function. See [Caching](../../concepts/caching.md). |
@@ -71,7 +72,7 @@ fermut run [PATH] [flags...]
 | `--no-schemata`             | schemata on                      | Start a fresh pytest per mutant instead of forking one that already imported and collected the suite. Schemata is on by default with the pytest and rstest runners on Unix. See [Schemata](run-schemata.md). |
 | `--schemata`                | on where supported               | Require schemata: an unsupported runner or platform is an error instead of a silent normal run. Overrides `schemata = false`. |
 | `--max-time <SECS>`         | off (whole catalogue)            | Wall-clock ceiling on the testing phase. Evaluates highest-value mutants first (covered before uncovered); once the deadline passes, mutants that would still have run are recorded as `skipped`/`time-budget` (excluded from the score) — in-flight mutants finish; mutants another shard owns or no test covers keep their `shard`/`coverage` skip. A predictable time ceiling for PR gates. See [Time-boxed runs](#time-boxed-runs-max-time). |
-| `--gradual`                 | off                              | Build a whole-project result over several `--max-time` runs: untested mutants first, one folder at a time, then the oldest cached verdicts again. Refused with `--no-cache`, `--watch`, `--mutant`/`--status`, `--only-dominators` and `--record-kill-sets`. See [Gradual runs](#gradual-runs-gradual). |
+| `--gradual`                 | off                              | Build a whole-project result over several `--max-time` runs: untested mutants first, one folder at a time, then the oldest cached verdicts again. Refused with `--no-cache`, `--watch`, `--mutant`/`--status`, `--only-dominators` and `--record-kill-sets`. See [Gradual runs](#gradual-runs-gradual). Needs a release newer than 0.11.0. |
 | `--timeout-factor <F>`      | `3` (`0` = flat `--timeout`)     | Size each mutant's timeout from the baseline run: `F × baseline wall + 5 s`, capped at an explicit `--timeout`, else at `--baseline-timeout`, so hung mutants stop in seconds. `F` must be at least `2` (or `0`). Needs the baseline; without one, the flat `--timeout` applies. See [Timeout budgets](#timeout-budgets). |
 | `--no-timeout-factor`       | off                              | Use the flat `--timeout` for every mutant. Same as `--timeout-factor 0` / `timeout_factor = 0`. |
 | `--max-memory <SIZE>`       | auto                             | Cap each mutant's memory, e.g. `512M`, `4G`; `0` for off. A mutant past it fails with `MemoryError` and counts as killed. See [Memory cap](#memory-cap). |
@@ -351,6 +352,7 @@ with the `.fermut/` directory kept between runs:
 ```sh
 fermut run src --gradual --max-time 1800 --no-fail
 fermut cache stats src    # the score so far, and how much is pending
+fermut cache report src   # the same as a full report, survivors listed
 ```
 
 - Untested mutants run in path order, so one folder is finished before the

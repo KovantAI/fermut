@@ -16,6 +16,7 @@ fn empty_filter() -> FilterArgs {
         mutate_migrations: false,
         parity: false,
         operators: None,
+        include: Vec::new(),
         exclude: Vec::new(),
     }
 }
@@ -24,7 +25,7 @@ fn empty_filter() -> FilterArgs {
 /// given `filter`. Tests tweak individual fields before calling.
 fn run_args(filter: FilterArgs) -> RunConfigArgs {
     RunConfigArgs {
-        tests: None,
+        tests: Vec::new(),
         jobs: None,
         timeout: None,
         no_ty_filter: false,
@@ -82,7 +83,7 @@ fn call_with_filter(
 ) -> Result<Config> {
     let mut args = run_args(filter);
     args.fail_under = cli_fail_under;
-    build_config(cli_path, args)
+    build_config([cli_path], args)
 }
 
 #[test]
@@ -398,6 +399,7 @@ fn resolve_overrides_takes_each_key_unless_its_cli_flag_is_set() {
             &[],
             cli,
             (OperatorProfile::Minimal, &allow, &deny),
+            &BTreeMap::new(),
         )
         .unwrap()
         .entries
@@ -513,7 +515,7 @@ fn only_dominators_refuses_a_diff_scope_from_config() {
     std::fs::write(tmp.path().join("fermut.toml"), "diff_only = \"main\"\n").unwrap();
     let mut args = run_args(empty_filter());
     args.only_dominators = true;
-    let err = build_config(tmp.path().to_path_buf(), args)
+    let err = build_config([tmp.path().to_path_buf()], args)
         .unwrap_err()
         .to_string();
     assert!(err.contains("--only-dominators"), "{err}");
@@ -526,7 +528,7 @@ fn gradual_refuses_a_cache_turned_off_in_config() {
         std::fs::write(tmp.path().join("fermut.toml"), toml).unwrap();
         let mut args = run_args(empty_filter());
         args.gradual = true;
-        build_config(tmp.path().to_path_buf(), args)
+        build_config([tmp.path().to_path_buf()], args)
     };
     assert!(build("").unwrap().gradual);
     let err = build("cache = false\n").unwrap_err().to_string();
@@ -587,7 +589,7 @@ fn timeout_factor_from_config_and_rejects_below_two() {
     assert_eq!(cfg.exec.timeout_factor, Some(3.0));
     let mut args = run_args(empty_filter());
     args.timeout_factor = Some(1.5);
-    let err = build_config(tmp.path().to_path_buf(), args)
+    let err = build_config([tmp.path().to_path_buf()], args)
         .unwrap_err()
         .to_string();
     assert!(err.contains("at least 2"), "{err}");
@@ -601,7 +603,7 @@ fn timeout_factor_from_config_and_rejects_below_two() {
     );
     let mut args = run_args(empty_filter());
     args.timeout_factor = Some(0.0);
-    let cfg = build_config(tmp.path().to_path_buf(), args).unwrap();
+    let cfg = build_config([tmp.path().to_path_buf()], args).unwrap();
     assert_eq!(cfg.exec.timeout_factor, None);
     std::fs::write(none.path().join("fermut.toml"), "timeout_factor = 0\n").unwrap();
     let cfg = call_with_filter(none.path().to_path_buf(), None, empty_filter()).unwrap();
@@ -609,11 +611,11 @@ fn timeout_factor_from_config_and_rejects_below_two() {
 
     let mut args = run_args(empty_filter());
     args.baseline_secs = Some(1.5);
-    let cfg = build_config(tmp.path().to_path_buf(), args).unwrap();
+    let cfg = build_config([tmp.path().to_path_buf()], args).unwrap();
     assert_eq!(cfg.exec.baseline_secs, Some(1.5));
     let mut args = run_args(empty_filter());
     args.baseline_secs = Some(-1.0);
-    assert!(build_config(tmp.path().to_path_buf(), args).is_err());
+    assert!(build_config([tmp.path().to_path_buf()], args).is_err());
 }
 
 /// What `f` logged on this thread.
@@ -667,7 +669,7 @@ fn the_timeout_factor_defaults_on_unless_turned_off() {
         std::fs::write(tmp.path().join("fermut.toml"), toml).unwrap();
         let mut args = run_args(empty_filter());
         tweak(&mut args);
-        build_config(tmp.path().to_path_buf(), args)
+        build_config([tmp.path().to_path_buf()], args)
             .unwrap()
             .exec
             .timeout_factor
@@ -694,23 +696,23 @@ fn cli_no_smart_order_overrides_config_on() {
     std::fs::write(tmp.path().join("fermut.toml"), "smart_order = true\n").unwrap();
     let mut args = run_args(empty_filter());
     args.no_smart_order = true;
-    let cfg = build_config(tmp.path().to_path_buf(), args).unwrap();
+    let cfg = build_config([tmp.path().to_path_buf()], args).unwrap();
     assert!(!cfg.smart_order, "--no-smart-order wins over config on");
 }
 
 #[test]
 fn pytest_plugin_defaults_on_and_both_switches_disable_it() {
     let tmp = tempfile::tempdir().unwrap();
-    let cfg = build_config(tmp.path().to_path_buf(), run_args(empty_filter())).unwrap();
+    let cfg = build_config([tmp.path().to_path_buf()], run_args(empty_filter())).unwrap();
     assert!(cfg.pytest_plugin, "the reporter plugin is on by default");
 
     let mut args = run_args(empty_filter());
     args.no_pytest_plugin = true;
-    let cfg = build_config(tmp.path().to_path_buf(), args).unwrap();
+    let cfg = build_config([tmp.path().to_path_buf()], args).unwrap();
     assert!(!cfg.pytest_plugin, "--no-pytest-plugin disables it");
 
     std::fs::write(tmp.path().join("fermut.toml"), "pytest_plugin = false\n").unwrap();
-    let cfg = build_config(tmp.path().to_path_buf(), run_args(empty_filter())).unwrap();
+    let cfg = build_config([tmp.path().to_path_buf()], run_args(empty_filter())).unwrap();
     assert!(!cfg.pytest_plugin, "pytest_plugin = false disables it");
 }
 
@@ -755,7 +757,7 @@ fn explicit_cli_timeout_keeps_smart_order_on() {
     let tmp = tempfile::tempdir().unwrap();
     let mut args = run_args(empty_filter());
     args.timeout = Some(5); // explicit per-mutant timeout
-    let cfg = build_config(tmp.path().to_path_buf(), args).unwrap();
+    let cfg = build_config([tmp.path().to_path_buf()], args).unwrap();
     assert!(
         cfg.smart_order,
         "--timeout must NOT disable default-on smart ordering"
@@ -771,7 +773,7 @@ fn cli_smart_order_forces_on_over_config_off_with_timeout() {
     let mut args = run_args(empty_filter());
     args.timeout = Some(5);
     args.smart_order = true; // forces on over config-off
-    let cfg = build_config(tmp.path().to_path_buf(), args).unwrap();
+    let cfg = build_config([tmp.path().to_path_buf()], args).unwrap();
     assert!(
         cfg.smart_order,
         "--smart-order must force ordering on over config smart_order = false"
@@ -884,7 +886,7 @@ fn no_cache_audit_and_cli_shard_are_taken_verbatim() {
     args.no_cache_audit = true;
     args.cache_audit_rate = Some(0.5);
     args.shard = Some((1, 4));
-    let cfg = build_config(tmp.path().to_path_buf(), args).unwrap();
+    let cfg = build_config([tmp.path().to_path_buf()], args).unwrap();
     assert_eq!(cfg.sidecars.cache_audit_rate, 0.0);
     assert_eq!(cfg.shard, Some((1, 4)), "CLI shard beats config");
 }
@@ -927,12 +929,18 @@ fn isolation_env_parses_case_insensitively() {
 #[test]
 fn merge_op_list_cli_beats_file_and_empty_file_list_is_none() {
     let file = Some(vec!["arith-op-swap".to_string()]);
-    let got = merge_op_list(Some(vec!["number-shift".into(), " ".into()]), &file)
-        .unwrap()
-        .unwrap();
+    let got = merge_op_list(
+        Some(vec!["number-shift".into(), " ".into()]),
+        &file,
+        &BTreeMap::new(),
+    )
+    .unwrap()
+    .unwrap();
     assert_eq!(got, HashSet::from([Operator::NumberShift]));
-    assert!(merge_op_list(None, &Some(vec![])).unwrap().is_none());
-    assert!(merge_op_list(Some(vec!["bogus".into()]), &None).is_err());
+    assert!(merge_op_list(None, &Some(vec![]), &BTreeMap::new())
+        .unwrap()
+        .is_none());
+    assert!(merge_op_list(Some(vec!["bogus".into()]), &None, &BTreeMap::new()).is_err());
 }
 
 #[test]
@@ -995,7 +1003,7 @@ fn sidecar_stale_project(schema: &str) -> (tempfile::TempDir, PathBuf) {
     let conn = rusqlite::Connection::open(&db).unwrap();
     conn.execute_batch(schema).unwrap();
     drop(conn);
-    crate::coverage::fingerprints::seed_fingerprints(&db, &root.join("tests"), &root, &root);
+    crate::coverage::fingerprints::seed_fingerprints(&db, &[root.join("tests")], &root, &root);
     std::fs::write(&src, "x = 2\n").unwrap();
     set_mtime(&src, 1000);
     set_mtime(&db, 2000);
@@ -1017,7 +1025,7 @@ fn content_stale_auto_coverage_is_refreshed_and_kept() {
     );
     let mut out = None;
     let log = logged(|| out = Some(call(root.clone(), None).unwrap()));
-    assert!(log.contains("refreshing it incrementally"), "{log}");
+    assert!(log.contains("changed); refreshing it"), "{log}");
     assert!(!log.contains("ignoring auto-discovered coverage"), "{log}");
     let cfg = out.unwrap();
     assert_eq!(cfg.coverage.path, Some(root.join(".coverage")));
@@ -1064,7 +1072,7 @@ fn config_default_coverage_db_is_refreshed_like_auto() {
     std::fs::write(root.join("fermut.toml"), "coverage = \".coverage\"\n").unwrap();
     let mut out = None;
     let log = logged(|| out = Some(call(root.clone(), None).unwrap()));
-    assert!(log.contains("refreshing it incrementally"), "{log}");
+    assert!(log.contains("changed); refreshing it"), "{log}");
     let cfg = out.unwrap();
     assert_eq!(cfg.coverage.path, Some(root.join(".coverage")));
     assert!(cfg.coverage.note.is_none());
@@ -1119,7 +1127,9 @@ fn shard_from_cli_beats_config_and_bad_config_shard_errors() {
     let mut args = run_args(empty_filter());
     args.shard = Some((1, 2));
     assert_eq!(
-        build_config(tmp.path().to_path_buf(), args).unwrap().shard,
+        build_config([tmp.path().to_path_buf()], args)
+            .unwrap()
+            .shard,
         Some((1, 2))
     );
     std::fs::write(&toml, "shard = \"4/3\"\n").unwrap();
@@ -1143,12 +1153,47 @@ fn invalid_ignore_pattern_regex_rejected() {
 }
 
 #[test]
+fn custom_operator_names_must_be_configured() {
+    let tmp = tempfile::tempdir().unwrap();
+    let load = |toml: &str| {
+        std::fs::write(tmp.path().join("fermut.toml"), toml).unwrap();
+        call(tmp.path().to_path_buf(), None)
+    };
+    const OPS: &str = "[custom_ops]\ndrop-timeout = \"acme:drop\"\n";
+
+    let cfg = load(&format!("skip_ops = [\"custom:drop-timeout\"]\n{OPS}")).unwrap();
+    assert!(cfg
+        .ops_deny
+        .iter()
+        .any(|o| o.name() == "custom:drop-timeout"));
+    let custom = cfg.custom_ops.unwrap();
+    assert_eq!(custom.targets["drop-timeout"], "acme:drop");
+    assert_eq!(custom.cwd, tmp.path());
+    assert!(load("jobs = 1\n").unwrap().custom_ops.is_none());
+
+    for typo in [
+        format!("ops = [\"custom:drop-timeuot\"]\n{OPS}"),
+        format!("{OPS}[[overrides]]\npaths = [\"a/**\"]\nops = [\"custom:drop-timeuot\"]\n"),
+    ] {
+        let err = load(&typo).unwrap_err().to_string();
+        assert!(
+            err.contains("unknown operator: custom:drop-timeuot"),
+            "{err}"
+        );
+    }
+    let err = load("[custom_ops]\na = \"acme\"\n")
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("module:function"), "{err}");
+}
+
+#[test]
 fn no_cache_audit_zeroes_the_rate() {
     let tmp = tempfile::tempdir().unwrap();
     let mut args = run_args(empty_filter());
     args.no_cache_audit = true;
     args.cache_audit_rate = Some(0.5);
-    let cfg = build_config(tmp.path().to_path_buf(), args).unwrap();
+    let cfg = build_config([tmp.path().to_path_buf()], args).unwrap();
     assert_eq!(cfg.sidecars.cache_audit_rate, 0.0);
 }
 
@@ -1159,9 +1204,12 @@ fn op_lists_from_cli_and_empty_file_list() {
     f.ops = Some(vec!["arith-op-swap".into()]);
     let cfg = call_with_filter(tmp.path().to_path_buf(), None, f).unwrap();
     assert_eq!(cfg.ops_allow, Some(HashSet::from([Operator::ArithOpSwap])));
-    assert_eq!(merge_op_list(None, &Some(Vec::new())).unwrap(), None);
-    assert_eq!(merge_op_list(None, &None).unwrap(), None);
-    assert!(merge_op_list(Some(vec!["no-such-op".into()]), &None).is_err());
+    assert_eq!(
+        merge_op_list(None, &Some(Vec::new()), &BTreeMap::new()).unwrap(),
+        None
+    );
+    assert_eq!(merge_op_list(None, &None, &BTreeMap::new()).unwrap(), None);
+    assert!(merge_op_list(Some(vec!["no-such-op".into()]), &None, &BTreeMap::new()).is_err());
 }
 
 #[test]
@@ -1183,4 +1231,192 @@ fn parse_isolation_env_is_case_and_space_insensitive() {
         Some(IsolationMode::Reflink)
     );
     assert_eq!(parse_isolation_env("bogus".into()), None);
+}
+
+#[test]
+fn several_source_roots_from_the_cli() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    for f in [
+        "src/a.py",
+        "src/gen/g.py",
+        "lib/b.py",
+        "lib/gen/h.py",
+        "tools/c.py",
+    ] {
+        std::fs::create_dir_all(root.join(f).parent().unwrap()).unwrap();
+        std::fs::write(root.join(f), "def f(x):\n    return x + 1\n").unwrap();
+    }
+    std::fs::create_dir(root.join("tests")).unwrap();
+    std::fs::write(root.join("pyproject.toml"), "").unwrap();
+    let toml = |s: &str| std::fs::write(root.join("fermut.toml"), s).unwrap();
+    let build = |paths: Vec<PathBuf>| build_config(paths, run_args(empty_filter()));
+    let files = |cfg: &Config| -> std::collections::BTreeSet<String> {
+        let mutants = cfg.collect_mutants().unwrap();
+        let rel = |m: &crate::mutator::Mutant| m.file.strip_prefix(&root).unwrap().to_owned();
+        mutants
+            .iter()
+            .map(|m| rel(m).to_string_lossy().replace('\\', "/"))
+            .collect()
+    };
+
+    // `gen/**` is relative to each root, `lib/b.py` to the project.
+    toml("source_root = [\"src\", \"lib\"]\nexclude = [\"gen/**\", \"lib/b.py\"]\n");
+    let cfg = build(vec![root.join("src"), root.join("lib")]).unwrap();
+    assert_eq!(cfg.source_root, root);
+    assert_eq!(cfg.roots(), [root.join("lib"), root.join("src")]);
+    assert_eq!(cfg.tests_paths(), [root.join("tests")]);
+    assert_eq!(files(&cfg), ["src/a.py".to_string()].into());
+
+    // `PATH`s replace the config's roots, and find its file above them.
+    toml("source_root = \"src\"\nexclude = [\"gen/**\"]\n");
+    let cfg = build(vec![root.join("lib"), root.join("tools")]).unwrap();
+    assert_eq!(files(&cfg), ["lib/b.py".into(), "tools/c.py".into()].into());
+    // One root: unchanged.
+    let cfg = build(vec![root.join("src")]).unwrap();
+    assert_eq!(
+        (cfg.source_root.clone(), cfg.source_roots.len()),
+        (root.join("src"), 0)
+    );
+    assert_eq!(files(&cfg), ["src/a.py".to_string()].into());
+
+    // A typo in a list would otherwise drop that tree without a word.
+    let err = build(vec![root.join("src"), root.join("libb")]).unwrap_err();
+    assert!(format!("{err:#}").contains("libb"), "{err:#}");
+}
+
+#[test]
+fn source_roots_without_a_common_project_are_refused() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dirs = ["a", "b"].map(|d| tmp.path().join(d));
+    for d in &dirs {
+        std::fs::create_dir(d).unwrap();
+        std::fs::write(d.join("pyproject.toml"), "").unwrap();
+    }
+    let err = build_config(dirs, run_args(empty_filter())).unwrap_err();
+    assert!(err.to_string().contains("no project in common"), "{err}");
+}
+
+/// Files with mutants, relative to `proj`, when `paths` are run with `include`.
+fn included(proj: &Path, paths: &[&str], include: &[&str]) -> Vec<String> {
+    let proj = proj.canonicalize().unwrap();
+    let mut filter = empty_filter();
+    filter.include = include.iter().map(|s| s.to_string()).collect();
+    let paths: Vec<PathBuf> = paths.iter().map(|p| proj.join(p)).collect();
+    let cfg = build_config(paths, run_args(filter)).unwrap();
+    let files: std::collections::BTreeSet<String> = cfg
+        .collect_mutants()
+        .unwrap()
+        .iter()
+        .map(|m| {
+            m.file
+                .strip_prefix(&proj)
+                .unwrap()
+                .to_string_lossy()
+                .replace('\\', "/")
+        })
+        .collect();
+    files.into_iter().collect()
+}
+
+#[test]
+fn include_limits_the_run_whatever_path_is_given() {
+    let tmp = tempfile::tempdir().unwrap();
+    let proj = tmp.path();
+    for f in [
+        "src/api/v1/a.py",
+        "src/api/gen.py",
+        "src/db/api/b.py",
+        "src/c.py",
+    ] {
+        std::fs::create_dir_all(proj.join(f).parent().unwrap()).unwrap();
+        std::fs::write(proj.join(f), "def f(x):\n    return x + 1\n").unwrap();
+    }
+    let config = |include: &str| {
+        let text =
+            format!("source_root = \"src\"\ninclude = [{include}]\nexclude = [\"api/gen.py\"]\n");
+        std::fs::write(proj.join("fermut.toml"), text).unwrap();
+    };
+    // Project-relative, source-relative and a bare directory; exclude applies.
+    for glob in ["'src/api/**'", "'api/**'", "'src/api'", "'src/api/'"] {
+        config(glob);
+        assert_eq!(included(proj, &["src"], &[]), ["src/api/v1/a.py"], "{glob}");
+        // Below, at and outside the included directory.
+        assert_eq!(
+            included(proj, &["src/api/v1"], &[]),
+            ["src/api/v1/a.py"],
+            "{glob}"
+        );
+        assert_eq!(
+            included(proj, &["src/api/v1/a.py"], &[]),
+            ["src/api/v1/a.py"],
+            "{glob}"
+        );
+        assert!(included(proj, &["src/c.py"], &[]).is_empty(), "{glob}");
+        // A config glob isn't relative to PATH: `src/db/api` isn't `api`.
+        assert!(included(proj, &["src/db"], &[]).is_empty(), "{glob}");
+    }
+    // The CLI replaces the list, and may be relative to PATH.
+    assert_eq!(included(proj, &["src"], &["src/c.py"]), ["src/c.py"]);
+    assert_eq!(
+        included(proj, &["src/db"], &["api/**"]),
+        ["src/db/api/b.py"]
+    );
+    // An empty list limits nothing.
+    config("");
+    assert_eq!(included(proj, &["src"], &[]).len(), 3);
+}
+
+#[test]
+fn invalid_include_glob_errors() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut filter = empty_filter();
+    filter.include = vec!["[unterminated".into()];
+    let err = build_config([tmp.path().to_path_buf()], run_args(filter)).unwrap_err();
+    assert!(err.to_string().contains("invalid include glob"), "{err}");
+}
+
+#[test]
+fn several_tests_paths_from_config_or_repeated_flag() {
+    use clap::Parser;
+    #[derive(Parser)]
+    struct Run {
+        #[command(flatten)]
+        args: RunConfigArgs,
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    for d in ["src", "tests", "integration", "e2e"] {
+        std::fs::create_dir(root.join(d)).unwrap();
+    }
+    std::fs::write(root.join("pyproject.toml"), "").unwrap();
+    let toml = |s: &str| std::fs::write(root.join("fermut.toml"), s).unwrap();
+    let build = |argv: &[String]| {
+        let argv = std::iter::once("fermut".to_string()).chain(argv.iter().cloned());
+        build_config([root.join("src")], Run::parse_from(argv).args)
+    };
+    let two = "tests = [\"tests\", \"integration\"]\n";
+
+    toml(two);
+    let cfg = build(&[]).unwrap();
+    assert_eq!(
+        cfg.tests_paths(),
+        [root.join("tests"), root.join("integration")]
+    );
+    let hash = crate::history::config_hash(&cfg);
+    // The same suite in another order keeps its trend.
+    toml("tests = [\"integration\", \"tests\"]\n");
+    assert_eq!(crate::history::config_hash(&build(&[]).unwrap()), hash);
+    toml("tests = \"tests\"\n");
+    assert_ne!(crate::history::config_hash(&build(&[]).unwrap()), hash);
+
+    // `--tests` replaces the config's list.
+    let flags = ["e2e", "tests"].map(|d| format!("--tests={}", root.join(d).display()));
+    let cfg = build(&flags).unwrap();
+    assert_eq!(cfg.tests_paths(), [root.join("e2e"), root.join("tests")]);
+
+    // `unittest discover -s` takes one directory.
+    toml(&format!("{two}runner = \"unittest\"\n"));
+    let err = build(&[]).unwrap_err().to_string();
+    assert!(err.contains("takes one `tests` path"), "{err}");
 }

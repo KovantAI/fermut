@@ -263,7 +263,8 @@ fn fake_schema(dir: &std::path::Path, script: &str) -> Schema {
     std::fs::create_dir_all(dir.join("tests")).unwrap();
     std::fs::write(dir.join("pyproject.toml"), "").unwrap();
     let mirror =
-        super::super::build_mirror(&dir.join("tests"), crate::config::IsolationMode::Copy).unwrap();
+        super::super::build_mirror(&[dir.join("tests")], crate::config::IsolationMode::Copy)
+            .unwrap();
     Schema {
         pristine: RwLock::new(Pristine::take(&mirror.root, &mirror.project_root)),
         drifted: AtomicBool::new(false),
@@ -429,7 +430,7 @@ done"#,
 
 fn fake_runner(dir: &std::path::Path) -> SchemaRunner<PytestRunner> {
     SchemaRunner::new(PytestRunner::new(super::super::pytest::PytestConfig {
-        tests: dir.join("tests"),
+        tests: vec![dir.join("tests")],
         timeout: Duration::from_secs(30),
         baseline_timeout: Duration::from_secs(30),
         timeout_ceiling: Duration::from_secs(30),
@@ -1085,7 +1086,7 @@ fn each_runner_tells_the_schema_how_to_serve_it() {
     let dir = tmp.path().canonicalize().unwrap();
     std::fs::create_dir_all(dir.join("tests")).unwrap();
     std::fs::write(dir.join("pyproject.toml"), "").unwrap();
-    let mirror = super::super::build_mirror(&dir.join("tests"), IsolationMode::Copy).unwrap();
+    let mirror = super::super::build_mirror(&[dir.join("tests")], IsolationMode::Copy).unwrap();
     let json = Path::new("schema.json");
     let m = some_mutant();
 
@@ -1105,7 +1106,7 @@ fn each_runner_tells_the_schema_how_to_serve_it() {
             "--hypothesis-seed=7".as_ref(),
             "-k".as_ref(),
             "x".as_ref(),
-            mirror.tests.as_os_str(),
+            mirror.tests[0].as_os_str(),
         ])
     );
     assert_eq!(SchemaInner::timeout(py), Duration::from_secs(30));
@@ -1127,7 +1128,7 @@ fn each_runner_tells_the_schema_how_to_serve_it() {
             "serve-unittest".as_ref(),
             mirror.root.as_os_str(),
             json.as_os_str(),
-            mirror.tests.as_os_str(),
+            mirror.tests[0].as_os_str(),
             ut.pattern.as_ref(),
             "".as_ref(),
             mirror.root.as_os_str(),

@@ -49,7 +49,7 @@ Search this page for the start of the message fermut printed.
 | `config sets both diff_only and since; they are mutually exclusive` | Both keys are in the config. | Keep one. On the command line, `--diff-only <ref>` overrides a configured `diff_only`. |
 | `missing shard report(s)` | `fermut merge` got fewer shard reports than the run had shards. | Pass every shard's report; see [Sharded full sweep](../../guides/integrations.md#sharded-full-sweep). |
 | `--pr not given and could not infer from $PR_NUMBER or $GITHUB_REF` | `fermut pr-comment` ran outside a pull-request job. | [PR comment fails](pr-comment-fails.md). |
-| `unknown operator: …` | A name in `--ops` / `--skip-ops` / `ops` isn't an operator. | Check the spelling against [Operators](../operators/index.md). |
+| `unknown operator: …` | A name in `--ops` / `--skip-ops` / `ops` isn't an operator, or a `custom:` name isn't in `custom_ops`. | Check the spelling against [Operators](../operators/index.md) or your config. |
 | `no mutant matches …` | `fermut explain` was given an id or index from a different report. | Use an id from the same report, e.g. from `fermut next`. |
 | `noisy operators (survivors ≥ kills): …` | Not an error: these operators produced at least as many survivors as kills in this run. | Consider `skip_ops` for them, after checking their survivors aren't real gaps. |
 

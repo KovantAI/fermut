@@ -1,7 +1,7 @@
 use super::*;
 use crate::config::{ExecConfig, SidecarConfig};
 use crate::config::{MemoryCap, RunnerKind};
-use crate::mutator::Operator;
+use crate::mutator::{self, Operator};
 use ruff_text_size::{TextRange, TextSize};
 
 pub(super) fn arith_mutant(source: &str, original: &str, replacement: &str) -> Mutant {
@@ -118,7 +118,8 @@ impl ScopeFixture {
         });
         Config {
             source_root: self.root().join("src"),
-            tests: Some(self.root().join("tests")),
+            source_roots: Vec::new(),
+            tests: vec![self.root().join("tests")],
             coverage: CoverageConfig {
                 contexts: coverage,
                 ..base_test_config().coverage
@@ -141,7 +142,7 @@ impl ScopeFixture {
 
     /// Scope of the mutant on `line` against the tree as it is now.
     pub(super) fn scope(&self, cfg: &Config, line: u32) -> String {
-        let tree = TestTree::walk(&cfg.tests_path());
+        let tree = TestTree::walk(&cfg.tests_paths());
         compute_mutant_scope(&compute_scope_prefix(cfg), cfg, &tree, &self.mutant(line))
     }
 }
@@ -199,7 +200,8 @@ pub(super) fn base_test_config() -> Config {
     use crate::config::{CacheScope, IsolationMode, RunnerKind};
     Config {
         source_root: PathBuf::from("."),
-        tests: None,
+        source_roots: Vec::new(),
+        tests: Vec::new(),
         jobs: None,
         exec: ExecConfig {
             timeout_secs: 30,
@@ -264,8 +266,10 @@ pub(super) fn base_test_config() -> Config {
         equiv_detect: false,
         fail_under: None,
         stryker_thresholds: Default::default(),
+        include: Default::default(),
         exclude: Vec::new(),
         ignore_patterns: Vec::new(),
+        custom_ops: None,
         record_kill_sets: None,
     }
 }
@@ -537,7 +541,7 @@ fn identity_hash_uses_the_coverage_identity() {
         },
         ..base_test_config()
     };
-    let id = CovIdentity::build(&cov, &tmp.path().join("tests"), [py.as_path()]);
+    let id = CovIdentity::build(&cov, &[tmp.path().join("tests")], [py.as_path()]);
     let mut m = arith_mutant("x + 1", "+", "-");
     m.file = py;
     m.line = 2;
@@ -690,7 +694,7 @@ fn eval_with(
     let m = Arc::new(fx.mutant(1));
     let mut hashes = HashMap::new();
     hashes.insert(m.file.clone(), src_hash.to_string());
-    let tree = TestTree::walk(&cfg.tests_path());
+    let tree = TestTree::walk(&cfg.tests_paths());
     let prefix = compute_scope_prefix(&cfg);
     let stats = CacheStats::default();
     let killer_hits = Mutex::new(Vec::new());
@@ -1040,7 +1044,7 @@ fn is_cached_agrees_with_evaluate() {
                 ..FileArtifacts::default()
             },
             &compute_scope_prefix(&cfg),
-            &TestTree::walk(&cfg.tests_path()),
+            &TestTree::walk(&cfg.tests_paths()),
             &fx.mutant(1),
         )
     };
@@ -1527,6 +1531,7 @@ fn persist_survives_every_bookkeeping_write_failure() {
     std::fs::write(&garbage, "{not json").unwrap();
     let cfg = Config {
         source_root: tmp.path().to_path_buf(),
+        source_roots: Vec::new(),
         sidecars: SidecarConfig {
             cache: true,
             cache_path: bad("cache.json"),
@@ -1750,7 +1755,7 @@ fn runner_build_picks_each_kind_without_spawning() {
                 runner: kind,
                 ..base_test_config().exec
             },
-            tests: Some(PathBuf::from("tests")),
+            tests: vec![PathBuf::from("tests")],
             ..base_test_config()
         };
         let r = runner::build(&cfg);

@@ -42,6 +42,7 @@ fermut baseline
 
   line coverage     92%
   mutation score    61%  (on covered code, 10% sample)
+  95% interval      50–70%  (84 mutants scored)
   ───────────────────────────────
   test-quality gap  39 pts   ← covered code whose behavior no test checks
   untested risk     8%     ← lines no test executes at all
@@ -63,6 +64,7 @@ fermut baseline
 | `line_coverage`      | Line coverage percent. Omitted when coverage.py's report couldn't be read.                        |
 | `mutation_score`     | Mutation score on covered code. Read `scored` first: `0` means this is a vacuous floor, not 100%. |
 | `scored`             | Mutants with a verdict (killed + timed out + survived), the score's denominator.                  |
+| `score_interval`     | `{low, high}`: 95% confidence interval for the score `--full` would give. Omitted when the pass left no mutant out. See [Reading a sampled score](../../guides/filters.md#reading-a-sampled-score). |
 | `quality_gap`        | `100 - mutation_score`: covered behavior no test would notice changing.                           |
 | `untested_risk`      | `100 - line_coverage`: lines no test executes at all. Omitted without a line-coverage reading.    |
 | `grade`              | `strong` (≥ 80), `ok` (≥ 60), `weak` (≥ 40), `smoke` (< 40), or `na` when nothing was scored.     |

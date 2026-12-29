@@ -114,9 +114,9 @@ A detector proved the mutation a no-op. Not scored.
 
 ### Operator
 
-Operator name in kebab case, without the `exp:` / `parity:` prefix the mutant id carries. See the operators reference for what each does.
+Operator name in kebab case, without the `exp:` / `parity:` prefix the mutant id carries. See the operators reference for what each does. One of the project's own operators (`custom_ops`) keeps its `custom:` prefix.
 
-One of: `arith-op-swap`, `compare-op-swap`, `bool-op-swap`, `constant-replace`, `boundary-shift`, `aug-assign-swap`, `unary-op-swap`, `number-shift`, `return-value-to-none`, `break-continue-swap`, `not-insertion`, `remove-decorator`, `default-arg-to-none`, `lambda-body-to-none`, `slice-bound-drop`, `slice-step-mutate`, `assign-value-to-none`, `number-to-zero`, `number-to-neg`, `string-to-empty`, `string-sentinel`, `bytes-sentinel`, `keyword-arg-drop`, `dict-item-drop`, `arg-to-none`, `none-to-value`, `await-drop`, `async-for-to-sync`, `async-with-to-sync`, `match-guard-negate`, `ror-equality`, `ror-const`, `bool-operand-drop`, `bool-const`, `exception-class-swap`, `bare-except`, `zero-iteration-for-loop`, `one-iteration-for-loop`, `raise-from-drop`, `numeric-type-swap`, `optional-type-drop`, `container-type-swap`, `expr-to-none`, `positional-drop`, `string-case-swap`, `region-rest`.
+One of: `arith-op-swap`, `compare-op-swap`, `bool-op-swap`, `constant-replace`, `boundary-shift`, `aug-assign-swap`, `unary-op-swap`, `number-shift`, `return-value-to-none`, `break-continue-swap`, `not-insertion`, `remove-decorator`, `default-arg-to-none`, `lambda-body-to-none`, `slice-bound-drop`, `slice-step-mutate`, `assign-value-to-none`, `number-to-zero`, `number-to-neg`, `string-to-empty`, `string-sentinel`, `bytes-sentinel`, `keyword-arg-drop`, `dict-item-drop`, `arg-to-none`, `none-to-value`, `await-drop`, `async-for-to-sync`, `async-with-to-sync`, `match-guard-negate`, `ror-equality`, `ror-const`, `bool-operand-drop`, `bool-const`, `exception-class-swap`, `bare-except`, `zero-iteration-for-loop`, `one-iteration-for-loop`, `raise-from-drop`, `numeric-type-swap`, `optional-type-drop`, `container-type-swap`, `expr-to-none`, `positional-drop`, `string-case-swap`, `region-rest`, a match of `^custom:[a-z0-9-]+$`.
 
 ### ProjectSummary (Run report)
 
@@ -148,6 +148,15 @@ One project's slice of an aggregated (`fermut merge DIR=REPORT`) report.
 | `python_version` | string or null | no | Version of that interpreter; absent when it couldn't be run. |
 | `ruff` | string | yes | ruff release the parser and embedded ty are pinned to. |
 | `runner` | string | yes | Test runner: `pytest`, `unittest` or `rstest`. |
+
+### ScoreInterval
+
+95% confidence interval (Wilson) for a score measured on a sample of the mutants.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `high` | number | yes | Upper bound, in percent, one decimal. |
+| `low` | number | yes | Lower bound, in percent, one decimal. |
 
 ### Shard
 
@@ -181,6 +190,7 @@ Headline numbers of the run, derived from `outcomes`. Read `scored` before `muta
 | `killed` | integer | yes | Mutants with status `killed`. |
 | `mutation_score` | number | yes | `(killed + timed_out) / scored` in percent, one decimal. A placeholder `100.0` when `scored` is `0`. |
 | `observed_score` | number or null | no | The score over observed verdicts only: inferred kills removed from both numerator and denominator. Present only when `inferred_killed > 0`, so an inferred score is never read without its observed counterpart. |
+| `score_interval` | ScoreInterval or null | no | 95% confidence interval for the score had every mutant been tested. Present only when `--sample` left mutants out; `scored` is the sample size. Absent when `--max-time` cut the run short or the report pools projects, as the tested mutants are then not a uniform sample. |
 | `scored` | integer | yes | The score's denominator: `killed + timed_out + survived`. `0` means `mutation_score` is a placeholder, not a perfect score. |
 | `skipped` | integer | yes | Mutants with status `skipped`. |
 | `skipped_by_filter` | object of integer | no | `skipped` split by the filter that dropped each mutant (`ty`, `coverage`, `operator`, ...). Absent when nothing was skipped. |

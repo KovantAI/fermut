@@ -2,6 +2,8 @@
 
 The stability, support, and breaking-change contracts fermut makes.
 
+- **[Governance](governance.md)** — who maintains fermut and who
+  decides.
 - **[Versioning](versioning.md)** — semver-ish rules pre-1.0, what
   counts as breaking, the JSON shape contract.
 - **[MSRV](msrv.md)** — minimum Rust version, `Cargo.lock`, bump

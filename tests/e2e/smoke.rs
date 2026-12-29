@@ -1609,6 +1609,32 @@ fn gradual_runs_fill_the_gaps_then_recheck_old_verdicts() {
     let (again, stderr) = run("2.json", "600");
     assert_eq!(all, again);
     assert!(stderr.contains("cached verdicts; 0 changed"), "{stderr}");
+
+    // `cache report` gives the same verdicts without running anything.
+    let report = |gates: &[&str]| {
+        let out = tmp.path().join("acc.json");
+        let assert = Command::cargo_bin("fermut")
+            .unwrap()
+            .current_dir(&sample)
+            .args(["cache", "report"])
+            .arg(sample.join("src"))
+            .arg("--tests")
+            .arg(sample.join("tests"))
+            .arg("--no-ty-filter")
+            .args(gates)
+            .arg("--json")
+            .arg(&out)
+            .assert();
+        (statuses(&out), assert)
+    };
+    let (accumulated, done) = report(&["--max-pending", "0"]);
+    done.success();
+    assert_eq!(accumulated, all);
+
+    std::fs::remove_file(sample.join(".fermut/cache.json")).unwrap();
+    let (pending, done) = report(&["--max-pending", "50"]);
+    done.code(1);
+    assert!(pending.values().all(|s| s == "skipped"), "{pending:?}");
 }
 
 // A stale auto-discovered `.coverage` (no fingerprint sidecar, older than the
@@ -1880,4 +1906,167 @@ fn cache_stats_why_and_prune_predict_the_next_run() {
         (Some(0), Some(0)),
         "{stats}"
     );
+}
+
+#[test]
+fn list_mutates_every_configured_source_root() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    for d in ["src", "lib", "tools"] {
+        std::fs::create_dir(root.join(d)).unwrap();
+        std::fs::write(
+            root.join(d).join(format!("{d}_mod.py")),
+            "def f(x):\n    return x + 1\n",
+        )
+        .unwrap();
+    }
+    std::fs::write(
+        root.join("fermut.toml"),
+        "source_root = [\"src\", \"lib\"]\n",
+    )
+    .unwrap();
+    Command::cargo_bin("fermut")
+        .unwrap()
+        .args(["list", "--no-ty-filter"])
+        .current_dir(root)
+        .assert()
+        .success()
+        .stdout(contains("src_mod.py").and(contains("lib_mod.py")))
+        .stdout(contains("tools_mod.py").not())
+        .stdout(contains("estimate").not());
+    // Nothing has run here yet.
+    Command::cargo_bin("fermut")
+        .unwrap()
+        .args(["list", "--no-ty-filter", "--estimate"])
+        .current_dir(root)
+        .assert()
+        .success()
+        .stdout(contains("no time estimate"));
+}
+
+#[test]
+#[ignore = "requires pytest + pytest-cov + coverage on PATH; enable once env is set up"]
+fn several_tests_paths_all_run_and_all_count_for_coverage() {
+    // `add` is only tested in `tests/`, `sub` only in `integration/`: dropping
+    // either path leaves survivors.
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let write = |rel: &str, body: &str| {
+        let p = root.join(rel);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, body).unwrap();
+    };
+    write("pyproject.toml", "[project]\nname = \"x\"\n");
+    write(
+        "fermut.toml",
+        "source_root = \"src\"\ntests = [\"tests\", \"integration\"]\nty_filter = false\n",
+    );
+    write(
+        "src/calc.py",
+        "def add(a, b):\n    return a + b\n\n\ndef sub(a, b):\n    return a - b\n",
+    );
+    write(
+        "tests/test_add.py",
+        "from calc import add\n\n\ndef test_add():\n    assert add(2, 3) == 5\n",
+    );
+    let sub_test = "from calc import sub\n\n\ndef test_sub():\n    assert sub(5, 3) == 2\n";
+    write("integration/test_sub.py", sub_test);
+    let fermut = |args: &[&str]| {
+        let mut cmd = Command::cargo_bin("fermut").unwrap();
+        cmd.args(args)
+            .current_dir(root)
+            .env("PYTHONPATH", root.join("src"));
+        cmd.assert().success()
+    };
+    let survivors = |extra: &[&str]| -> usize {
+        fermut(
+            &[
+                &["run", "--no-cache", "--no-fail", "--json", "out.json"],
+                extra,
+            ]
+            .concat(),
+        );
+        let raw = std::fs::read_to_string(root.join("out.json")).unwrap();
+        let report: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        assert!(report["summary"]["killed"].as_u64().unwrap() > 0, "{raw}");
+        report["summary"]["survived"].as_u64().unwrap() as usize
+    };
+    assert_eq!(survivors(&["--no-coverage"]), 0);
+    assert_eq!(survivors(&["--no-coverage", "--no-schemata"]), 0);
+    assert!(survivors(&["--no-coverage", "--tests", "tests"]) > 0);
+
+    fermut(&["coverage"]);
+    assert_eq!(survivors(&[]), 0);
+    // A change under the second path is noticed and re-measured alone.
+    write(
+        "integration/test_sub.py",
+        &format!("{sub_test}\n# edited\n"),
+    );
+    fermut(&["coverage"])
+        .stderr(contains("integration/test_sub.py").and(contains("test_add.py").not()));
+    assert_eq!(survivors(&[]), 0);
+}
+
+#[test]
+#[ignore = "requires pytest + pytest-cov + coverage on PATH; enable once env is set up"]
+fn coverage_applies_the_configured_pytest_args() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let write = |rel: &str, body: &str| {
+        let p = root.join(rel);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, body).unwrap();
+    };
+    let config = |args: &str| {
+        write(
+            "fermut.toml",
+            &format!("source_root = \"src\"\ntests = \"tests\"\nty_filter = false\npytest_args = [{args}]\n"),
+        );
+    };
+    write("pyproject.toml", "[project]\nname = \"x\"\n");
+    write("src/calc.py", "def add(a, b):\n    return a + b\n");
+    let test = "from calc import add\n\n\ndef test_add():\n    assert add(2, 3) == 5\n";
+    write("tests/test_add.py", test);
+    // Running it leaves a trace.
+    let ran = root.join("slow-ran");
+    let slow = format!(
+        "from calc import add\n\n\ndef test_slow():\n    open({:?}, \"w\").close()\n    assert add(1, 1) == 2\n",
+        ran.display().to_string()
+    );
+    write("tests/slow/test_slow.py", &slow);
+    let fermut = |args: &[&str]| {
+        let mut cmd = Command::cargo_bin("fermut").unwrap();
+        cmd.args(args)
+            .current_dir(root)
+            .env("PYTHONPATH", root.join("src"));
+        cmd.assert().success()
+    };
+
+    config("\"--ignore=tests/slow\", \"--no-cov\"");
+    fermut(&["coverage"]);
+    assert!(!ran.exists(), "the full measurement ran an ignored test");
+    // An edit there must not bring it in through the re-run list.
+    write("tests/slow/test_slow.py", &format!("{slow}\n# edited\n"));
+    fermut(&["coverage"]);
+    fermut(&["coverage"]).stderr(contains("up to date"));
+    write("tests/slow/test_slow.py", &slow);
+    fermut(&["run", "--no-fail"]);
+    assert!(!ran.exists(), "a refresh ran an ignored test");
+
+    // The run's timings are found under the listed mutants' keys.
+    fermut(&["list", "--estimate", "--jobs", "2"]).stdout(
+        contains("of test time with 2 worker(s)")
+            .and(contains("timed by earlier runs"))
+            .and(contains("\n0 of ").not()),
+    );
+
+    // `run` notices that the args changed: no test file did.
+    config("\"--no-cov\"");
+    fermut(&["run", "--no-fail"]).stderr(contains("`pytest_args` changed in the config"));
+    assert!(ran.exists());
+    fermut(&["coverage"]).stderr(contains("up to date"));
+    // The flag replaces the config's list.
+    std::fs::remove_file(&ran).unwrap();
+    fermut(&["coverage", "--full", "--pytest-arg=--ignore=tests/slow"]);
+    assert!(!ran.exists());
 }

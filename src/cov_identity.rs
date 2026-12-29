@@ -48,18 +48,22 @@ impl CovIdentity {
     /// fingerprint's job, and a new test file mustn't re-run everything.
     pub fn build<'a>(
         ctx: &CoverageContexts,
-        tests: &Path,
+        tests: &[PathBuf],
         mutated: impl IntoIterator<Item = &'a Path>,
     ) -> Self {
         let root = ctx.node_root();
-        let tests = tests.canonicalize().unwrap_or_else(|_| tests.to_path_buf());
+        let tests: Vec<PathBuf> = tests
+            .iter()
+            .map(|t| t.canonicalize().unwrap_or_else(|_| t.clone()))
+            .collect();
+        let is_test = |p: &Path| tests.iter().any(|t| p.starts_with(t));
         // Sorted by path relative to the node root: deterministic, and the
         // same on another checkout location (a CI cache restore).
         let mut files: BTreeMap<String, (PathBuf, Option<&LineTests>)> = BTreeMap::new();
-        for (path, lines) in ctx.files().filter(|(p, _)| !p.starts_with(&tests)) {
+        for (path, lines) in ctx.files().filter(|(p, _)| !is_test(p)) {
             files.insert(rel(root, path), (path.to_path_buf(), Some(lines)));
         }
-        for path in ctx.uncredited_files().filter(|p| !p.starts_with(&tests)) {
+        for path in ctx.uncredited_files().filter(|p| !is_test(p)) {
             files.insert(rel(root, path), (path.to_path_buf(), None));
         }
         for path in mutated {
@@ -205,7 +209,7 @@ mod tests {
         let cov_path = tmp.path().join("coverage.json");
         std::fs::write(&cov_path, format!(r#"{{"files": {{{files}}}}}"#)).unwrap();
         let cov = CoverageContexts::from_json(&cov_path, tmp.path(), tmp.path()).unwrap();
-        let id = CovIdentity::build(&cov, &tmp.path().join("tests"), [py.as_path()]);
+        let id = CovIdentity::build(&cov, &[tmp.path().join("tests")], [py.as_path()]);
         lines.map(|line| id.hash_for(&cov, &mutant_at(&py, line)).unwrap())
     }
 
@@ -273,7 +277,7 @@ mod tests {
         )
         .unwrap();
         let cov = CoverageContexts::from_json(&cov_path, tmp.path(), tmp.path()).unwrap();
-        let id = CovIdentity::build(&cov, &tmp.path().join("tests"), [py.as_path()]);
+        let id = CovIdentity::build(&cov, &[tmp.path().join("tests")], [py.as_path()]);
         ["tests/t.py::test_a", "tests/t.py::test_b"].map(|t| id.test_digest(t))
     }
 
@@ -372,7 +376,7 @@ mod tests {
         .unwrap();
         let cov = CoverageContexts::from_json(&cov_path, tmp.path(), tmp.path()).unwrap();
         let hash = |cov: &CoverageContexts, mutated: &[&Path]| {
-            CovIdentity::build(cov, &tmp.path().join("tests"), mutated.iter().copied())
+            CovIdentity::build(cov, &[tmp.path().join("tests")], mutated.iter().copied())
                 .hash_for(cov, &mutant_at(&py, 3))
                 .unwrap()
         };
@@ -395,7 +399,7 @@ mod tests {
         let cov_path = tmp.path().join("coverage.json");
         std::fs::write(&cov_path, format!(r#"{{"files": {{{files}}}}}"#)).unwrap();
         let cov = CoverageContexts::from_json(&cov_path, tmp.path(), tmp.path()).unwrap();
-        let id = CovIdentity::build(&cov, &tmp.path().join("tests"), [py.as_path()]);
+        let id = CovIdentity::build(&cov, &[tmp.path().join("tests")], [py.as_path()]);
         assert!(id.hash_for(&cov, &mutant_at(&py, 5)).is_none());
     }
 }

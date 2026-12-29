@@ -41,7 +41,7 @@ use result::{next_result_path, read_reported, run_output, run_timing, ResultFile
 use select::{argv_room, fits_argv, pass_args, select_args, Selection};
 
 pub struct PytestRunner {
-    pub(super) tests: PathBuf,
+    pub(super) tests: Vec<PathBuf>,
     pub(super) limits: RunLimits,
     /// The most a slow run may take in all, extension included (see
     /// [`super::stall`]).
@@ -100,7 +100,7 @@ pub struct PytestRunner {
 /// built from one value instead of a 13-argument call. Every field is sourced
 /// off the runtime [`crate::config::Config`] (or derived from it) by [`super::build`].
 pub struct PytestConfig {
-    pub tests: PathBuf,
+    pub tests: Vec<PathBuf>,
     pub timeout: Duration,
     pub baseline_timeout: Duration,
     pub timeout_ceiling: Duration,
@@ -353,7 +353,7 @@ impl PytestRunner {
                 (capture, sole)
             }
             Selection::Sweep => {
-                cmd.arg(&mirror.tests);
+                cmd.args(&mirror.tests);
                 // No coverage selection, but recording still needs the failure
                 // summary from the whole-suite sweep.
                 if self.record_kill_sets {
@@ -950,7 +950,7 @@ impl Runner for PytestRunner {
                          baseline runs the whole suite instead"
                     );
                 }
-                cmd.arg(&mirror.tests);
+                cmd.args(&mirror.tests);
             }
         }
         // Same environment as a mutant run (incl. the mirror's pytest temp
@@ -1080,7 +1080,7 @@ mod schemata {
                 args.push(format!("--hypothesis-seed={seed}").into());
             }
             args.extend(self.extra_args.iter().map(Into::into));
-            args.push(mirror.tests.clone().into());
+            args.extend(mirror.tests.iter().map(Into::into));
             args
         }
 

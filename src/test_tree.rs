@@ -46,11 +46,12 @@ use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-/// Hashed snapshot of the test-suite tree rooted at `root`.
+/// Hashed snapshot of the test-suite trees below `root`.
 #[derive(Debug, Default)]
 pub(crate) struct TestTree {
-    /// Canonical tests root (as given when canonicalization fails). File keys
-    /// in `files` are relative to it.
+    /// Canonical tests root (as given when canonicalization fails), or the
+    /// nearest directory holding all of several. File keys in `files` are
+    /// relative to it.
     root: PathBuf,
     /// Relative path → content hash, for every file the walk could read.
     files: BTreeMap<PathBuf, [u8; 32]>,
@@ -189,19 +190,26 @@ impl Units {
 }
 
 impl TestTree {
-    /// Walk and hash the tree at `tests_path`.
+    /// Walk and hash the trees at `tests_paths`, plus any `conftest.py` in the
+    /// directories between them and the directory they share: pytest loads those.
     ///
-    /// Walks the tree the same way the worker mirror does — `.gitignore`
+    /// Walks each tree the same way the worker mirror does — `.gitignore`
     /// honored, junk directories (`util::is_pruned_dir_name`) pruned, compiled bytecode
     /// skipped, gitignored files that git tracks included. A missing or empty tree hashes to a constant (the empty
     /// digest), which is fine: it still differs from any populated tree.
-    pub(crate) fn walk(tests_path: &Path) -> Self {
-        let root = tests_path
-            .canonicalize()
-            .unwrap_or_else(|_| tests_path.to_path_buf());
+    pub(crate) fn walk(tests_paths: &[PathBuf]) -> Self {
+        let trees: Vec<PathBuf> = tests_paths
+            .iter()
+            .map(|t| t.canonicalize().unwrap_or_else(|_| t.clone()))
+            .collect();
+        let root = crate::util::root::common_ancestor(&trees).unwrap_or_default();
         let mut files: BTreeMap<PathBuf, [u8; 32]> = BTreeMap::new();
         let mut units: BTreeMap<PathBuf, Units> = BTreeMap::new();
-        let walker = ignore::WalkBuilder::new(&root)
+        let mut walker = ignore::WalkBuilder::new(trees.first().unwrap_or(&root));
+        for tree in trees.iter().skip(1) {
+            walker.add(tree);
+        }
+        let walker = walker
             .hidden(false)
             .git_ignore(true)
             .git_global(false)
@@ -220,9 +228,12 @@ impl TestTree {
             .flatten()
             .filter(|e| e.file_type().is_some_and(|t| t.is_file()))
             .map(ignore::DirEntry::into_path);
-        let tracked = crate::util::tracked_but_ignored(&root)
-            .into_iter()
-            .map(|rel| root.join(rel));
+        // Per tree, not from `root`: that can hold the source tree too.
+        let tracked = trees.iter().flat_map(|t| {
+            crate::util::tracked_but_ignored(t)
+                .into_iter()
+                .map(move |rel| t.join(rel))
+        });
         for path in walked.chain(tracked) {
             let path = path.as_path();
             // Stale compiled bytecode outside `__pycache__` never affects the run.
@@ -244,6 +255,15 @@ impl TestTree {
                 }
             }
             files.insert(rel, Sha256::digest(&bytes).into());
+        }
+
+        for dir in trees.iter().flat_map(|t| t.ancestors().skip(1)) {
+            let Ok(rel) = dir.strip_prefix(&root) else {
+                continue; // above the root: below
+            };
+            if let Ok(bytes) = std::fs::read(dir.join("conftest.py")) {
+                files.insert(rel.join("conftest.py"), Sha256::digest(&bytes).into());
+            }
         }
 
         let mut whole = Sha256::new();
@@ -359,6 +379,10 @@ pub(crate) fn is_conftest(rel: &Path) -> bool {
 mod tests {
     use super::*;
 
+    fn walk(tests: &Path) -> TestTree {
+        TestTree::walk(&[tests.to_path_buf()])
+    }
+
     fn write(root: &Path, rel: &str, body: &str) {
         let p = root.join(rel);
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();
@@ -385,33 +409,50 @@ mod tests {
     }
 
     fn scoped_a(root: &Path) -> String {
-        TestTree::walk(root).scoped([(Path::new("a/test_a.py"), None)])
+        walk(root).scoped([(Path::new("a/test_a.py"), None)])
     }
 
     #[test]
     fn whole_is_stable_and_tracks_content() {
         let tmp = fixture();
-        let h1 = TestTree::walk(tmp.path()).whole().to_string();
-        assert_eq!(
-            h1,
-            TestTree::walk(tmp.path()).whole(),
-            "must be deterministic"
-        );
+        let h1 = walk(tmp.path()).whole().to_string();
+        assert_eq!(h1, walk(tmp.path()).whole(), "must be deterministic");
         write(tmp.path(), "b/test_b.py", "def test_b(): assert 1\n");
-        assert_ne!(
-            h1,
-            TestTree::walk(tmp.path()).whole(),
-            "any edit changes it"
-        );
+        assert_ne!(h1, walk(tmp.path()).whole(), "any edit changes it");
+    }
+
+    #[test]
+    fn several_trees_leave_out_what_lies_between_except_conftests() {
+        let tmp = fixture();
+        let t = tmp.path();
+        write(t, "c/deep/test_c.py", "def test_c(): pass\n");
+        let walk = || TestTree::walk(&[t.join("a"), t.join("c/deep")]);
+        let scoped = |rel: &str| walk().scoped([(Path::new(rel), None)]);
+        let (whole, a) = (walk().whole().to_string(), scoped("a/test_a.py"));
+        let c = scoped("c/deep/test_c.py");
+        // Source next to the test trees is not a test.
+        write(t, "helpers.py", "changed = 1\n");
+        write(t, "b/test_b.py", "def test_b(): assert 1\n");
+        assert_eq!(walk().whole(), whole);
+        let real = t.canonicalize().unwrap();
+        assert!(walk().relative(&real.join("a/test_a.py")).is_some());
+        assert!(walk().relative(&real.join("b/test_b.py")).is_none());
+        // `c/` is no test tree, but pytest loads its conftest for `c/deep`.
+        write(t, "c/conftest.py", "c = 1\n");
+        assert_ne!(walk().whole(), whole);
+        assert_ne!(scoped("c/deep/test_c.py"), c);
+        assert_eq!(scoped("a/test_a.py"), a);
+        write(t, "conftest.py", "root = 2\n");
+        assert_ne!(scoped("a/test_a.py"), a);
     }
 
     #[test]
     fn whole_ignores_pycache_and_bytecode() {
         let tmp = fixture();
-        let baseline = TestTree::walk(tmp.path()).whole().to_string();
+        let baseline = walk(tmp.path()).whole().to_string();
         write(tmp.path(), "a/__pycache__/test_a.cpython-312.pyc", "junk");
         write(tmp.path(), "a/stale.pyc", "junk");
-        assert_eq!(baseline, TestTree::walk(tmp.path()).whole());
+        assert_eq!(baseline, walk(tmp.path()).whole());
     }
 
     #[test]
@@ -419,11 +460,11 @@ mod tests {
         // Same prune as the mirror: a `.data` fixture the tests read is part of
         // the run; `.pytest_cache` is not.
         let tmp = fixture();
-        let baseline = TestTree::walk(tmp.path()).whole().to_string();
+        let baseline = walk(tmp.path()).whole().to_string();
         write(tmp.path(), ".pytest_cache/v/cache", "junk");
-        assert_eq!(baseline, TestTree::walk(tmp.path()).whole());
+        assert_eq!(baseline, walk(tmp.path()).whole());
         write(tmp.path(), ".data/x.json", "{}");
-        assert_ne!(baseline, TestTree::walk(tmp.path()).whole());
+        assert_ne!(baseline, walk(tmp.path()).whole());
     }
 
     #[test]
@@ -464,7 +505,7 @@ mod tests {
     fn scoped_tracks_a_new_conftest_on_the_chain() {
         let tmp = fixture();
         write(tmp.path(), "a/deep/test_d.py", "def test_d(): pass\n");
-        let fp = |root: &Path| TestTree::walk(root).scoped([(Path::new("a/deep/test_d.py"), None)]);
+        let fp = |root: &Path| walk(root).scoped([(Path::new("a/deep/test_d.py"), None)]);
         let before = fp(tmp.path());
         write(tmp.path(), "a/deep/conftest.py", "new = 1\n");
         assert_ne!(before, fp(tmp.path()));
@@ -478,7 +519,7 @@ mod tests {
         write(tmp.path(), "tests/a/test_a.py", "def test_a(): pass\n");
         let tests = tmp.path().join("tests");
         let fps = || {
-            let tree = TestTree::walk(&tests);
+            let tree = walk(&tests);
             let scoped = tree.scoped([(Path::new("a/test_a.py"), None)]);
             (tree.whole().to_string(), scoped)
         };
@@ -514,7 +555,7 @@ mod tests {
     fn unit_fp(module: &str, test: &str) -> String {
         let tmp = tempfile::tempdir().unwrap();
         write(tmp.path(), "test_m.py", module);
-        TestTree::walk(tmp.path()).scoped([(Path::new("test_m.py"), Some(test))])
+        walk(tmp.path()).scoped([(Path::new("test_m.py"), Some(test))])
     }
 
     #[test]
@@ -591,7 +632,7 @@ mod tests {
         let file = |module: &str| {
             let tmp = tempfile::tempdir().unwrap();
             write(tmp.path(), "test_m.py", module);
-            TestTree::walk(tmp.path()).scoped([(Path::new("test_m.py"), None)])
+            walk(tmp.path()).scoped([(Path::new("test_m.py"), None)])
         };
         assert_eq!(unit_fp(MODULE, "test_gone"), file(MODULE));
         let broken = format!("{MODULE}\ndef test_z(:\n");
@@ -601,7 +642,7 @@ mod tests {
     #[test]
     fn relative_rejects_outside_and_untracked_paths() {
         let tmp = fixture();
-        let tree = TestTree::walk(tmp.path());
+        let tree = walk(tmp.path());
         let root = tmp.path().canonicalize().unwrap();
         assert_eq!(
             tree.relative(&root.join("a/test_a.py")),

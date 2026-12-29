@@ -1,12 +1,40 @@
 # Migrate from mutmut
 
 For projects already running [mutmut](https://github.com/boxed/mutmut)
-that want to move to fermut. Covers config, ignore markers, CLI
-flags, operator names, and what doesn't translate.
+that want to move to fermut. Starts with what you give up, then covers
+config, ignore markers, CLI flags and operator names, and ends with a
+[measured before and after](#worked-example-werkzeug).
 
 If you're still deciding whether to switch, start with the
 [landscape](../concepts/landscape.md) page — it's the honest
 side-by-side.
+
+## What you lose
+
+Check these before you spend time on the rest:
+
+- **Your results and score history.** mutmut's verdicts and mutant ids don't
+  carry over. The first fermut run is a full one, and its score counts
+  [different mutants](#why-the-scores-differ), so set any CI threshold again.
+- **`mutmut browse`.** There is no interactive terminal browser. `fermut show`
+  lists survivors and prints their diffs; `fermut dashboard` is the visual view.
+- **Per-mutant time estimates.** `fermut list --estimate` gives one total, from
+  the timings of earlier runs; `mutmut print-time-estimates` lists each mutant.
+- **Your choice of type checker (3.x).** `type_check_command` runs mypy, pyright
+  or pyrefly; fermut only has its built-in `ty` filter.
+- **Any test command (2.x).** fermut runs pytest, rstest or unittest, not an
+  arbitrary `runner`.
+- **`pre_mutation` / `post_mutation` hooks and `dict_synonyms` (2.x).** See
+  [What doesn't translate](#what-doesnt-translate).
+- **Working without a coverage step.** mutmut finds each function's tests by
+  itself. fermut needs `pytest-cov` and one `fermut coverage` run; without it,
+  every mutant runs the whole suite.
+- **First-run speed on small suites.** mutmut's first run was faster on
+  markupsafe (~9s against ~15s) and pyjwt (~46s against ~53s), and level on
+  more-itertools. fermut was faster on typer
+  ([benchmarks](../reference/benchmarks.md#cold-runs-pinned-oss-repos)).
+
+Ignore markers, skip patterns, file filters and test paths do carry over.
 
 ## TL;DR
 
@@ -54,18 +82,22 @@ works too:
 
 - **mutmut 2.x accepts a bare string or comma list.** Examples:
   `paths_to_mutate = "src/"`, `paths_to_mutate = "src/, lib/"`. The
-  migrator takes the first entry and emits a manual-review note for
-  the rest.
+  second becomes `source_root = ["src/", "lib/"]`, as does a 3.x list
+  or a multi-line `setup.cfg` value.
 - **mutmut 3.x uses TOML lists.** `source_paths = ["src/"]`
   and `pytest_add_cli_args = ["-x", "-q"]` are the canonical forms.
-  A scalar value here is a config error in mutmut itself; the
-  migrator treats a non-list `pytest_add_cli_args` as malformed and
-  surfaces it under manual review rather than guessing how to split
-  it.
+  In `setup.cfg` they are one item per line. The migrator reads both.
+  A quoted scalar in `pyproject.toml` is a config error in mutmut
+  itself, so for `pytest_add_cli_args`, `only_mutate` and
+  `do_not_mutate*` it goes under manual review rather than being split
+  by guesswork.
 - **`pytest_add_cli_args_test_selection` is a *list* of test paths.**
-  fermut still expects a single `tests` directory; if the list has
-  more than one entry, the extras are surfaced as a note. Either
-  pick the most important entry or fold the rest into `pytest_args`.
+  It becomes `tests`, a list when there are several. Options written as
+  one item (`--ignore=tests/slow`) move to `pytest_args`. Other options
+  (`-m unit`) and node ids (`test_x.py::test_y`) go under manual
+  review: `tests` takes directories and files, options belong in
+  `pytest_args`. A `tests` list needs a fermut release newer than 0.11.0,
+  as do a `source_root` list and `include`.
 - **`runner` disappears in 3.x.** mutmut 3 runs only pytest and
   exposes its CLI via `pytest_add_cli_args*`. The
   migrator only writes a `runner` key when it translates a 2.x
@@ -79,18 +111,16 @@ works too:
 
 If your project was on 2.x and the team has been gradually
 porting keys to 3.x in the same `[tool.mutmut]` block, the migrator
-reads both halves and merges them. Keys are processed in sorted
-order, so when both spellings of the same knob are set to different
-values, the alphabetically later key wins. That is the current spelling
-for `source_paths` (beats `paths_to_mutate`), but the **older** spelling
-for the tests path: `tests_dir` sorts after
-`pytest_add_cli_args_test_selection`, so `tests_dir` wins. The coverage
-pair (`use_coverage` / `mutate_only_covered_lines`) isn't a conflict:
-either one set to `true` turns coverage on. `type_check_command` goes
-to manual review. `pytest_add_cli_args` and `runner` are additive — both
-contribute to the final `pytest_args` list. Conflicts are **not**
-flagged today, so prefer to delete the stale spelling before running
-migrate. (Tracking issue welcome if this hits you in practice.)
+reads both halves and merges them. When both spellings of the source key
+are set, `source_paths` wins over `paths_to_mutate`, as in mutmut 3, unless
+it is empty. If that drops a path, the dropped key is listed under manual
+review with its value. `tests_dir` and `pytest_add_cli_args_test_selection`
+both end up in `tests`: mutmut 3 runs the two together.
+
+The other pairs don't conflict. Either of `use_coverage` /
+`mutate_only_covered_lines` set to `true` turns coverage on, and
+`pytest_add_cli_args`, `runner` and `--opt=value` items in the test selection
+all contribute to the final `pytest_args` list.
 
 ## Ignore markers
 
@@ -100,11 +130,11 @@ differs:
 | mutmut                         | fermut                                        |
 |--------------------------------|-----------------------------------------------|
 | `# pragma: no mutate`          | `# fermut: ignore`                            |
-| `# pragma: no cover, no mutate` (3.x: any `# pragma:` comment containing `no mutate`) | `# fermut: ignore`, by hand (see below) |
+| `# pragma: no cover, no mutate` (3.x: any `# pragma:` comment containing `no mutate`) | `# fermut: ignore  # pragma: no cover` |
 | `# pragma: no mutate start` / `end` (3.x) | `# fermut: ignore-start` / `ignore-end` |
 | `# pragma: no mutate block` (3.x) | `# fermut: ignore-block`                   |
 | `do_not_mutate_patterns` (3.x) | `ignore_patterns` (same regexes)              |
-| `do_not_mutate` (3.x)          | `exclude` (globs re-rooted under `source_root`) |
+| `do_not_mutate` (3.x)          | `exclude` (globs re-rooted under a single `source_root`) |
 | (no operator scope)            | `# fermut: ignore[arith-op-swap]` (op-scoped) |
 
 fermut's marker is also operator-scopable — `# fermut: ignore[arith-op-swap]`
@@ -112,12 +142,9 @@ silences only that operator on the line, where mutmut's pragma is
 all-or-nothing. See **[Inline ignore](../reference/operators/inline-ignore.md)**.
 
 `fermut migrate mutmut` does all of the above: it rewrites the pragmas
-in place (region forms included) and writes `exclude` /
-`ignore_patterns` into the generated config. One gap: it only rewrites
-comments that start `# pragma: no mutate`. mutmut 3 also accepts
-`no mutate` later in a pragma list (`# pragma: no cover, no mutate`);
-find those with `grep -rn "pragma:.*, *no mutate" src/` and add
-`# fermut: ignore` by hand. Review the diff before
+in place (region forms included) and writes `include` / `exclude` /
+`ignore_patterns` into the generated config. In a combined pragma
+(`# pragma: no cover, no mutate`) it keeps the other items. Review the diff before
 committing; mutmut pragmas occasionally land on lines where the fermut
 marker wants a narrower operator scope.
 
@@ -157,16 +184,16 @@ Common-key mapping:
 | mutmut key                          | fermut equivalent                                                |
 |-------------------------------------|------------------------------------------------------------------|
 | `paths_to_mutate` (2.x, earlier 3.x) | `source_root` (or positional path on `fermut run`)              |
-| `source_paths` (current)            | `source_root`                                                    |
+| `source_paths` (current)            | `source_root` (a string, or a list for several)                  |
 | `tests_dir` (2.x, earlier 3.x)      | `tests`                                                          |
-| `pytest_add_cli_args_test_selection` (current)| `tests` (first path; extras surface as a note)           |
+| `pytest_add_cli_args_test_selection` (current)| `tests` (a list for several); `--opt=value` items go to `pytest_args` |
 | `runner` (2.x)                      | `runner` (`"pytest"` / `"unittest"`) + `pytest_args`             |
 | `pytest_add_cli_args` (3.x)         | `pytest_args`                                                    |
 | `backup` (2.x)                      | n/a — fermut uses per-worker mirrors (see `isolation`)           |
 | `dict_synonyms` (2.x)               | n/a — see *What doesn't translate*                                |
-| `do_not_mutate` (3.x)               | `exclude` (patterns re-rooted under `source_root`)               |
+| `do_not_mutate` (3.x)               | `exclude` (patterns re-rooted under a single `source_root`)               |
 | `do_not_mutate_patterns` (3.x)      | `ignore_patterns`                                                |
-| `only_mutate` (3.x)                 | n/a — narrow `source_root` or list the rest in `exclude`         |
+| `only_mutate` (3.x)                 | `include` (same globs)                                           |
 | `also_copy`                         | n/a — worker mirror copies the source tree by default            |
 | `pre_mutation` (2.x)                | n/a — see *What doesn't translate*                                |
 | `post_mutation` (2.x)               | n/a — see *What doesn't translate*                                |
@@ -224,7 +251,7 @@ A side-by-side example:
 | `mutmut browse` (3.x)               | `fermut show` (list, then `fermut show N`), or `fermut dashboard` |
 | `mutmut apply <name>` (3.x)         | `fermut show <id> --apply`                      |
 | `mutmut tests-for-mutant <name>` (3.x) | `fermut explain <id>` (lists the covering tests) |
-| `mutmut print-time-estimates` (3.x) | `fermut list` (what a run would test, without running it; no time estimate) |
+| `mutmut print-time-estimates` (3.x) | `fermut list --estimate` (one total for all mutants; needs a fermut release newer than 0.11.0) |
 | `mutmut export-cicd-stats` (3.x)    | `fermut run --json out.json`, then read `.summary` ([CI stats](#ci-stats)) |
 | `mutmut run --max-children N` (3.x) | `fermut run --jobs N`                           |
 | `mutmut badge` (3.x)                | [`fermut badge`](../reference/cli/badge.md) (Shields endpoint JSON) |
@@ -302,10 +329,10 @@ The full fermut catalogue (30 stable, more experimental) lives in
 mutmut features without a fermut equivalent today:
 
 - **`pre_mutation` / `post_mutation` hooks (2.x).** fermut has no
-  per-mutant hook surface. If you used these to reset a fixture or
-  poke a sidecar, fold the logic into your test setup or move it to
-  a `--pytest-arg` plugin invocation. Open an issue if this blocks
-  you — it's been requested before.
+  per-mutant hooks: mutants run as forks of one warm process, side by side.
+  To skip mutants, use `ignore_patterns` or `[[overrides]]`. Coverage picks
+  each mutant's tests. To reset state, use an autouse fixture. To add
+  mutations, write a [custom operator](custom-operators.md).
 - **`timeout_multiplier` / `timeout_constant` (3.x).** Different formula
   (see [Why the scores differ](#why-the-scores-differ)); the migrator
   notes them and leaves fermut's default `timeout_factor`.
@@ -323,42 +350,83 @@ mutmut features without a fermut equivalent today:
   accidentally see a mutated tree from a peer worker. See `isolation`
   in **[Configuration](../reference/configuration.md)**.
 
-## Worked example
+## Worked example: werkzeug
 
-A small project currently running mutmut in CI:
+[werkzeug](https://github.com/pallets/werkzeug) 3.1.8 has 21.5k lines of source
+and 10.2k lines of tests. The project doesn't use mutmut itself: the "before"
+config is the one fermut's benchmark harness runs mutmut 3.8.1 with.
 
-```toml
-# pyproject.toml — before
-[tool.mutmut]
-paths_to_mutate = "src/"
-tests_dir = "tests/"
-runner = "python -m pytest -x -q"
-use_coverage = true
+**Before:**
+
+```ini
+# setup.cfg
+[mutmut]
+source_paths = src/werkzeug
+pytest_add_cli_args_test_selection = tests
+pytest_add_cli_args =
+    --deselect=tests/test_serving.py
+    --deselect
+    tests/test_debug.py::TestDebugHelpers::test_debug_dump
+    --deselect
+    tests/test_datastructures.py::TestFileStorage::test_bytes_proper_sentinel[data0]
+    --deselect
+    tests/test_datastructures.py::TestFileStorage::test_bytes_proper_sentinel[data1]
+    --deselect
+    tests/test_local.py::test_proxy_wrapped
 ```
 
+**After:** `fermut migrate mutmut --pyproject` translates every key and carries
+all five deselects into `pytest_args`. Four of them can then go. Those tests
+inspect frames and wrapped callables, which mutmut's trampolines change; they
+pass under fermut. `test_serving.py` stays out for both tools, because its live
+reloader servers hang.
+
+```toml
+# pyproject.toml, after removing the four
+[tool.fermut]
+source_root = "src/werkzeug"
+tests = "tests"
+pytest_args = ["--deselect=tests/test_serving.py"]
+```
+
+```sh
+fermut coverage
+fermut run
+```
+
+Up to version 0.11.0, `fermut coverage` doesn't read `pytest_args` from the
+config: pass `--pytest-arg=--deselect=tests/test_serving.py` there too.
+
+**Results** on one Apple M4 Max (14 cores), 2026-11-12, fermut v0.7.0:
+
+|                               | mutmut 3.8.1  | fermut                       |
+|-------------------------------|---------------|------------------------------|
+| First run (two runs)          | ~163s / ~161s | ~157s / ~161s, coverage included |
+| Re-run, nothing changed       | ~12s          | ~1.5s                        |
+| First run, 4 CI shards (wall) | no sharding   | ~55s                         |
+| Mutants scored                | 10511         | 7982                         |
+| Score                         | 68.0          | 71.2                         |
+
+- **The first run isn't faster.** The gain is in re-runs and sharding.
+- **The 3.2-point rise is not better testing.** The tests are the same; the two
+  tools score [different mutants](#why-the-scores-differ).
+
+Setup and more repos, including several where mutmut scores higher, are in
+[Benchmarks](../reference/benchmarks.md#a-mutmut-scale-repo-werkzeug).
+
+### The CI job
+
+For a project with `src/` and `tests/`:
+
 ```yaml
-# .github/workflows/mutation.yml — before
+# .github/workflows/mutation.yml, before
 - run: pip install mutmut
-- run: coverage run -m pytest
 - run: mutmut run
 - run: mutmut results
 ```
 
-After:
-
-```toml
-# pyproject.toml — after  (drop the [tool.mutmut] block; `fermut migrate
-# mutmut --pyproject` writes the [tool.fermut] block for you)
-[tool.fermut]
-source_root = "src/"
-tests = "tests/"
-runner = "pytest"
-pytest_args = ["-x", "-q"]
-coverage = ".coverage"
-```
-
 ```yaml
-# .github/workflows/fermut.yml — after
+# .github/workflows/fermut.yml, after
 - run: uv tool install fermut
 # `fermut coverage` writes the .coverage database fermut reads directly.
 # Or, manually: COVERAGE_CORE=ctrace pytest --cov=src --cov-context=test && coverage json -o

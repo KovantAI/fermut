@@ -9,6 +9,7 @@
 //! sections live as modules here instead.
 
 mod common;
+mod custom_ops;
 mod docs_sync;
 mod examples;
 mod smoke;

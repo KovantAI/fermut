@@ -17,10 +17,11 @@ use ruff_python_ast::{
 use ruff_python_parser::parse_module;
 use ruff_text_size::{Ranged, TextRange, TextSize};
 
+use super::custom::Candidate;
 use super::ignore::{collect_from_tokens, IgnoreMap};
 use super::lexeme::{
-    augop_lexeme, binop_lexeme, cmpop_lexeme, is_empty_bytes_literal, is_empty_string_literal,
-    swap_string_case, wrap_with_sentinel,
+    augop_lexeme, binop_lexeme, cmpop_lexeme, format_float, format_int, is_empty_bytes_literal,
+    is_empty_string_literal, split_radix, swap_string_case, wrap_with_sentinel,
 };
 use super::operators::{
     Operator, ARITH_SWAPS, AUG_ASSIGN_SWAPS, BOOL_SWAPS, BOUNDARY_SWAPS, COMPARE_SWAPS,
@@ -29,7 +30,13 @@ use super::operators::{
 use super::region::{self, LogicForm};
 use super::{Mutant, SiteTag};
 
+/// Every built-in mutant of one file.
 pub fn collect(path: &Path, source: &str) -> Result<Vec<Mutant>> {
+    collect_with(path, source, &[])
+}
+
+/// [`collect`], plus the mutants `custom_ops` proposed for the file.
+pub(super) fn collect_with(path: &Path, source: &str, custom: &[Candidate]) -> Result<Vec<Mutant>> {
     let parsed = parse_module(source).with_context(|| format!("parsing {}", path.display()))?;
     let module = parsed.syntax();
 
@@ -47,10 +54,12 @@ pub fn collect(path: &Path, source: &str) -> Result<Vec<Mutant>> {
         body_line: 0,
         truth_positions: HashSet::new(),
         identity_operands: HashSet::new(),
+        stmts: Vec::new(),
     };
     for stmt in &module.body {
         collector.visit_stmt(stmt);
     }
+    collector.push_custom(custom);
     let anchors = crate::ast_hash::Anchors::from_module(module);
     for m in &mut collector.out {
         m.key = match anchors.locate(m.range) {
@@ -114,66 +123,6 @@ fn line_start_offsets(source: &str) -> Vec<usize> {
     starts
 }
 
-/// Classify an underscore-stripped Python integer lexeme as `(digits, radix)`
-/// for [`i64::from_str_radix`]. Returns `None` for anything that isn't a plain
-/// integer — floats, exponents (`1e3`), or lexemes with stray characters — so
-/// the caller falls through to float parsing.
-fn split_radix(cleaned: &str) -> Option<(&str, u32)> {
-    if let Some(rest) = cleaned
-        .strip_prefix("0x")
-        .or_else(|| cleaned.strip_prefix("0X"))
-    {
-        return Some((rest, 16));
-    }
-    if let Some(rest) = cleaned
-        .strip_prefix("0o")
-        .or_else(|| cleaned.strip_prefix("0O"))
-    {
-        return Some((rest, 8));
-    }
-    if let Some(rest) = cleaned
-        .strip_prefix("0b")
-        .or_else(|| cleaned.strip_prefix("0B"))
-    {
-        return Some((rest, 2));
-    }
-    // Plain decimal only if every char is a digit; `1.5` / `1e3` fall through.
-    if !cleaned.is_empty() && cleaned.bytes().all(|b| b.is_ascii_digit()) {
-        return Some((cleaned, 10));
-    }
-    None
-}
-
-/// Format an `i128` back into a literal of the given radix, preserving the
-/// `0x`/`0o`/`0b` prefix (and sign) so a shifted `0xFF` reads as `0x100`. Widened
-/// past `i64` so literals above `i64::MAX` (e.g. `99999999999999999999`) still
-/// produce int-typed mutants instead of being silently dropped.
-fn format_int(x: i128, radix: u32) -> String {
-    let (sign, mag) = if x < 0 {
-        ("-", x.unsigned_abs())
-    } else {
-        ("", x as u128)
-    };
-    match radix {
-        16 => format!("{sign}0x{mag:X}"),
-        8 => format!("{sign}0o{mag:o}"),
-        2 => format!("{sign}0b{mag:b}"),
-        _ => x.to_string(),
-    }
-}
-
-/// Format an `f64` as a Python float literal, ensuring a decimal point survives
-/// so integer-valued results (`6.0`) don't collapse to `int` syntax (`6`) and
-/// silently change the literal's type.
-fn format_float(x: f64) -> String {
-    let s = x.to_string();
-    if s.contains('.') || s.contains('e') {
-        s
-    } else {
-        format!("{s}.0")
-    }
-}
-
 struct Collector<'a> {
     file: PathBuf,
     source: &'a str,
@@ -207,6 +156,9 @@ struct Collector<'a> {
     /// kills the mutant whatever the tests do; none-to-value there uses the
     /// same empty-string object spelled `str()` instead.
     identity_operands: HashSet<TextRange>,
+    /// Every statement seen, outer before inner, with the lines a mutant in it
+    /// records (`stmt_line`, `body_line`); `None` for a bare literal.
+    stmts: Vec<(TextRange, Option<(u32, u32)>)>,
 }
 
 /// Region tag for a mutant of a single-op ordering compare `orig` → `repl`.
@@ -237,6 +189,24 @@ impl<'a> Collector<'a> {
         self.line_starts.partition_point(|&off| off <= start) as u32
     }
 
+    /// Emit the project's own mutants. A bare literal's are dropped: like the
+    /// built-in ones, they would be equivalent.
+    fn push_custom(&mut self, custom: &[Candidate]) {
+        for c in custom {
+            let innermost = self.stmts.iter().rev();
+            let stmt = innermost
+                .filter(|(r, _)| r.contains_range(c.range))
+                .map(|(_, lines)| *lines)
+                .next();
+            (self.stmt_line, self.body_line) = match stmt {
+                Some(Some(lines)) => lines,
+                Some(None) => continue,
+                None => (0, 0),
+            };
+            self.push(Operator::Custom(c.op), c.range, &c.replacement);
+        }
+    }
+
     fn push(&mut self, op: Operator, range: TextRange, replacement: &str) {
         self.push_site(op, range, replacement, None);
     }
@@ -256,12 +226,16 @@ impl<'a> Collector<'a> {
         // `annotation_ranges` holds the `|` and `None`-arm tokens of union
         // annotations, whose generic mutation raises at def-time (`str & None` /
         // `str | ""`). Suppress any operator landing inside one; the dedicated
-        // type-annotation operators are exempt (they emit the valid union drop).
+        // type-annotation operators are exempt (they emit the valid union drop),
+        // and so are the project's own, which chose the replacement for it.
         // Ranges are token-precise, so `Literal[N]` / `Annotated[..]` values —
         // even inside the same union — still mutate.
         let is_annotation_op = matches!(
             op,
-            Operator::NumericTypeSwap | Operator::OptionalTypeDrop | Operator::ContainerTypeSwap
+            Operator::NumericTypeSwap
+                | Operator::OptionalTypeDrop
+                | Operator::ContainerTypeSwap
+                | Operator::Custom(_)
         );
         if !is_annotation_op
             && self
@@ -1091,6 +1065,7 @@ impl<'a> Collector<'a> {
 impl<'ast, 'a> SourceOrderVisitor<'ast> for Collector<'a> {
     fn visit_stmt(&mut self, stmt: &'ast Stmt) {
         if is_bare_literal_stmt(stmt) {
+            self.stmts.push((stmt.range(), None));
             return;
         }
         // Innermost enclosing statement wins, and is restored on the way out,
@@ -1157,6 +1132,8 @@ impl<'ast, 'a> SourceOrderVisitor<'ast> for Collector<'a> {
             }
             _ => {}
         }
+        self.stmts
+            .push((stmt.range(), Some((self.stmt_line, self.body_line))));
         walk_stmt(self, stmt);
         self.stmt_line = outer_stmt_line;
         self.body_line = outer_body_line;

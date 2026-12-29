@@ -1,7 +1,7 @@
 //! `fermut cache`: what a run would do with each mutant's cache entry, decided
 //! the way [`super::evaluate_admitted`] decides it, without running anything.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -13,16 +13,16 @@ use super::identity::{
     survivor_basis,
 };
 use super::{
-    analyze_unique_files, narrow_to_baseline, prepare_candidates, retain_requested_ops,
+    analyze_unique_files, known_rejector, narrow_to_baseline, retain_requested_ops,
     select_candidates, FileArtifacts,
 };
 use crate::cache::Cache;
 use crate::config::{CacheScope, Config, Selection};
 use crate::cov_identity::CovIdentity;
-use crate::filter;
+use crate::filter::{self, select::TIME_BUDGET_FILTER};
 use crate::history::compute_scope_prefix;
-use crate::mutator::{self, Mutant};
-use crate::report::{Counts, MutantOutcome};
+use crate::mutator::Mutant;
+use crate::report::{Counts, MutantOutcome, Report};
 use crate::test_tree::TestTree;
 
 /// How the next run would serve a mutant.
@@ -84,17 +84,32 @@ pub struct CacheProbe {
     /// [`Lookup::KillerHit`]), the mutant ledger applied: what every run so
     /// far adds up to.
     pub verdicts: Counts,
+    /// One per probe: its verdict when still valid, else a skip, by the filter
+    /// that rejects it or as [`TIME_BUDGET_FILTER`] (not tested yet).
+    pub outcomes: Vec<MutantOutcome>,
+}
+
+impl CacheProbe {
+    /// The report a `--max-time` run of `cfg` would give with no time to test
+    /// anything.
+    pub fn into_report(self, cfg: &Config) -> Report {
+        let mut report = Report::new(self.outcomes);
+        report.config_hash = Some(crate::history::universe_hash(cfg));
+        report.coverage_selection = Some(cfg.coverage.contexts.is_some());
+        report.env = Some(crate::report::env::RunEnv::capture(cfg));
+        report
+    }
 }
 
 /// Probe the cache at `cfg.sidecars.cache_path` against the mutants `cfg` generates.
 /// With `select`, only those mutants are probed (each selector must match).
 pub fn probe(cfg: &Config, select: Option<&Selection>) -> Result<CacheProbe> {
-    let all: Vec<Arc<Mutant>> =
-        mutator::collect_from_tree(&cfg.source_root, &cfg.exclude, &cfg.ignore_patterns)
-            .with_context(|| format!("collecting mutations under {}", cfg.source_root.display()))?
-            .into_iter()
-            .map(Arc::new)
-            .collect();
+    let all: Vec<Arc<Mutant>> = cfg
+        .collect_mutants()
+        .with_context(|| format!("collecting mutations under {}", cfg.source_root.display()))?
+        .into_iter()
+        .map(Arc::new)
+        .collect();
     let root = crate::util::root::resolve_root(&cfg.source_root);
     let cache = Cache::load_inspect(&cfg.sidecars.cache_path);
     let orphans = orphans(&cache, &all, &root);
@@ -111,7 +126,7 @@ pub fn probe(cfg: &Config, select: Option<&Selection>) -> Result<CacheProbe> {
     if let (CacheScope::Coverage, Some(ctx)) = (cfg.sidecars.cache_scope, &cfg.coverage.contexts) {
         files.cov = Some(CovIdentity::build(
             ctx,
-            &cfg.tests_path(),
+            &cfg.tests_paths(),
             files.hashes.keys().map(std::path::PathBuf::as_path),
         ));
     }
@@ -120,21 +135,22 @@ pub fn probe(cfg: &Config, select: Option<&Selection>) -> Result<CacheProbe> {
         mutants.retain(|m| ids.contains(&m.id));
     }
     let prefix = compute_scope_prefix(cfg);
-    let tree = TestTree::walk(&cfg.tests_path());
+    let tree = TestTree::walk(&cfg.tests_paths());
     // The narrowing the last baseline's deselection gives a run, as `prepare`.
     let narrowed = cache
         .deselection(&deselection_key(cfg, &prefix, &tree))
         .and_then(|d| narrow_to_baseline(cfg, d));
     let cfg = narrowed.as_ref().unwrap_or(cfg);
-    let admitted: HashSet<String> = prepare_candidates(&filter::build_chain(cfg)?, &mutants)
-        .into_iter()
-        .map(|m| m.id.clone())
+    let chain = filter::build_chain(cfg)?;
+    let rejected: HashMap<&str, &str> = mutants
+        .iter()
+        .filter_map(|m| Some((m.id.as_str(), known_rejector(&chain, m)?)))
         .collect();
 
     let probes: Vec<Probe> = mutants
         .iter()
         .map(|m| {
-            if admitted.contains(&m.id) {
+            if !rejected.contains_key(m.id.as_str()) {
                 classify(cfg, &cache, &files, &prefix, &tree, m)
             } else {
                 Probe {
@@ -148,18 +164,33 @@ pub fn probe(cfg: &Config, select: Option<&Selection>) -> Result<CacheProbe> {
             }
         })
         .collect();
-    let mut valid: Vec<MutantOutcome> = mutants
+    let mut outcomes: Vec<MutantOutcome> = mutants
         .iter()
         .zip(&probes)
-        .filter(|(_, p)| matches!(p.lookup, Lookup::Hit | Lookup::KillerHit))
-        .filter_map(|(m, p)| Some(cache.get(&p.key)?.outcome.clone().rebind(m.clone())))
+        .map(|(m, p)| {
+            let entry = match p.lookup {
+                Lookup::Hit | Lookup::KillerHit => cache.get(&p.key),
+                _ => None,
+            };
+            match entry {
+                Some(e) => e.outcome.clone().rebind(m.clone()),
+                None => {
+                    let filter = rejected.get(m.id.as_str()).copied();
+                    MutantOutcome::skipped(m.clone(), filter.unwrap_or(TIME_BUDGET_FILTER))
+                }
+            }
+        })
         .collect();
-    crate::ledger::apply(&cfg.sidecars.ledger_path, &files.root, &mut valid, false)?;
+    crate::ledger::apply(&cfg.sidecars.ledger_path, &files.root, &mut outcomes, false)?;
     Ok(CacheProbe {
         cache,
         probes,
         orphans,
-        verdicts: Counts::of(&valid),
+        verdicts: Counts {
+            skipped: 0,
+            ..Counts::of(&outcomes)
+        },
+        outcomes,
     })
 }
 
@@ -325,6 +356,7 @@ fn list(tests: &[String]) -> String {
 mod tests {
     use super::*;
     use crate::config::SidecarConfig;
+    use crate::mutator;
 
     #[test]
     fn orphans_are_dead_keys_in_mutated_or_deleted_files_only() {
@@ -378,7 +410,7 @@ mod tests {
         let mut files = analyze_unique_files(&all, false, false);
         files.root = crate::util::root::resolve_root(&cfg.source_root);
         let prefix = compute_scope_prefix(&cfg);
-        let tree = TestTree::walk(&cfg.tests_path());
+        let tree = TestTree::walk(&cfg.tests_paths());
         let m = all.iter().find(|m| m.line == 1).unwrap();
         let key = m.relative_key(&files.root);
         let hash = mutant_identity_hash(&cfg, m, &files.hashes, &files.scope_maps, None).unwrap();
@@ -493,7 +525,7 @@ mod tests {
         let root = crate::util::root::resolve_root(&cfg.source_root);
         let files = analyze_unique_files(&all, false, false);
         let prefix = compute_scope_prefix(&cfg);
-        let tree = TestTree::walk(&cfg.tests_path());
+        let tree = TestTree::walk(&cfg.tests_paths());
         let on = |line: u32| all.iter().filter(move |m| m.line == line);
         let (l1, l2): (Vec<_>, Vec<_>) = (on(1).collect(), on(2).collect());
         assert!(l1.len() >= 8 && l2.len() >= 2 && on(3).count() > 0);

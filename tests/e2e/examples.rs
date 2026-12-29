@@ -3,6 +3,7 @@
 use std::path::PathBuf;
 
 use assert_cmd::Command;
+use predicates::prelude::PredicateBooleanExt;
 use predicates::str::contains;
 
 use crate::common::*;
@@ -37,6 +38,69 @@ fn no_config_env_skips_broken_fermut_toml() {
         .assert()
         .success()
         .stdout(contains("arith-op-swap"));
+}
+
+// `--config` replaces the search: it beats a nearer fermut.toml and
+// FERMUT_NO_CONFIG, and its paths are relative to its own directory.
+#[test]
+fn config_flag_names_the_config_file() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    for dir in ["src", "ci"] {
+        std::fs::create_dir(root.join(dir)).unwrap();
+    }
+    let write = |f: &str, body: &str| std::fs::write(root.join(f), body).unwrap();
+    write("pyproject.toml", "[project]\nname = \"x\"\n");
+    write("fermut.toml", "not = [valid toml");
+    write("src/m.py", "def f(a):\n    return a + 1 > 2\n");
+    write(
+        "ci/pr.toml",
+        "source_root = \"../src\"\nops = [\"arith-op-swap\"]\n",
+    );
+    let fermut = |args: &[&str]| {
+        let mut c = Command::cargo_bin("fermut").unwrap();
+        c.current_dir(root)
+            .env_remove("FERMUT_NO_CONFIG")
+            .args(args);
+        c
+    };
+    let only_arith = |mut c: Command| {
+        c.assert()
+            .success()
+            .stdout(contains("arith-op-swap"))
+            .stdout(contains("boundary-shift").not());
+    };
+    only_arith(fermut(&["list", "--config", "ci/pr.toml"]));
+    only_arith(fermut(&["--config", "ci/pr.toml", "list"]));
+
+    // Globs still match from the project root, not only from `ci/`.
+    write("src/skipped.py", "def g(a):\n    return a - 1\n");
+    for (key, name) in [("exclude", "src/skipped.py"), ("include", "src/m.py")] {
+        let body = format!("source_root = \"../src\"\n{key} = [\"{name}\"]\n");
+        write("ci/globs.toml", &body);
+        fermut(&["list", "--config", "ci/globs.toml"])
+            .assert()
+            .success()
+            .stdout(contains("m.py"))
+            .stdout(contains("skipped.py").not());
+    }
+    std::fs::remove_file(root.join("src/skipped.py")).unwrap();
+
+    let mut no_config = fermut(&["list", "--config", "ci/pr.toml"]);
+    no_config.env("FERMUT_NO_CONFIG", "1");
+    only_arith(no_config);
+
+    // A typo stops commands that never look at the config, too.
+    fermut(&["score", "--config", "ci/typo.toml"])
+        .assert()
+        .code(3)
+        .stderr(contains("ci/typo.toml"));
+
+    // `migrate --config` still names the file to translate.
+    write("mut.cfg", "[mutmut]\npaths_to_mutate = src\n");
+    fermut(&["migrate", "mutmut", "--dry-run", "--config", "mut.cfg"])
+        .assert()
+        .success();
 }
 
 // `fermut hom` refuses up front without coverage or with the unittest runner.
@@ -183,17 +247,17 @@ fn smart_order_builds_sidecar_and_keeps_verdict() {
     // coverage-selected id has and `order()` can lift. If pytest ever normalizes
     // ids differently from what we pass as positionals, this assertion trips.
     //
-    // Sidecar shape: `{ file : { operator : { nodeid : count } } }`.
+    // Sidecar shape: `{ file : { operator : { nodeid : [kills, last] } } }`.
     let raw = std::fs::read_to_string(&sidecar).expect("sidecar readable");
     let ko: serde_json::Value = serde_json::from_str(&raw).expect("sidecar is valid JSON");
     let mut recorded = 0usize;
     for (_file, ops) in ko.as_object().expect("top level is a map") {
         for (_op, nodeids) in ops.as_object().expect("operator level is a map") {
-            for (nodeid, count) in nodeids.as_object().expect("nodeid level is a map") {
+            for (nodeid, tally) in nodeids.as_object().expect("nodeid level is a map") {
                 recorded += 1;
                 assert!(
-                    count.as_u64().is_some_and(|c| c >= 1),
-                    "kill count for {nodeid:?} must be >= 1, got {count}"
+                    tally[0].as_u64().is_some_and(|c| c >= 1),
+                    "kill count for {nodeid:?} must be >= 1, got {tally}"
                 );
                 // A well-formed pytest nodeid is `path::test`. A bare path (a
                 // collection error) or a whitespace-truncated id would fail here.
@@ -1419,6 +1483,10 @@ fn tests_writing_under_home_neither_race_nor_touch_the_real_home() {
         ran.iter().all(|o| o["status"] == "survived"),
         "no test checks f, so a kill here is the race: {ran:#?}"
     );
+    // `fermut coverage` uses rstest when it is installed, and rstest keeps its
+    // own cache there. `remove_dir` leaves a `.cache` that holds anything else.
+    let _ = std::fs::remove_dir_all(real_home.join(".cache/rstest"));
+    let _ = std::fs::remove_dir(real_home.join(".cache"));
     let left: Vec<_> = std::fs::read_dir(&real_home).unwrap().collect();
     assert!(left.is_empty(), "wrote into the real home: {left:?}");
 }

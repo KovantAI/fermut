@@ -92,7 +92,9 @@ def selection(m):
     counts = kill_order.get(
         str(Path(m["file"]).resolve().relative_to(src_root)), {}
     ).get(m["operator"], {})
-    return sorted(ids, key=lambda t: -counts.get(t, 0))
+    # A count is `[kills, last_kill]`, or a bare number from older versions.
+    kills = {t: c[0] if isinstance(c, list) else c for t, c in counts.items()}
+    return sorted(ids, key=lambda t: -kills.get(t, 0))
 
 
 # --- template ------------------------------------------------------------------

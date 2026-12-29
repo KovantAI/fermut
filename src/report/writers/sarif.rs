@@ -65,7 +65,7 @@ impl Report {
                 "tool": { "driver": {
                     "name": "fermut",
                     "semanticVersion": env!("CARGO_PKG_VERSION"),
-                    "informationUri": env!("CARGO_PKG_HOMEPAGE"),
+                    "informationUri": env!("CARGO_PKG_REPOSITORY"),
                     "rules": rules,
                 } },
                 "columnKind": "utf16CodeUnits",

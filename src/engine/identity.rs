@@ -2,7 +2,7 @@
 //! survivor bases and the survivor-delta re-check. The run-wide part of the
 //! scope is [`crate::history::compute_scope_prefix`].
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
@@ -43,9 +43,16 @@ pub(super) fn deselection_key(cfg: &Config, scope_prefix: &str, test_tree: &Test
             .unwrap_or_default()
             .as_bytes(),
     );
-    let tests = cfg.tests_path();
-    let tests = tests.canonicalize().unwrap_or(tests);
-    for dir in tests.ancestors().skip(1) {
+    let tests: Vec<PathBuf> = cfg
+        .tests_paths()
+        .into_iter()
+        .map(|t| t.canonicalize().unwrap_or(t))
+        .collect();
+    let mut seen = HashSet::new();
+    for dir in tests.iter().flat_map(|t| t.ancestors().skip(1)) {
+        if !seen.insert(dir) {
+            continue;
+        }
         for name in CONFIGS {
             let path = dir.join(name);
             if let Ok(body) = std::fs::read(&path) {
@@ -386,6 +393,7 @@ mod tests {
     use crate::config::{MemoryCap, RunnerKind};
     use crate::engine::tests::{arith_mutant, base_test_config, ScopeFixture};
     use crate::engine::*;
+    use crate::mutator;
     use ruff_text_size::{TextRange, TextSize};
     use std::collections::HashSet;
 
@@ -722,7 +730,7 @@ mod tests {
 
     /// Only `config_hash`: which mutants are scored, or keyed per mutant.
     const HISTORY_ONLY: &[Change] = &[
-        ("tests", |c| c.tests = Some(c.source_root.join("t"))),
+        ("tests", |c| c.tests = vec![c.source_root.join("t")]),
         ("ty_filter", |c| c.ty_filter = false),
         ("ruff_filter", |c| c.ruff_filter = true),
         ("tce", |c| c.tce = true),
@@ -752,8 +760,16 @@ mod tests {
         ("shard", |c| c.shard = Some((1, 2))),
         ("mutants_from", |c| c.mutants_from = Some("r.json".into())),
         ("equiv_detect", |c| c.equiv_detect = false),
+        ("paths", |c| c.include.paths = vec!["a/**".into()]),
         ("exclude", |c| c.exclude = vec!["a/**".into()]),
         ("ignore_patterns", |c| c.ignore_patterns = vec!["x".into()]),
+        ("custom_ops", |c| {
+            c.custom_ops = Some(mutator::custom::CustomOps {
+                targets: [("x".into(), "m:f".into())].into(),
+                python: "python3".into(),
+                cwd: ".".into(),
+            })
+        }),
         ("only_dominators", |c| c.only_dominators = true),
     ];
 
@@ -766,6 +782,9 @@ mod tests {
     const NEITHER: &[Change] = &[
         // Which target, not how it's scored; the tests dir stays the same.
         ("source_root", |c| c.source_root = c.source_root.join("pkg")),
+        ("source_roots", |c| {
+            c.source_roots = vec![c.source_root.join("pkg")]
+        }),
         ("jobs", |c| c.jobs = Some(3)),
         ("schemata", |c| c.exec.schemata = !c.exec.schemata),
         ("isolation", |c| {
@@ -777,6 +796,13 @@ mod tests {
         ("verify_baseline", |c| c.exec.verify_baseline = false),
         ("keep_output", |c| c.exec.keep_output = true),
         ("roots", |c| c.overrides.roots = vec!["/r".into()]),
+        ("roots", |c| c.include.roots = vec!["/r".into()]),
+        // Compiled from `paths`, which is hashed.
+        ("globs", |c| {
+            let mut b = globset::GlobSetBuilder::new();
+            b.add(globset::Glob::new("a").unwrap());
+            c.include.globs = b.build().unwrap()
+        }),
         ("unselected", |c| {
             c.coverage.unselected = Some(Arc::default())
         }),
@@ -819,7 +845,7 @@ mod tests {
             std::fs::create_dir_all(root.join(dir)).unwrap();
         }
         let args = <Run as clap::Parser>::parse_from(["fermut", "--python", "/pin/python"]).args;
-        crate::cli::build_config::build_config(root.to_path_buf(), args).unwrap()
+        crate::cli::build_config::build_config([root.to_path_buf()], args).unwrap()
     }
 
     #[test]
@@ -853,7 +879,15 @@ mod tests {
 
         // Every setting is listed. `{:#?}` prints fields of `Config` indented
         // by 4 and those of the structs grouped in it by 8.
-        let groups = ["exec", "coverage", "sidecars", "overrides", "high", "low"];
+        let groups = [
+            "exec",
+            "coverage",
+            "sidecars",
+            "overrides",
+            "include",
+            "high",
+            "low",
+        ];
         let mut fields: Vec<String> = format!("{base:#?}")
             .lines()
             .filter_map(|l| {
@@ -893,7 +927,7 @@ mod tests {
             let root = tmp.path().canonicalize().unwrap();
             let mut c = default_config(&root);
             c.source_root = root.join("pkg");
-            c.tests = Some(root.join("tests"));
+            c.tests = vec![root.join("tests")];
             c.coverage.path = Some(root.join(".coverage"));
             c.exec.python = Some(root.join(".venv/bin/python"));
             c.unittest_top_level = Some(root.clone());

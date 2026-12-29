@@ -82,6 +82,14 @@ pub struct Cli {
     #[arg(short = 'q', long, global = true)]
     quiet: bool,
 
+    /// Read this config file instead of searching for `fermut.toml` or
+    /// `[tool.fermut]`. Any file name works; a `pyproject.toml` needs a
+    /// `[tool.fermut]` table. Paths in the file are relative to its directory.
+    // `fermut migrate` has its own `--config` (the file to translate). Same
+    // arg id, so clap keeps that one there.
+    #[arg(long, global = true, value_name = "FILE")]
+    config: Option<PathBuf>,
+
     #[command(subcommand)]
     cmd: Cmd,
 }
@@ -179,6 +187,12 @@ pub(crate) struct FilterArgs {
     #[arg(long, value_enum, value_name = "PROFILE")]
     pub operators: Option<OperatorProfileCli>,
 
+    /// Mutate only files matching these globs. Repeatable. Relative to the
+    /// source root or the project root; `--exclude` still applies. Example:
+    /// `--include 'src/api/**'`.
+    #[arg(long = "include", value_name = "GLOB")]
+    pub include: Vec<String>,
+
     /// Exclude paths from mutation collection. Repeatable. Patterns are
     /// globs matched against paths relative to the source root. Examples:
     /// `--exclude 'alembic/**' --exclude 'tests/integration/**'`.
@@ -194,9 +208,10 @@ pub(crate) struct FilterArgs {
 #[derive(Args, Debug, Clone, Default)]
 pub(crate) struct RunConfigArgs {
     /// Test directory passed to pytest. Defaults to `<path>/tests` (beside a
-    /// file `<path>`), else the project root's `tests/`.
-    #[arg(long)]
-    pub tests: Option<PathBuf>,
+    /// file `<path>`), else the project root's `tests/`. Repeat for several
+    /// (pytest and rstest runners).
+    #[arg(long, value_name = "PATH")]
+    pub tests: Vec<PathBuf>,
 
     /// Parallel worker count. Defaults to logical CPU count.
     #[arg(long)]
@@ -853,6 +868,11 @@ pub(crate) fn report_and_target(
 
 impl Cli {
     pub fn run(self) -> Result<()> {
+        if let Some(path) = &self.config {
+            if !matches!(self.cmd, Cmd::Migrate(_)) {
+                crate::config::use_config_file(path)?;
+            }
+        }
         match self.cmd {
             Cmd::Run(args) => subcmd::run::run(args.into()),
             Cmd::Show(args) => subcmd::show::run(args),
@@ -1014,11 +1034,15 @@ mod tests {
         // `run .` is the cwd, not "use source_root": CI passing `.` got the
         // config's `src` root and every `src/...` exclude glob missed.
         let path = |argv: &[&str]| match Cli::try_parse_from(argv).unwrap().cmd {
-            Cmd::Run(a) => a.path,
+            Cmd::Run(a) => a.paths,
             _ => unreachable!(),
         };
-        assert_eq!(path(&["fermut", "run"]), None);
-        assert_eq!(path(&["fermut", "run", "."]), Some(PathBuf::from(".")));
+        assert!(path(&["fermut", "run"]).is_empty());
+        assert_eq!(path(&["fermut", "run", "."]), [PathBuf::from(".")]);
+        assert_eq!(
+            path(&["fermut", "run", "src", "--jobs", "2", "lib"]),
+            [PathBuf::from("src"), PathBuf::from("lib")]
+        );
     }
 
     #[test]

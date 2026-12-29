@@ -1,12 +1,14 @@
 //! Mutation generation.
 //!
 //! - `operators` — the set of supported mutation operators + lexeme swap tables.
+//! - `custom` — the project's own operators (`custom_ops`), run in Python.
 //! - `visitor` — AST traversal that emits candidate `Mutant`s for each
 //!   operator on a single Python source file.
 //! - `loader` — walks a source tree, opens each `.py` file, runs the visitor.
 //! - `region` — ROR / logical region model behind the `--operators` profiles.
 //! - `encoding` — handles UTF-8 BOM stripping and PEP 263 encoding directives.
 
+pub mod custom;
 pub mod encoding;
 pub mod ignore;
 mod lexeme;
@@ -22,7 +24,9 @@ use std::path::{Path, PathBuf};
 use ruff_text_size::TextRange;
 use serde::{Deserialize, Serialize};
 
-pub use loader::collect_from_tree;
+pub use loader::collect_from_roots;
+#[cfg(test)]
+pub(crate) use loader::collect_from_tree;
 pub use operators::Operator;
 
 /// A single source-level mutation: replace `range` in `file` with `replacement`.

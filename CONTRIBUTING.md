@@ -19,7 +19,16 @@ cargo test --all-features
 # Optional: install pre-commit hooks so each commit runs fmt/clippy/check.
 pipx install pre-commit
 pre-commit install
+pre-commit run --all-files   # the whole tree, once
 ```
+
+The hooks are in `.pre-commit-config.yaml`. Tests are left out on purpose:
+they run in CI.
+
+Looking for something to start on? Try the issues labelled
+[good first issue](https://github.com/KovantAI/fermut/labels/good%20first%20issue).
+[Governance](docs/reference/policies/governance.md) says who decides what
+gets merged.
 
 The bundled sample lives in `examples/sample/`. Smoke-test mutation generation:
 
@@ -32,7 +41,7 @@ cargo run -- list examples/sample/src
 
 | Tool | Version | Why |
 |------|---------|-----|
-| Rust | **1.83+** (MSRV declared in `Cargo.toml`) | Build the crate. CI's `msrv` job enforces this. |
+| Rust | **1.83+** (MSRV declared in `Cargo.toml`) | Build the crate. CI's `msrv` job enforces this ([policy](docs/reference/policies/msrv.md)). |
 | Python | 3.10+ | Target language; the bundled sample's tests need it. |
 | `pytest`, `rstest` *or* stdlib `unittest` | latest | Only required when you actually run mutants. All three runners are supported. |
 | `ty` | latest | Optional: the ty filter (on by default) runs in-process. The binary is only needed with `FERMUT_TY_EMBEDDED=0` or when the embedded checker can't be built. |

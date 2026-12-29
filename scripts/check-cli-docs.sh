@@ -6,7 +6,7 @@
 # Every subcommand needs docs/reference/cli/<cmd>.md, and every long flag
 # its `--help` declares must appear on that page. A page that takes another
 # command's flags wholesale says so with `<!-- cli-docs: inherits <cmd> -->`,
-# and that command's page then counts too. The global -q/-v flags are
+# and that command's page then counts too. The global -q/-v/--config flags are
 # documented once, on docs/reference/cli/index.md.
 set -euo pipefail
 
@@ -31,7 +31,7 @@ for cmd in $commands; do
   flags=$("$fermut" "$cmd" --help \
     | grep -oE '^ +(-[a-zA-Z], )?--[a-z][a-z0-9-]*' \
     | grep -oE -- '--[a-z][a-z0-9-]*' \
-    | grep -vxE -- '--(help|quiet|verbose)' | sort -u || true)
+    | grep -vxE -- '--(help|quiet|verbose|config)' | sort -u || true)
   missing=()
   for flag in $flags; do
     grep -qE -- "${flag}([^a-z0-9-]|$)" "${pages[@]}" || missing+=("$flag")

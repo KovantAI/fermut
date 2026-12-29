@@ -97,6 +97,7 @@ nav:
       - Features: getting-started/features.md
       - Getting help: getting-started/getting-help.md
       - Evaluating fermut for your team: getting-started/evaluating.md
+      - Case study: getting-started/case-study.md
   - Guides:
       - guides/index.md
       - Local use:
@@ -206,6 +207,7 @@ nav:
       - mutmut parity: reference/parity.md
       - Policies:
           - reference/policies/index.md
+          - Governance: reference/policies/governance.md
           - Versioning: reference/policies/versioning.md
           - MSRV: reference/policies/msrv.md
           - Python versions: reference/policies/python-versions.md

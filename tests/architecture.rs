@@ -173,6 +173,36 @@ const LONG_FILES: &[(&str, usize)] = &[
 ];
 
 #[test]
+fn the_crate_map_lists_every_module() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let read = |path: &str| std::fs::read_to_string(root.join(path)).unwrap();
+
+    let lib = read("src/lib.rs");
+    let modules: BTreeSet<&str> = lib
+        .lines()
+        .filter_map(|l| l.split_once("mod ")?.1.strip_suffix(';'))
+        .collect();
+    assert!(modules.contains("engine"), "found no modules in src/lib.rs");
+
+    // The names in backticks in the first column of the table.
+    let page = read("docs/reference/internals/index.md");
+    let map = page.split_once("## Crate map").unwrap().1;
+    let map = map.split_once("\n## ").unwrap().0;
+    let listed: BTreeSet<&str> = map
+        .lines()
+        .filter_map(|l| l.strip_prefix("| `")?.split(" | ").next())
+        .flat_map(|cell| cell.split(['`', ',', ' ']))
+        .filter(|name| !name.is_empty())
+        .collect();
+
+    assert_eq!(
+        listed, modules,
+        "the crate map in docs/reference/internals/index.md (left) and \
+         src/lib.rs (right) list different modules"
+    );
+}
+
+#[test]
 fn files_stay_under_the_line_limit() {
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     for (file, _) in LONG_FILES {

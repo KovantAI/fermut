@@ -1932,7 +1932,16 @@ fn list_mutates_every_configured_source_root() {
         .assert()
         .success()
         .stdout(contains("src_mod.py").and(contains("lib_mod.py")))
-        .stdout(contains("tools_mod.py").not());
+        .stdout(contains("tools_mod.py").not())
+        .stdout(contains("estimate").not());
+    // Nothing has run here yet.
+    Command::cargo_bin("fermut")
+        .unwrap()
+        .args(["list", "--no-ty-filter", "--estimate"])
+        .current_dir(root)
+        .assert()
+        .success()
+        .stdout(contains("no time estimate"));
 }
 
 #[test]
@@ -2043,6 +2052,13 @@ fn coverage_applies_the_configured_pytest_args() {
     write("tests/slow/test_slow.py", &slow);
     fermut(&["run", "--no-fail"]);
     assert!(!ran.exists(), "a refresh ran an ignored test");
+
+    // The run's timings are found under the listed mutants' keys.
+    fermut(&["list", "--estimate", "--jobs", "2"]).stdout(
+        contains("of test time with 2 worker(s)")
+            .and(contains("timed by earlier runs"))
+            .and(contains("\n0 of ").not()),
+    );
 
     // `run` notices that the args changed: no test file did.
     config("\"--no-cov\"");

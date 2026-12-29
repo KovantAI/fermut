@@ -85,8 +85,9 @@ pytest. Useful for:
 - Tuning `--ops` / `--skip-ops` without paying for test runs.
 - Sanity-checking `--diff-only` actually scoped to what you
   expected.
-- Seeing how many mutants a full run would test. It gives a count, not a
-  time estimate.
+- Seeing how many mutants a full run would test, and with `--estimate`
+  roughly [how much test time](../reference/cli/list.md#time-estimate) they
+  need.
 
 Add `--experimental` to see what the experimental op set would add.
 

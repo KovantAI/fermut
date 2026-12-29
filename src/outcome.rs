@@ -205,6 +205,16 @@ impl MutantOutcome {
         }
         self
     }
+    /// How long the run behind this verdict took, when measured.
+    pub fn timing(&self) -> Option<Timing> {
+        match self {
+            Self::Killed { timing, .. }
+            | Self::Survived { timing, .. }
+            | Self::TimedOut { timing, .. }
+            | Self::Error { timing, .. } => *timing,
+            Self::Skipped { .. } | Self::Equivalent { .. } => None,
+        }
+    }
     pub fn skipped(m: impl Into<Arc<Mutant>>, filter: impl Into<String>) -> Self {
         Self::Skipped {
             mutant: m.into(),

@@ -9,6 +9,9 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
 ## [Unreleased]
 
 ### Added
+- `fermut list --estimate` prints about how much test time the listed mutants
+  need, from the timings earlier runs left in the cache. `--jobs` sets the
+  worker count to estimate for.
 - `include` globs (config key and `--include`) limit a run to the matching
   files; `exclude` still applies. `fermut migrate mutmut` writes mutmut's
   `only_mutate` there instead of leaving it for manual review.

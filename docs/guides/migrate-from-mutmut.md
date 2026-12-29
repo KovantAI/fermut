@@ -18,7 +18,8 @@ Check these before you spend time on the rest:
   [different mutants](#why-the-scores-differ), so set any CI threshold again.
 - **`mutmut browse`.** There is no interactive terminal browser. `fermut show`
   lists survivors and prints their diffs; `fermut dashboard` is the visual view.
-- **Time estimates.** Nothing matches `mutmut print-time-estimates`.
+- **Per-mutant time estimates.** `fermut list --estimate` gives one total, from
+  the timings of earlier runs; `mutmut print-time-estimates` lists each mutant.
 - **Your choice of type checker (3.x).** `type_check_command` runs mypy, pyright
   or pyrefly; fermut only has its built-in `ty` filter.
 - **Any test command (2.x).** fermut runs pytest, rstest or unittest, not an
@@ -250,7 +251,7 @@ A side-by-side example:
 | `mutmut browse` (3.x)               | `fermut show` (list, then `fermut show N`), or `fermut dashboard` |
 | `mutmut apply <name>` (3.x)         | `fermut show <id> --apply`                      |
 | `mutmut tests-for-mutant <name>` (3.x) | `fermut explain <id>` (lists the covering tests) |
-| `mutmut print-time-estimates` (3.x) | `fermut list` (what a run would test, without running it; no time estimate) |
+| `mutmut print-time-estimates` (3.x) | `fermut list --estimate` (one total for all mutants; needs a fermut release newer than 0.11.0) |
 | `mutmut export-cicd-stats` (3.x)    | `fermut run --json out.json`, then read `.summary` ([CI stats](#ci-stats)) |
 | `mutmut run --max-children N` (3.x) | `fermut run --jobs N`                           |
 | `mutmut badge` (3.x)                | [`fermut badge`](../reference/cli/badge.md) (Shields endpoint JSON) |

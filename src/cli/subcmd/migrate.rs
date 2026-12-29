@@ -94,7 +94,7 @@ struct Translation {
 /// fermut defaults, which is usually what they want).
 #[derive(Debug, Default)]
 struct FermutConfig {
-    source_root: Option<PathBuf>,
+    source_root: Vec<PathBuf>,
     tests: Option<PathBuf>,
     runner: Option<&'static str>,
     pytest_args: Vec<String>,
@@ -150,23 +150,29 @@ pub fn migrate(opts: MigrateOpts) -> Result<()> {
     // convention; its closest analogue is `excluded-modules`, which the
     // cosmic-ray translator auto-maps to the generated `exclude` key.
     if matches!(opts.source, MigrateSource::Mutmut) && !opts.no_pragma_rewrite {
-        let scan_root = translation
+        // `join` keeps an absolute root as is.
+        let mut scan_roots: Vec<PathBuf> = translation
             .config
             .source_root
-            .clone()
-            .map(|p| {
-                if p.is_absolute() {
-                    p
-                } else {
-                    project_root.join(p)
-                }
-            })
-            .unwrap_or_else(|| project_root.clone());
-        let touched = rewrite_pragmas(&scan_root, opts.dry_run)?;
+            .iter()
+            .map(|p| project_root.join(p))
+            .collect();
+        if scan_roots.is_empty() {
+            scan_roots.push(project_root.clone());
+        }
+        let mut touched = std::collections::BTreeMap::new();
+        for root in &scan_roots {
+            // By path: a dry run finds a file under nested roots twice.
+            touched.extend(rewrite_pragmas(root, opts.dry_run)?);
+        }
         if touched.is_empty() {
             println!(
                 "\npragma rewrite: no `# pragma: no mutate` markers found under {}.",
-                scan_root.display()
+                scan_roots
+                    .iter()
+                    .map(|r| r.display().to_string())
+                    .collect::<Vec<_>>()
+                    .join(", ")
             );
         } else {
             println!(
@@ -208,7 +214,7 @@ pub fn migrate(opts: MigrateOpts) -> Result<()> {
 }
 impl FermutConfig {
     fn is_empty(&self) -> bool {
-        self.source_root.is_none()
+        self.source_root.is_empty()
             && self.tests.is_none()
             && self.runner.is_none()
             && self.pytest_args.is_empty()
@@ -225,26 +231,34 @@ impl FermutConfig {
 /// segment in the prefix area) are left verbatim and surfaced as a note,
 /// because fermut would otherwise silently fail to match them.
 fn normalize_excludes_against_source_root(out: &mut Translation) {
-    let Some(root) = out.config.source_root.clone() else {
-        return;
-    };
-    let prefix = root.to_string_lossy().trim_end_matches('/').to_string();
-    if prefix.is_empty() {
+    let prefixes: Vec<String> = out
+        .config
+        .source_root
+        .iter()
+        .map(|r| r.to_string_lossy().trim_end_matches('/').to_string())
+        .collect();
+    if prefixes.is_empty() || prefixes.iter().any(String::is_empty) {
         return;
     }
     let mut warnings: Vec<String> = Vec::new();
     for pat in &mut out.config.exclude {
-        if let Some(rest) = pat.strip_prefix(&format!("{prefix}/")) {
-            *pat = rest.to_string();
-        } else if pat == &prefix {
+        let below = |p: &String| pat.strip_prefix(p.as_str())?.strip_prefix('/');
+        if let Some(rest) = prefixes.iter().find_map(below) {
+            // With several roots `gen/**` would match under each of them, so
+            // keep the project-relative form, which `exclude` takes too.
+            if prefixes.len() == 1 {
+                *pat = rest.to_string();
+            }
+        } else if prefixes.contains(pat) {
             // Pattern matches source_root itself — meaningless under fermut's
             // collection root (would exclude everything). Surface it.
             warnings.push(format!(
                 "exclude pattern `{pat}` equals source_root; review manually."
             ));
-        } else if !pat.starts_with(&prefix) {
+        } else if !prefixes.iter().any(|p| pat.starts_with(p.as_str())) {
             warnings.push(format!(
-                "exclude pattern `{pat}` does not sit under source_root `{prefix}/`; kept verbatim. Review if it still matches what you intended."
+                "exclude pattern `{pat}` does not sit under source_root `{}/`; kept verbatim. Review if it still matches what you intended.",
+                prefixes.join("/`, `")
             ));
         }
     }
@@ -262,12 +276,12 @@ fn take_single_path(
     on_extra: &str,
     out: &mut Translation,
 ) -> Option<PathBuf> {
-    let first = first_path(raw);
-    if extra_paths_present(raw) {
+    let paths = path_list(raw);
+    if paths.len() > 1 {
         out.notes
             .push(format!("`{key}` had multiple entries ({raw}); {on_extra}"));
     }
-    first
+    paths.into_iter().next()
 }
 
 /// Parse a shell-style runner command (`"python -m pytest -x -q"`) into
@@ -305,8 +319,16 @@ fn apply_runner_command(cmd: &str, source_key: &str, out: &mut Translation) {
 
 fn render_fermut_body(c: &FermutConfig) -> String {
     let mut out = String::new();
-    if let Some(p) = &c.source_root {
-        out.push_str(&format!("source_root = \"{}\"\n", p.display()));
+    match c.source_root.as_slice() {
+        [] => {}
+        [p] => out.push_str(&format!("source_root = \"{}\"\n", p.display())),
+        many => {
+            let quoted: Vec<String> = many
+                .iter()
+                .map(|p| format!("\"{}\"", p.display()))
+                .collect();
+            out.push_str(&format!("source_root = [{}]\n", quoted.join(", ")));
+        }
     }
     if let Some(p) = &c.tests {
         out.push_str(&format!("tests = \"{}\"\n", p.display()));
@@ -452,7 +474,7 @@ fn toml_table_to_strings(table: &toml::value::Table) -> BTreeMap<String, String>
 /// Tiny line-based INI section extractor. Only handles
 /// `key = value` / `key: value` lines; comments via `#` or `;`. Values
 /// can span the same line (multi-line continuation common in setup.cfg
-/// is folded into one space-joined value).
+/// is folded into one newline-joined value).
 fn parse_ini_section(text: &str, section: &str) -> Option<BTreeMap<String, String>> {
     let header = format!("[{section}]");
     let mut in_section = false;
@@ -477,7 +499,7 @@ fn parse_ini_section(text: &str, section: &str) -> Option<BTreeMap<String, Strin
         if line.starts_with(' ') || line.starts_with('\t') {
             if let Some(k) = &last_key {
                 if let Some(v) = out.get_mut(k) {
-                    v.push(' ');
+                    v.push('\n');
                     v.push_str(stripped);
                 }
                 continue;
@@ -501,26 +523,22 @@ fn parse_ini_section(text: &str, section: &str) -> Option<BTreeMap<String, Strin
     Some(out)
 }
 
-fn first_path(raw: &str) -> Option<PathBuf> {
-    // Accept TOML list form, comma-separated form, or a bare quoted path.
-    let v = raw.trim();
-    if v.starts_with('[') {
-        // toml::Value reparse to get the first element.
-        if let Ok(value) = toml::from_str::<toml::Value>(&format!("v = {v}")) {
-            if let Some(arr) = value.get("v").and_then(|x| x.as_array()) {
-                return arr.first().and_then(|x| x.as_str()).map(PathBuf::from);
-            }
-        }
-        return None;
+/// The paths in a TOML list, a comma- or newline-separated string (an INI
+/// multi-line value) or a bare quoted path.
+/// Empty when there are none or the list doesn't parse.
+fn path_list(raw: &str) -> Vec<PathBuf> {
+    if raw.trim().starts_with('[') {
+        let paths = parse_string_list(raw).unwrap_or_default();
+        return paths.into_iter().map(PathBuf::from).collect();
     }
     // Strip surrounding quotes *before* splitting so `"src/, lib/"`
     // tokenizes as `src/` + `lib/`, not `"src/` + `lib/"`.
-    let inner = unquote(v);
-    let first = inner.split(',').next()?.trim();
-    if first.is_empty() {
-        return None;
-    }
-    Some(PathBuf::from(unquote(first)))
+    unquote(raw)
+        .split([',', '\n'])
+        .map(unquote)
+        .filter(|p| !p.is_empty())
+        .map(PathBuf::from)
+        .collect()
 }
 
 /// Parse a TOML list of strings (`["-x", "-q"]`) into `Vec<String>`.
@@ -536,23 +554,6 @@ fn parse_string_list(raw: &str) -> Option<Vec<String>> {
     arr.iter()
         .map(|x| x.as_str().map(String::from))
         .collect::<Option<Vec<_>>>()
-}
-
-fn extra_paths_present(raw: &str) -> bool {
-    let v = raw.trim();
-    if v.starts_with('[') {
-        if let Ok(value) = toml::from_str::<toml::Value>(&format!("v = {v}")) {
-            if let Some(arr) = value.get("v").and_then(|x| x.as_array()) {
-                return arr.len() > 1;
-            }
-        }
-        return false;
-    }
-    unquote(v)
-        .split(',')
-        .filter(|s| !s.trim().is_empty())
-        .count()
-        > 1
 }
 
 fn unquote(s: &str) -> String {

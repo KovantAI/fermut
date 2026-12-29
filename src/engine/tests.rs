@@ -1,7 +1,7 @@
 use super::*;
 use crate::config::{ExecConfig, SidecarConfig};
 use crate::config::{MemoryCap, RunnerKind};
-use crate::mutator::Operator;
+use crate::mutator::{self, Operator};
 use ruff_text_size::{TextRange, TextSize};
 
 pub(super) fn arith_mutant(source: &str, original: &str, replacement: &str) -> Mutant {
@@ -118,6 +118,7 @@ impl ScopeFixture {
         });
         Config {
             source_root: self.root().join("src"),
+            source_roots: Vec::new(),
             tests: Some(self.root().join("tests")),
             coverage: CoverageConfig {
                 contexts: coverage,
@@ -199,6 +200,7 @@ pub(super) fn base_test_config() -> Config {
     use crate::config::{CacheScope, IsolationMode, RunnerKind};
     Config {
         source_root: PathBuf::from("."),
+        source_roots: Vec::new(),
         tests: None,
         jobs: None,
         exec: ExecConfig {
@@ -1527,6 +1529,7 @@ fn persist_survives_every_bookkeeping_write_failure() {
     std::fs::write(&garbage, "{not json").unwrap();
     let cfg = Config {
         source_root: tmp.path().to_path_buf(),
+        source_roots: Vec::new(),
         sidecars: SidecarConfig {
             cache: true,
             cache_path: bad("cache.json"),

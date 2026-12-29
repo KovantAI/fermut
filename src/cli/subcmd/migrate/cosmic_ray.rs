@@ -58,7 +58,7 @@ pub(super) fn translate_cosmic_ray_key(key: &str, value: &toml::Value, out: &mut
     match key {
         "module-path" | "module_path" => {
             if let Some(s) = value.as_str() {
-                out.config.source_root = Some(PathBuf::from(s));
+                out.config.source_root = vec![PathBuf::from(s)];
             }
         }
         "timeout" => {

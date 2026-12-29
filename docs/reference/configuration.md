@@ -33,7 +33,7 @@ TOML primitives: `string`, `bool`, `int`, `float`, `array<string>`.
 
 | Key                | Type            | Default                                        | Effect                                                                                          |
 |--------------------|-----------------|------------------------------------------------|-------------------------------------------------------------------------------------------------|
-| `source_root`      | `string` (path) | cwd or `path` argument                          | Python source root.                                                                              |
+| `source_root`      | `string` or `array<string>` (paths) | cwd or `path` argument      | Python source root, or [several](#several-source-roots).                                         |
 | `tests`            | `string` (path) | `<source_root>/tests`                           | Test directory. A file `source_root` looks beside the file; if that `tests/` is missing, the project root's `tests/` is used. |
 | `jobs`             | `int`           | logical CPU count                               | Parallel workers (one mutant per worker at a time).                                              |
 | `timeout`          | `int` (s)       | `30`                                            | Per-mutant test timeout.                                                                          |
@@ -133,6 +133,25 @@ ops = ["arith-op-swap", "compare-op-swap", "boundary-shift", "ror-equality", "ro
 diff_only = "main"
 coverage = ".coverage"
 ```
+
+### Several source roots
+
+```toml
+source_root = ["src", "lib"]
+tests = "tests"
+```
+
+One run mutates every root and gives one score, report and cache. On the
+command line, `fermut run src lib` does the same and replaces the config's
+list. Needs a fermut release newer than 0.11.0.
+
+- Each root must exist, and a root inside another one is dropped.
+- `exclude` and `[[overrides]]` globs match relative to any of the roots or
+  to the project root.
+- Without `tests`, fermut looks for `tests/` in the nearest directory that
+  holds all the roots, usually the project root.
+- `fermut coverage` measures that whole directory, so the coverage report
+  also lists files outside the roots. They aren't mutated.
 
 ### Per-path overrides
 

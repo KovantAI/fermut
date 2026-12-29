@@ -13,9 +13,10 @@ use crate::filter;
 /// `fermut list` argument struct (flattened into `Cmd::List`).
 #[derive(clap::Args, Debug)]
 pub(crate) struct ListArgs {
-    /// Python source root. Omitted: the config's `source_root`, else the
+    /// Python source roots. Omitted: the config's `source_root`, else the
     /// current directory.
-    pub(crate) path: Option<PathBuf>,
+    #[arg(value_name = "PATH")]
+    pub(crate) paths: Vec<PathBuf>,
 
     /// Skip the ty pre-filter — list every generated mutant, including ones
     /// ty would reject as type-invalid. Matches `run --no-ty-filter`.
@@ -38,14 +39,14 @@ pub(crate) struct ListArgs {
 
 pub(crate) fn run(opts: ListArgs) -> Result<()> {
     let ListArgs {
-        path,
+        paths,
         no_ty_filter,
         ruff_filter,
         tce,
         filter: f,
     } = opts;
     let cfg = build_config(
-        path,
+        paths,
         RunConfigArgs {
             no_ty_filter,
             ruff_filter,
@@ -60,8 +61,7 @@ pub(crate) fn run(opts: ListArgs) -> Result<()> {
             ..Default::default()
         },
     )?;
-    let mutants =
-        crate::mutator::collect_from_tree(&cfg.source_root, &cfg.exclude, &cfg.ignore_patterns)?;
+    let mutants = cfg.collect_mutants()?;
     let chain = filter::build_chain(&cfg)?;
     let mut kept = 0usize;
     for m in &mutants {
@@ -83,7 +83,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         std::fs::write(tmp.path().join("fermut.toml"), "jobs = \"many\"\n").unwrap();
         let err = run(ListArgs {
-            path: Some(tmp.path().to_path_buf()),
+            paths: vec![tmp.path().to_path_buf()],
             no_ty_filter: true,
             ruff_filter: false,
             tce: false,

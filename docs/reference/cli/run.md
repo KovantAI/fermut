@@ -3,12 +3,12 @@
 Generate mutants, run tests against each, report killed / survived.
 
 ```sh
-fermut run [PATH] [flags...]
+fermut run [PATH]... [flags...]
 ```
 
 | Flag                        | Default                          | Effect                                                              |
 |-----------------------------|----------------------------------|---------------------------------------------------------------------|
-| `PATH`                      | config `source_root`, else `.`   | Python source root.                                                 |
+| `PATH`                      | config `source_root`, else `.`   | Python source root. Give [several](../configuration.md#several-source-roots) to mutate them in one run. |
 | `--tests <dir>`             | `<PATH>/tests`                   | Test directory. A file `PATH` looks beside the file; if that `tests/` is missing, the project root's `tests/` is used. |
 | `--jobs <n>`                | num CPUs                         | Parallel workers (one mutant per worker at a time).                  |
 | `--timeout <s>`             | `30`                             | Per-mutant test timeout.                                            |

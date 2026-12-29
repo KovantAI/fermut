@@ -9,6 +9,11 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
 ## [Unreleased]
 
 ### Added
+- `source_root` takes a list (`source_root = ["src", "lib"]`), and `fermut run`,
+  `list`, `hom` and `cache` take several `PATH`s: one run, score and cache over
+  all of them. `fermut migrate mutmut` writes the list instead of keeping only
+  the first path, and reads multi-line `source_paths` in `setup.cfg`, which it
+  used to join into one wrong path.
 - A PR's first run of the PR gate action starts from the verdicts of the default
   branch's sharded `sweep`. Only an unsharded sweep's were used before.
 - `fermut cache prune --stale-days <DAYS>` also drops old entries that changed

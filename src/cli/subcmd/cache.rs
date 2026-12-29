@@ -85,9 +85,10 @@ enum CacheCmd {
 
 #[derive(clap::Args, Debug)]
 struct Target {
-    /// Python source root, as given to `run`. Omitted: the config's
+    /// Python source roots, as given to `run`. Omitted: the config's
     /// `source_root`, else the current directory.
-    path: Option<PathBuf>,
+    #[arg(value_name = "PATH")]
+    paths: Vec<PathBuf>,
     #[command(flatten)]
     cfg_args: RunConfigArgs,
     /// stdout output format.
@@ -98,7 +99,7 @@ struct Target {
 impl Target {
     fn config(self) -> Result<(Config, Format)> {
         let format = self.format;
-        Ok((build_config(self.path, self.cfg_args)?, format))
+        Ok((build_config(self.paths, self.cfg_args)?, format))
     }
 }
 

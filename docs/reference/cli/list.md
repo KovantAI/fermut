@@ -4,7 +4,7 @@ Enumerate mutations without running tests. Useful for tuning operator
 filters before paying for full runs.
 
 ```sh
-fermut list [PATH] [filter flags...]
+fermut list [PATH]... [filter flags...]
 ```
 
 Accepts the full `FilterArgs` set from [`fermut run`](run.md), plus the

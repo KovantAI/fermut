@@ -24,15 +24,15 @@ fermut migrate <FROM> [PATH] [--config PATH] [--pyproject] [--force]
 
 | From                                                       | To                                          |
 |------------------------------------------------------------|---------------------------------------------|
-| `[tool.mutmut].paths_to_mutate` (2.x, earlier 3.x)          | `source_root`                               |
-| `[tool.mutmut].source_paths` (current)                       | `source_root`                               |
+| `[tool.mutmut].paths_to_mutate` (2.x, earlier 3.x)          | `source_root` (a list when there are several) |
+| `[tool.mutmut].source_paths` (current)                       | `source_root` (a list when there are several) |
 | `[tool.mutmut].tests_dir` (2.x, earlier 3.x)                | `tests`                                     |
 | `[tool.mutmut].pytest_add_cli_args_test_selection` (current) | `tests`                                     |
 | `[tool.mutmut].runner` (2.x)                               | `runner` + `pytest_args`                    |
 | `[tool.mutmut].pytest_add_cli_args` (3.x)                  | `pytest_args`                               |
 | `[tool.mutmut].use_coverage = true` (2.x)                  | `coverage = ".coverage"`                    |
 | `[tool.mutmut].mutate_only_covered_lines = true` (3.x)     | `coverage = ".coverage"`                    |
-| `[tool.mutmut].do_not_mutate` (3.x globs)                  | `exclude` (re-rooted under `source_root`)   |
+| `[tool.mutmut].do_not_mutate` (3.x globs)                  | `exclude` (re-rooted under a single `source_root`)   |
 | `[tool.mutmut].do_not_mutate_patterns` (3.x regexes)       | `ignore_patterns`                           |
 | `# pragma: no mutate` in `.py`, also inside a combined pragma (`# pragma: no cover, no mutate`), whose other items stay | `# fermut: ignore` |
 | `# pragma: no mutate block` / `start` / `end` (3.x)        | `# fermut: ignore-block` / `-start` / `-end` |

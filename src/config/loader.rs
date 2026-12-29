@@ -48,6 +48,12 @@ pub enum ConfigSource {
 }
 
 impl LoadedConfig {
+    /// The configured `source_root` paths, resolved. Empty when unset.
+    pub fn source_roots(&self) -> Vec<PathBuf> {
+        let roots = self.file.source_root.iter();
+        roots.map(|p| self.resolve_path(p.clone())).collect()
+    }
+
     /// Walk `start` and its ancestors looking for `fermut.toml`, then any
     /// `pyproject.toml` containing `[tool.fermut]`. Returns an empty config
     /// anchored at `start` if neither is found.
@@ -128,7 +134,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let loaded = LoadedConfig::load(tmp.path()).unwrap();
         assert!(matches!(loaded.source, ConfigSource::None));
-        assert!(loaded.file.source_root.is_none());
+        assert!(loaded.file.source_root.is_empty());
     }
 
     #[test]

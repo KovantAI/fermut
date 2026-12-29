@@ -24,7 +24,7 @@ use crate::equiv::EquivPipeline;
 use crate::filter::select::TIME_BUDGET_FILTER;
 use crate::filter::{self, Filter};
 use crate::history::{compute_scope_prefix, HistoryEntry};
-use crate::mutator::{self, Mutant};
+use crate::mutator::Mutant;
 use crate::report::{MutantOutcome, Report};
 use crate::runner::{self, Runner};
 use crate::sync::lock_recover;
@@ -116,12 +116,12 @@ pub fn run_cancellable(
     // deep-copying the four heap fields on every outcome construction, cache
     // insert, and cache-hit lookup. Nothing mutates a `Mutant` after collection
     // — only the Vec is reordered — so the shared `Arc` needs no interior mut.
-    let mut mutants: Vec<Arc<Mutant>> =
-        mutator::collect_from_tree(&cfg.source_root, &cfg.exclude, &cfg.ignore_patterns)
-            .with_context(|| format!("collecting mutations under {}", cfg.source_root.display()))?
-            .into_iter()
-            .map(Arc::new)
-            .collect();
+    let mut mutants: Vec<Arc<Mutant>> = cfg
+        .collect_mutants()
+        .with_context(|| format!("collecting mutations under {}", cfg.source_root.display()))?
+        .into_iter()
+        .map(Arc::new)
+        .collect();
     info!(count = mutants.len(), "mutations generated");
     retain_requested_ops(&mut mutants, cfg);
 

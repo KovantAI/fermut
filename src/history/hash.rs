@@ -88,8 +88,9 @@ fn hash_settings(cfg: &Config, purpose: Purpose) -> String {
     // here by name. Ignored fields change neither which mutants are scored nor
     // what their verdicts mean.
     let Config {
-        source_root, // paths are relative to its project; itself not hashed
-        tests: _,    // fed through `tests_path()`
+        source_root,     // paths are relative to its project; itself not hashed
+        source_roots: _, // which targets, like `source_root`
+        tests: _,        // fed through `tests_path()`
         jobs: _,
         exec,
         ty_filter,
@@ -426,6 +427,7 @@ mod tests {
         use crate::config::{CacheScope, IsolationMode, RunnerKind};
         Config {
             source_root: PathBuf::from("."),
+            source_roots: Vec::new(),
             tests: None,
             jobs: None,
             exec: ExecConfig {

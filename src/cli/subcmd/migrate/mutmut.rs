@@ -73,7 +73,7 @@ const MUTMUT_CI_TRANSLATIONS: &[(&str, &str)] = &[
     ("tests-for-mutant", "`fermut explain <id>`"),
     ("results", "`fermut results`"),
     ("browse", "`fermut show` or `fermut dashboard`"),
-    ("apply", "no equivalent: `fermut show <id>` prints the diff"),
+    ("apply", "`fermut show <id> --apply`"),
     ("show", "`fermut show <id>`"),
     ("badge", "`fermut badge`"),
     ("html", "`fermut run --html out.html`"),

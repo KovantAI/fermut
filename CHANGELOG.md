@@ -55,6 +55,8 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
 - `fermut migrate mutmut` reads `do_not_mutate`, `do_not_mutate_patterns` and
   `pytest_add_cli_args` from `setup.cfg`, where a list is one item per line.
   They went to manual review. Quotes in a migrated value are escaped.
+- `fermut migrate mutmut` points CI lines that call `mutmut apply` to
+  `fermut show <id> --apply`. It said there was no equivalent.
 - `fermut migrate mutmut` lists `paths_to_mutate` under manual review when
   `source_paths` overrides it and a path is lost. `tests_dir` written as a list
   is read as paths; it used to end up in the config as the list's text. Pytest

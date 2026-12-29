@@ -388,17 +388,18 @@ fn mutmut_ci_scan_reports_translations_without_rewriting() {
     fs::write(tmp.path().join(".gitignore"), "mutants/\nmutmut.log\n").unwrap();
     fs::write(
         tmp.path().join("Makefile"),
-        "mut:\n\tuv run mutmut results\n",
+        "mut:\n\tuv run mutmut results\n\tuv run mutmut apply 3\n",
     )
     .unwrap();
     let mut notes = Vec::new();
     scan_mutmut_ci(tmp.path(), &mut notes);
-    assert_eq!(notes.len(), 5, "{notes:#?}");
+    assert_eq!(notes.len(), 6, "{notes:#?}");
     assert!(notes[0].starts_with("Makefile:2:") && notes[0].contains("fermut results"));
-    assert!(notes[1].starts_with(".gitignore:1:") && notes[1].contains(".fermut/"));
-    assert!(notes[2].contains("ci.yml:2:") && notes[2].contains("--jobs"));
-    assert!(notes[3].contains("ci.yml:3:") && notes[3].contains(".summary"));
-    assert!(notes[4].contains("ci.yml:4:") && notes[4].contains(".summary"));
+    assert!(notes[1].starts_with("Makefile:3:") && notes[1].contains("show <id> --apply"));
+    assert!(notes[2].starts_with(".gitignore:1:") && notes[2].contains(".fermut/"));
+    assert!(notes[3].contains("ci.yml:2:") && notes[3].contains("--jobs"));
+    assert!(notes[4].contains("ci.yml:3:") && notes[4].contains(".summary"));
+    assert!(notes[5].contains("ci.yml:4:") && notes[5].contains(".summary"));
     assert_eq!(fs::read_to_string(wf.join("ci.yml")).unwrap(), ci);
 }
 

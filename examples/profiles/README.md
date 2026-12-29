@@ -9,9 +9,12 @@ from `src/` + `tests/`.
 | Profile                    | When                          | Highlights                                                                            |
 |----------------------------|-------------------------------|---------------------------------------------------------------------------------------|
 | [`pr-gate.toml`](pr-gate.toml) | Pre-merge CI gate. Fail fast. | `diff_only = "main"`, coverage required, 9-op allowlist, 15s timeout, pinned seed.    |
-| [`nightly.toml`](nightly.toml) | Cron full sweep. Catch drift. | `experimental = true`, no diff filter, no coverage, 60s timeout, every op.            |
-| [`local.toml`](local.toml)     | Dev loop. Sub-second cycle.   | `sample = 0.25` (`sample_seed = 0`), no coverage, 15s timeout.                        |
+| [`nightly.toml`](nightly.toml) | Cron full sweep. Catch drift. | `experimental = true`, no diff filter, no `coverage` key, 60s timeout, every op.            |
+| [`local.toml`](local.toml)     | Dev loop. Sub-second cycle.   | `sample = 0.25` (`sample_seed = 0`), no `coverage` key, 15s timeout.                        |
 | [`library.toml`](library.toml) | Library authors.              | All stable ops, `experimental = false`, pinned `hypothesis_seed`, 30s timeout.        |
+
+A `.coverage` at the project root is used even without the `coverage` key; pass
+`--no-coverage` to skip it.
 
 ## Use a file directly
 
@@ -41,12 +44,11 @@ then either:
 - swap files with `fermut init --profile <other> --force`, or
 - keep one checked-in profile (often `pr-gate`) and override per-run
   with CLI flags. See
-  [Running the nightly variant with the same config](../../README.md#running-the-nightly-variant-with-the-same-config)
-  in the top-level README.
+  [PR gate + nightly](../../docs/guides/integrations.md#pr-gate-nightly).
 
 ## See also
 
-- Top-level [Profiles](../../README.md#profiles) section — full table
-  and switch instructions.
+- [Pick a profile](../../docs/guides/projects.md#step-2-pick-a-profile) — what
+  each profile is for.
 - [`examples/github-actions/`](../github-actions/) — workflows that
   pair with `pr-gate` and `nightly`.

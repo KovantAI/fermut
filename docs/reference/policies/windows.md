@@ -11,7 +11,7 @@ can tell whether a Windows result or timing should match Linux/macOS.
 | Install | wheels (x86_64, arm64/aarch64) | x86_64 wheel; no ARM64 wheel (source build) |
 | `run`, `coverage`, `baseline`, `merge`, `trend`, `next`, `explain`, `mcp` | yes | yes |
 | Result cache, history | yes | yes |
-| [Schemata](../cli/run-schemata.md) (forked warm pytest) | on by default (pytest runner) | **not available**: every mutant starts a fresh test process |
+| [Schemata](../cli/run-schemata.md) (forked warm pytest) | on by default (pytest and rstest runners) | **not available**: every mutant starts a fresh test process |
 | [Timeout budget](../cli/run.md#timeout-budgets) | yes | yes |
 | Killing a timed-out mutant's process tree | process group, `SIGKILL` | new process group, `CTRL_BREAK_EVENT`, then the leader is force-killed |
 | [Memory cap](../cli/run.md#memory-cap) | Linux `RLIMIT_DATA`; macOS RSS watchdog | Job Object: caps the mutant's whole process tree, fails with `MemoryError` |

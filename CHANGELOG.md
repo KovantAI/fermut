@@ -71,8 +71,9 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
   when a plain `fermut run` finds the database. The flag turned off the refresh
   of stale coverage. It also no longer says `fermut run` will use the database
   when the config's `coverage` names a different file.
-- `fermut coverage` fails when `--source` (or the config's `source_root`) isn't a
-  directory. It used to pass, and the next run called the database out of date.
+- `fermut coverage` fails when `--source` (or the config's `source_root`) doesn't
+  exist. It used to pass, and the next run called the database out of date. For a
+  single file it measures the file's directory; it used to measure nothing.
 - fermut no longer logs "no `coverage` key set" when the config sets
   `coverage = ".coverage"`.
 - `fermut doctor` suggests `fermut coverage` for a missing or unusable coverage

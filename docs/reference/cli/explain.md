@@ -66,7 +66,7 @@ it as a strong default starting point, not authoritative.
 fermut explain .fermut/last.json 14 --tests tests --coverage .coverage
 ```
 
-```
+````
 src/calculator.py:14
 operator : boundary-shift
 status   : survived
@@ -97,7 +97,7 @@ def test_in_range_boundary():
     # Assert a behavior that differs under the mutation above.
     ...
 ```
-```
+````
 
 ## Relation to `show`
 

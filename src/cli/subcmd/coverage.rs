@@ -178,9 +178,14 @@ fn session(opts: &CoverageArgs, loaded: &LoadedConfig) -> Result<Session> {
     };
     // pytest-cov takes a `--cov` that isn't a directory as a module name: the
     // suite would pass, measuring nothing or a tree whose changes we can't see.
+    // For a single file, measure its directory, as `run`'s refresh does.
+    let source = match source.parent() {
+        Some(dir) if source.is_file() => dir.to_path_buf(),
+        _ => source,
+    };
     anyhow::ensure!(
         source.is_dir(),
-        "coverage source {} is not a directory; pass the directory that holds the \
+        "coverage source {} doesn't exist; pass the directory that holds the \
          code (`--source`, or `source_root` in the config)",
         source.display()
     );

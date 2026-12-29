@@ -22,7 +22,7 @@ rebuild. fermut reads the
 | Flag                 | Default                                  | Effect                                                                                          |
 |----------------------|------------------------------------------|-------------------------------------------------------------------------------------------------|
 | `PATH`               | `.`                                      | Where to start project-root discovery (same walk as `run`).                                     |
-| `--source <dir>`     | configured `source_root`, else project root | Measured source root (`--cov=<this>`). With [several](../configuration.md#several-source-roots) configured, the directory that holds them all.                                                     |
+| `--source <dir>`     | configured `source_root`, else project root | Measured source root (`--cov=<this>`). For a `.py` file, the directory that holds it. With [several](../configuration.md#several-source-roots) configured, the directory that holds them all.                                                     |
 | `--tests <dir>`      | configured `tests`, else `<source>/tests` | Tests location. Repeat for [several](../configuration.md#several-tests-paths).                  |
 | `--full`             | off                                      | Re-run the full suite even when an up-to-date `.coverage` exists.                               |
 | `--output <path>`    | `<project>/.coverage`                    | Database output path.                                                                            |

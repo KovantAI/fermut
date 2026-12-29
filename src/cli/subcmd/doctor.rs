@@ -885,7 +885,10 @@ mod tests {
         assert_eq!(hint(".coverage"), "create it with `fermut coverage`");
         assert_eq!(
             hint("build/cov.db"),
-            "create it with `fermut coverage --output /no/such/project/build/cov.db`"
+            format!(
+                "create it with `fermut coverage --output {}`",
+                base.join("build/cov.db").display()
+            )
         );
         assert!(hint("coverage.json").contains("coverage json --show-contexts"));
     }

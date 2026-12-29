@@ -784,12 +784,14 @@ fn use_notice(
     if canon(wired.unwrap_or(&default_db)) == canon(db_path) {
         return "`fermut run` will use it.".to_owned();
     }
-    // The config resolves paths from its own directory.
+    // The config resolves paths from its own directory. Forward slashes, since
+    // a Windows `\` starts an escape in a TOML string.
+    let config_value = display_rel(db_path, config_dir).replace(std::path::MAIN_SEPARATOR, "/");
     format!(
         "To use it, run `fermut run --coverage {}` \
          (or set `coverage = \"{}\"` in your fermut config so it's automatic).",
         shown(db_path),
-        display_rel(db_path, config_dir)
+        config_value
     )
 }
 

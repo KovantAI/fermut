@@ -38,7 +38,7 @@ fn freshness_none_when_coverage_newer_than_sources() {
     std::fs::write(&cov, "db").unwrap();
     set_mtime(&py, 1000);
     set_mtime(&cov, 2000); // coverage recorded after the source → fresh
-    assert_eq!(newer_source_than_coverage(&cov, &src, None, &src), None);
+    assert_eq!(newer_source_than_coverage(&cov, &src, &[], &src), None);
 }
 
 #[test]
@@ -52,7 +52,7 @@ fn freshness_flags_source_edited_after_coverage() {
     std::fs::write(&cov, "db").unwrap();
     set_mtime(&cov, 1000);
     set_mtime(&py, 2000); // source edited after coverage → stale
-    assert_eq!(newer_source_than_coverage(&cov, &src, None, &src), Some(py));
+    assert_eq!(newer_source_than_coverage(&cov, &src, &[], &src), Some(py));
 }
 
 #[test]
@@ -75,7 +75,7 @@ fn freshness_flags_new_test_after_coverage() {
     std::fs::write(&t, "def test(): pass\n").unwrap();
     set_mtime(&t, 2000); // new test after coverage → stale
     assert_eq!(
-        newer_source_than_coverage(&cov, &src, Some(&tests), &src),
+        newer_source_than_coverage(&cov, &src, std::slice::from_ref(&tests), &src),
         Some(t)
     );
 }
@@ -99,7 +99,7 @@ fn freshness_flags_new_test_via_project_root_when_tests_unset() {
     std::fs::write(&t, "def test(): pass\n").unwrap();
     set_mtime(&t, 2000); // new test after coverage, tests dir unknown → stale
     assert_eq!(
-        newer_source_than_coverage(&cov, &src, None, tmp.path()),
+        newer_source_than_coverage(&cov, &src, &[], tmp.path()),
         Some(t)
     );
 }
@@ -123,7 +123,7 @@ fn freshness_prunes_vendored_dirs() {
     std::fs::write(&dep, "y = 2\n").unwrap();
     set_mtime(&dep, 2000); // newer, but vendored → pruned
     assert_eq!(
-        newer_source_than_coverage(&cov, &src, None, tmp.path()),
+        newer_source_than_coverage(&cov, &src, &[], tmp.path()),
         None
     );
 }
@@ -143,5 +143,5 @@ fn freshness_ignores_non_python_files() {
     let readme = src.join("notes.md");
     std::fs::write(&readme, "hi\n").unwrap();
     set_mtime(&readme, 2000); // newer, but not .py → ignored
-    assert_eq!(newer_source_than_coverage(&cov, &src, None, &src), None);
+    assert_eq!(newer_source_than_coverage(&cov, &src, &[], &src), None);
 }

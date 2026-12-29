@@ -59,7 +59,7 @@ Once resolved, the project root anchors three things:
 | Slot                | Default                                       | Override                                                |
 |---------------------|-----------------------------------------------|---------------------------------------------------------|
 | **Source root**     | `<root>/src` if present, else `<root>`         | `source_root = "..."` (or a list) in `fermut.toml`, or CLI `PATH`s.  |
-| **Tests directory** | `<root>/tests`                                 | `tests = "..."` in `fermut.toml`, or `--tests`.         |
+| **Tests directory** | `<root>/tests`                                 | `tests = "..."` (or a list) in `fermut.toml`, or `--tests`. |
 | **State directory** | `<root>/.fermut/`                              | `--cache-path`, `--history-path` (CLI or config keys).  |
 
 `fermut init` runs this detection and writes a `fermut.toml` tuned

@@ -318,7 +318,7 @@ pub(crate) fn run_baseline_with_timeout(
 /// The pytest runner's config for `exe` (`pytest`, or `rstest`: a
 /// pytest-CLI-compatible drop-in that reuses the pytest runner wholesale).
 fn pytest_config(cfg: &Config, exe: &'static str) -> pytest::PytestConfig {
-    let tests = cfg.tests_path();
+    let tests = cfg.tests_paths();
     let timeout = Duration::from_secs(cfg.exec.timeout_secs);
     let baseline_timeout = Duration::from_secs(cfg.exec.baseline_timeout_secs);
     // Smart ordering: load the kill-order history once (immutable, shared for
@@ -398,7 +398,6 @@ pub fn build(cfg: &Config) -> Box<dyn Runner> {
     if cfg.select.as_ref().is_some_and(|s| s.keep_mirror) {
         lock_recover(&mirror::KEPT_MIRRORS).get_or_insert_with(Vec::new);
     }
-    let tests = cfg.tests_path();
     let timeout = Duration::from_secs(cfg.exec.timeout_secs);
     let baseline_timeout = Duration::from_secs(cfg.exec.baseline_timeout_secs);
     let isolation = cfg.exec.isolation;
@@ -421,7 +420,7 @@ pub fn build(cfg: &Config) -> Box<dyn Runner> {
         RunnerKind::Rstest => pytest_compatible("rstest"),
         RunnerKind::Unittest => {
             let inner = unittest::UnittestRunner::new(
-                tests,
+                cfg.tests_paths().swap_remove(0),
                 timeout,
                 baseline_timeout,
                 isolation,

@@ -29,7 +29,7 @@ pub(super) fn resolve_coverage(
     cli: CoverageFlags,
     loaded: &LoadedConfig,
     source_root: &Path,
-    tests: Option<&Path>,
+    tests: &[PathBuf],
 ) -> Result<(CoverageConfig, bool)> {
     let file = &loaded.file;
     let project_root =
@@ -111,7 +111,7 @@ fn check_coverage_freshness(
     cov: &mut CoverageConfig,
     auto: bool,
     source_root: &Path,
-    tests: Option<&Path>,
+    tests: &[PathBuf],
     project_root: &Path,
     python: Option<PathBuf>,
 ) -> bool {
@@ -122,10 +122,7 @@ fn check_coverage_freshness(
     // uses, so the content check and the refresh below agree.
     let cov_path = p.parent().unwrap_or(project_root).to_path_buf();
     let cov_base = project_root.to_path_buf();
-    let tests_dir = tests.map_or_else(
-        || crate::util::root::default_tests_dir(source_root),
-        Path::to_path_buf,
-    );
+    let known_tests = crate::util::root::tests_or_default(tests, source_root);
     // Check and refresh the tree the DB measures, not this run's PATH: a
     // run on one file would otherwise see every other file as deleted and
     // refresh with `--cov=<file>`, purging the other files' coverage.
@@ -142,8 +139,9 @@ fn check_coverage_freshness(
             Some(dir) if source_root.is_file() => dir.to_path_buf(),
             _ => source_root.to_path_buf(),
         });
-    let by_content =
-        || crate::coverage::fingerprints::content_staleness(&p, &cov_source, &tests_dir, &cov_base);
+    let by_content = || {
+        crate::coverage::fingerprints::content_staleness(&p, &cov_source, &known_tests, &cov_base)
+    };
     let mut content = by_content();
     // An auto-discovered DB that `fermut coverage` manages refreshes
     // incrementally in seconds; dropping it instead runs every mutant
@@ -158,7 +156,7 @@ fn check_coverage_freshness(
             crate::cli::subcmd::coverage::coverage(crate::cli::subcmd::coverage::CoverageArgs {
                 path: cov_path,
                 source: Some(cov_source.clone()),
-                tests: Some(tests_dir.clone()),
+                tests: known_tests.clone(),
                 full: false,
                 output: Some(p.clone()),
                 python,
@@ -199,7 +197,9 @@ fn check_coverage_freshness(
     } else {
         // Test edits leave source line numbers alone, and the
         // `coverage` cache mode leaves tests to the test fingerprint.
-        let stale_kept = !canon(&newer).starts_with(canon(&tests_dir));
+        let stale_kept = !known_tests
+            .iter()
+            .any(|t| canon(&newer).starts_with(canon(t)));
         // Also on stderr after the summary, which `-q` doesn't hide.
         cov.note = Some(format!(
             "coverage {} is older than {}, so survivors on changed lines may be \

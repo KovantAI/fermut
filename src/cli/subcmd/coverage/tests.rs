@@ -64,14 +64,16 @@ fn dead_ids_name_their_existing_test_files() {
     std::fs::write(tests.join("test_a.py"), "").unwrap();
     let db = make_db(tmp.path());
     let live = ["tests/test_a.py::test_x".to_owned()].into();
-    let (files, example) = files_with_dead_ids(&db, &live, tmp.path(), &tests).unwrap();
+    let (files, example) =
+        files_with_dead_ids(&db, &live, tmp.path(), std::slice::from_ref(&tests)).unwrap();
     assert_eq!(files, ["tests/test_a.py"]);
     assert_eq!(example.as_deref(), Some("tests/test_a.py::test_y"));
 
     let live = ["tests/test_a.py::test_x", "tests/test_a.py::test_y"]
         .map(str::to_owned)
         .into();
-    let (files, example) = files_with_dead_ids(&db, &live, tmp.path(), &tests).unwrap();
+    let (files, example) =
+        files_with_dead_ids(&db, &live, tmp.path(), std::slice::from_ref(&tests)).unwrap();
     assert!(files.is_empty() && example.is_none());
 }
 
@@ -89,7 +91,8 @@ fn dead_id_with_a_pipe_in_its_param_is_matched_whole() {
     )
     .unwrap();
     let live = ["tests/test_a.py::t[a|b]".to_owned()].into();
-    let (files, _) = files_with_dead_ids(&db, &live, tmp.path(), &tests).unwrap();
+    let (files, _) =
+        files_with_dead_ids(&db, &live, tmp.path(), std::slice::from_ref(&tests)).unwrap();
     assert!(files.is_empty(), "{files:?}");
 }
 
@@ -100,19 +103,48 @@ fn dead_id_file_reruns_with_unchanged_fingerprints() {
     std::fs::create_dir_all(base.join("tests")).unwrap();
     std::fs::write(base.join("tests/test_a.py"), "def test_x(): pass\n").unwrap();
     let db = make_db(base);
-    let same = current_fingerprints(&base.join("tests"), &base.join("src"), base);
+    let same = current_fingerprints(&[base.join("tests")], &base.join("src"), base);
     let plan = plan_incremental(
         &same,
         &same,
         &db,
         base,
-        &base.join("tests"),
+        &[base.join("tests")],
         &["tests/test_a.py".to_owned()],
     )
     .unwrap()
     .expect("a dead id is a change");
     assert_eq!(plan.rerun, [base.join("tests/test_a.py")]);
     assert_eq!(plan.purge, ["tests/test_a.py"]);
+}
+
+#[test]
+fn a_changed_helper_reruns_every_tests_path_files_included() {
+    let tmp = tempfile::tempdir().unwrap();
+    let base = tmp.path();
+    for d in ["tests", "integration", "extra"] {
+        std::fs::create_dir_all(base.join(d)).unwrap();
+    }
+    for f in [
+        "tests/helper.py",
+        "integration/test_i.py",
+        "extra/test_e.py",
+    ] {
+        std::fs::write(base.join(f), "def test_x(): pass\n").unwrap();
+    }
+    let db = make_db(base);
+    let trees = ["tests", "integration", "extra/test_e.py"].map(|p| base.join(p));
+    let now = || current_fingerprints(&trees, &base.join("src"), base);
+    let prior = now();
+    assert_eq!(prior.tests.len(), 3, "{:?}", prior.tests);
+    std::fs::write(base.join("tests/helper.py"), "changed = 1\n").unwrap();
+    let mut plan = plan_incremental(&now(), &prior, &db, base, &trees, &[])
+        .unwrap()
+        .expect("the helper changed");
+    plan.rerun.sort();
+    let mut expected = trees.to_vec();
+    expected.sort();
+    assert_eq!(plan.rerun, expected);
 }
 
 fn core_env(current: Option<&str>) -> Option<String> {
@@ -162,7 +194,7 @@ fn unchanged_tree_is_up_to_date() {
         &same,
         &db,
         tmp.path(),
-        &tmp.path().join("tests"),
+        &[tmp.path().join("tests")],
         &[]
     )
     .unwrap()
@@ -180,7 +212,7 @@ fn deleted_source_only_is_not_up_to_date() {
         &prior,
         &db,
         tmp.path(),
-        &tmp.path().join("tests"),
+        &[tmp.path().join("tests")],
         &[],
     )
     .unwrap()
@@ -206,7 +238,7 @@ fn deleted_source_reruns_its_coverers() {
     let prior = fp(&tests, &["src/foo.py", "src/bar.py"]);
     let current = fp(&tests, &["src/foo.py"]);
 
-    let plan = plan_incremental(&current, &prior, &db, base, &base.join("tests"), &[])
+    let plan = plan_incremental(&current, &prior, &db, base, &[base.join("tests")], &[])
         .unwrap()
         .unwrap();
     let rerun: Vec<String> = plan
@@ -249,7 +281,7 @@ fn reimported_covers_changed_tests_and_rerun_sources_only() {
     current.sources.insert("src/foo.py".into(), "h2".into());
     current.sources.insert("src/orphan.py".into(), "h2".into());
 
-    let plan = plan_incremental(&current, &prior, &db, base, &base.join("tests"), &[])
+    let plan = plan_incremental(&current, &prior, &db, base, &[base.join("tests")], &[])
         .unwrap()
         .unwrap();
     let mut got = plan.reimported.clone();
@@ -286,7 +318,7 @@ fn changed_support_file_reruns_its_scope() {
         for f in changed {
             current.tests.insert(f.to_string(), "h2".into());
         }
-        let plan = plan_incremental(&current, &prior, &db, base, &base.join("tests"), &[])
+        let plan = plan_incremental(&current, &prior, &db, base, &[base.join("tests")], &[])
             .unwrap()
             .unwrap();
         let rel = |p: &PathBuf| {
@@ -342,7 +374,7 @@ fn run_in_project(
     let got = coverage(CoverageArgs {
         path,
         source,
-        tests: Some(proj.join("tests")),
+        tests: vec![proj.join("tests")],
         full: false,
         output: None,
         python: Some(py),
@@ -449,7 +481,7 @@ exit 3
     let got = coverage(CoverageArgs {
         path: proj.clone(),
         source: Some(proj.join("src")),
-        tests: Some(proj.join("tests")),
+        tests: vec![proj.join("tests")],
         full: false,
         output: None,
         python: Some(py),
@@ -521,7 +553,7 @@ fn full_rebuild_with_exit(code: u8) -> bool {
     coverage(CoverageArgs {
         path: root.to_path_buf(),
         source: Some(root.to_path_buf()),
-        tests: Some(root.join("tests")),
+        tests: vec![root.join("tests")],
         full: false,
         output: None,
         python: Some(py),
@@ -580,7 +612,7 @@ fn incremental_failed_rerun_keeps_baseline_and_skips_mass_prune() {
     let got = coverage(CoverageArgs {
         path: root.clone(),
         source: Some(root.join("src")),
-        tests: Some(root.join("tests")),
+        tests: vec![root.join("tests")],
         full: false,
         output: None,
         python: Some(py),
@@ -621,7 +653,7 @@ fn full_rebuild_surfaces_an_unspawnable_interpreter() {
     let err = coverage(CoverageArgs {
         path: root.to_path_buf(),
         source: Some(root.to_path_buf()),
-        tests: Some(root.join("tests")),
+        tests: vec![root.join("tests")],
         full: true,
         output: None,
         python: Some(root.join("no-such-python")),
@@ -666,7 +698,7 @@ fn other_source_tree_forces_full_rebuild() {
     let args = |source: &str, full: bool| CoverageArgs {
         path: base.clone(),
         source: Some(base.join(source)),
-        tests: Some(base.join("tests")),
+        tests: vec![base.join("tests")],
         full,
         output: None,
         python: Some(py.clone()),
@@ -705,7 +737,7 @@ fn incremental_conftest_change_collecting_nothing_passes() {
     let args = |full: bool| CoverageArgs {
         path: base.clone(),
         source: None,
-        tests: None,
+        tests: Vec::new(),
         full,
         output: None,
         python: Some(py.clone()),
@@ -731,7 +763,7 @@ fn incremental_conftest_change_collecting_nothing_passes() {
     assert!(!ran.contains("conftest.py"), "{ran}");
     assert_eq!(
         load_fingerprints(&db).unwrap().tests,
-        current_fingerprints(&base.join("tests"), &base.join("src"), &base).tests,
+        current_fingerprints(&[base.join("tests")], &base.join("src"), &base).tests,
         "baseline advanced"
     );
 }
@@ -766,7 +798,7 @@ fn subprocess_flag_rebuilds_once_then_sticks_until_full() {
     let args = |full: bool, subprocess: bool| CoverageArgs {
         path: base.clone(),
         source: None,
-        tests: None,
+        tests: Vec::new(),
         full,
         output: None,
         python: Some(py.clone()),
@@ -821,7 +853,7 @@ fn incremental_refresh_uncovered_change_then_failed_rerun() {
     let args = |full: bool| CoverageArgs {
         path: base.to_path_buf(),
         source: None,
-        tests: None,
+        tests: Vec::new(),
         full,
         output: None,
         python: Some(py.clone()),
@@ -877,7 +909,7 @@ fn full_rebuild_measures_source_outside_project_root() {
     let out = coverage(CoverageArgs {
         path: root.to_path_buf(),
         source: Some(outside.path().to_path_buf()),
-        tests: Some(root.join("tests")),
+        tests: vec![root.join("tests")],
         full: false,
         output: None,
         python: Some(py),
@@ -1029,7 +1061,7 @@ fn measured_project(script: &str) -> (tempfile::TempDir, PathBuf, impl Fn() -> R
         coverage(CoverageArgs {
             path: path.clone(),
             source: None,
-            tests: None,
+            tests: Vec::new(),
             full,
             output: None,
             python: Some(path.join("python")),
@@ -1164,7 +1196,7 @@ esac
             let got = coverage(CoverageArgs {
                 path: proj.clone(),
                 source: Some(proj.join("src")),
-                tests: Some(proj.join("tests")),
+                tests: vec![proj.join("tests")],
                 full: false,
                 output: None,
                 python: Some(bin.join("python")),

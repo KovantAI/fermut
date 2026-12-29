@@ -134,7 +134,7 @@ pub(crate) fn load_fingerprints(db_path: &Path) -> Option<Fingerprints> {
 pub(crate) fn content_staleness(
     db_path: &Path,
     source: &Path,
-    tests: &Path,
+    tests: &[PathBuf],
     base_dir: &Path,
 ) -> Option<Option<PathBuf>> {
     let Some(prior) = load_fingerprints(db_path) else {
@@ -172,14 +172,21 @@ pub(crate) fn save_fingerprints(db_path: &Path, fp: &Fingerprints) -> Result<()>
 /// Record the current trees as `db_path`'s baseline, as a passing `fermut
 /// coverage` would.
 #[cfg(test)]
-pub(crate) fn seed_fingerprints(db_path: &Path, tests: &Path, source: &Path, base_dir: &Path) {
+pub(crate) fn seed_fingerprints(db_path: &Path, tests: &[PathBuf], source: &Path, base_dir: &Path) {
     save_fingerprints(db_path, &current_fingerprints(tests, source, base_dir)).unwrap();
 }
 
-/// Content fingerprints of both trees, keyed by base-dir-relative path with
+/// Content fingerprints of the test and source trees, keyed by base-dir-relative path with
 /// forward slashes (matching purge prefixes and recorded pytest node ids).
-pub(crate) fn current_fingerprints(tests: &Path, source: &Path, base_dir: &Path) -> Fingerprints {
-    let tests_fp = fingerprint_tree(tests, base_dir);
+pub(crate) fn current_fingerprints(
+    tests: &[PathBuf],
+    source: &Path,
+    base_dir: &Path,
+) -> Fingerprints {
+    let tests_fp: BTreeMap<_, _> = tests
+        .iter()
+        .flat_map(|t| fingerprint_tree(t, base_dir))
+        .collect();
     let mut sources = fingerprint_tree(source, base_dir);
     // When the tests tree lives under the source tree (e.g. source_root ".",
     // tests "tests"), a test file is walked by both. It is a test — keep it only
@@ -317,7 +324,7 @@ mod tests {
         std::fs::write(src.join("foo.py"), "x = 1\n").unwrap();
         std::fs::write(tests.join("test_x.py"), "def test_x(): pass\n").unwrap();
 
-        let fp = current_fingerprints(&tests, &src, base);
+        let fp = current_fingerprints(std::slice::from_ref(&tests), &src, base);
         assert!(fp.tests.contains_key("src/tests/test_x.py"));
         assert!(fp.sources.contains_key("src/foo.py"));
         assert!(
@@ -380,13 +387,16 @@ mod tests {
         let db = base.join(".coverage");
         std::fs::write(&db, "").unwrap();
         assert_eq!(
-            content_staleness(&db, &src, &tests, base),
+            content_staleness(&db, &src, std::slice::from_ref(&tests), base),
             None,
             "no sidecar"
         );
 
-        seed_fingerprints(&db, &tests, &src, base);
-        assert_eq!(content_staleness(&db, &src, &tests, base), Some(None));
+        seed_fingerprints(&db, std::slice::from_ref(&tests), &src, base);
+        assert_eq!(
+            content_staleness(&db, &src, std::slice::from_ref(&tests), base),
+            Some(None)
+        );
 
         let sidecar = fingerprints_path(&db);
         let raw = std::fs::read_to_string(&sidecar).unwrap();
@@ -394,7 +404,7 @@ mod tests {
         assert_ne!(raw, old, "sidecar layout changed: {raw}");
         std::fs::write(&sidecar, old).unwrap();
         assert_eq!(
-            content_staleness(&db, &src, &tests, base),
+            content_staleness(&db, &src, std::slice::from_ref(&tests), base),
             Some(Some(sidecar))
         );
     }
@@ -411,25 +421,31 @@ mod tests {
         std::fs::write(&db, "").unwrap();
         assert!(hide_fingerprints(&db).is_none(), "nothing to hide");
 
-        seed_fingerprints(&db, &tests, &src, base);
+        seed_fingerprints(&db, std::slice::from_ref(&tests), &src, base);
         let guard = hide_fingerprints(&db).unwrap();
         assert!(!fingerprints_path(&db).exists());
         drop(guard);
-        assert_eq!(content_staleness(&db, &src, &tests, base), Some(None));
+        assert_eq!(
+            content_staleness(&db, &src, std::slice::from_ref(&tests), base),
+            Some(None)
+        );
 
         // Killed while hidden: nothing changed on disk, but the DB can't be
         // trusted, so stale and no baseline to refresh from.
         std::fs::rename(fingerprints_path(&db), hidden_path(&db)).unwrap();
         assert!(load_fingerprints(&db).is_none());
         assert_eq!(
-            content_staleness(&db, &src, &tests, base),
+            content_staleness(&db, &src, std::slice::from_ref(&tests), base),
             Some(Some(hidden_path(&db)))
         );
 
         // The rebuild's baseline clears it.
-        seed_fingerprints(&db, &tests, &src, base);
+        seed_fingerprints(&db, std::slice::from_ref(&tests), &src, base);
         assert!(!hidden_path(&db).exists());
-        assert_eq!(content_staleness(&db, &src, &tests, base), Some(None));
+        assert_eq!(
+            content_staleness(&db, &src, std::slice::from_ref(&tests), base),
+            Some(None)
+        );
     }
 
     #[test]
@@ -463,33 +479,53 @@ mod tests {
         std::fs::write(tests.join("test_m.py"), "def test(): pass\n").unwrap();
         let db = base.join(".coverage");
         assert_eq!(
-            content_staleness(&db, &src, &tests, base),
+            content_staleness(&db, &src, std::slice::from_ref(&tests), base),
             None,
             "no sidecar"
         );
 
-        save_fingerprints(&db, &current_fingerprints(&tests, &src, base)).unwrap();
-        assert_eq!(content_staleness(&db, &src, &tests, base), Some(None));
+        save_fingerprints(
+            &db,
+            &current_fingerprints(std::slice::from_ref(&tests), &src, base),
+        )
+        .unwrap();
+        assert_eq!(
+            content_staleness(&db, &src, std::slice::from_ref(&tests), base),
+            Some(None)
+        );
 
         // A checkout restoring identical bytes (newer mtime) is not a change.
         std::thread::sleep(std::time::Duration::from_millis(10));
         std::fs::write(src.join("m.py"), "x = 1\n").unwrap();
-        assert_eq!(content_staleness(&db, &src, &tests, base), Some(None));
+        assert_eq!(
+            content_staleness(&db, &src, std::slice::from_ref(&tests), base),
+            Some(None)
+        );
 
         std::fs::write(src.join("m.py"), "x = 2\n").unwrap();
         assert_eq!(
-            content_staleness(&db, &src, &tests, base),
+            content_staleness(&db, &src, std::slice::from_ref(&tests), base),
             Some(Some(src.join("m.py")))
         );
 
         // A sidecar tracking no tests can't vouch for them: defer to mtime.
-        save_fingerprints(&db, &current_fingerprints(&base.join("nope"), &src, base)).unwrap();
-        assert_eq!(content_staleness(&db, &src, &tests, base), None);
+        save_fingerprints(&db, &current_fingerprints(&[base.join("nope")], &src, base)).unwrap();
+        assert_eq!(
+            content_staleness(&db, &src, std::slice::from_ref(&tests), base),
+            None
+        );
 
         // Nor can one keyed against another base dir (every key would look
         // deleted, and a refresh would purge the whole DB).
-        save_fingerprints(&db, &current_fingerprints(&tests, &src, base)).unwrap();
-        assert_eq!(content_staleness(&db, &src, &tests, &src), None);
+        save_fingerprints(
+            &db,
+            &current_fingerprints(std::slice::from_ref(&tests), &src, base),
+        )
+        .unwrap();
+        assert_eq!(
+            content_staleness(&db, &src, std::slice::from_ref(&tests), &src),
+            None
+        );
     }
 
     #[test]
@@ -502,10 +538,18 @@ mod tests {
         std::fs::write(src.join("m.py"), "x = 1\n").unwrap();
         let db = base.join(".coverage");
         assert_eq!(recorded_source(&db, base), None, "no sidecar");
-        save_fingerprints(&db, &current_fingerprints(&tests, &src, base)).unwrap();
+        save_fingerprints(
+            &db,
+            &current_fingerprints(std::slice::from_ref(&tests), &src, base),
+        )
+        .unwrap();
         assert_eq!(recorded_source(&db, base), Some(base.join("src/pkg")));
         // The project root itself is recorded as `.`.
-        save_fingerprints(&db, &current_fingerprints(&tests, base, base)).unwrap();
+        save_fingerprints(
+            &db,
+            &current_fingerprints(std::slice::from_ref(&tests), base, base),
+        )
+        .unwrap();
         assert_eq!(recorded_source(&db, base), Some(base.to_path_buf()));
     }
 }

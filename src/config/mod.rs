@@ -30,7 +30,9 @@ pub struct Config {
     /// The trees to mutate below `source_root` when several were given. Empty:
     /// all of `source_root`. Read it through [`Config::roots`].
     pub source_roots: Vec<PathBuf>,
-    pub tests: Option<PathBuf>,
+    /// The test trees or files; empty: the default. Read them through
+    /// [`Config::tests_paths`].
+    pub tests: Vec<PathBuf>,
     pub jobs: Option<usize>,
     /// How mutants execute: runner, interpreter, isolation, timeouts, memory;
     /// see [`ExecConfig`].
@@ -544,10 +546,9 @@ impl Config {
         Ok(mutants)
     }
 
-    pub fn tests_path(&self) -> PathBuf {
-        self.tests
-            .clone()
-            .unwrap_or_else(|| crate::util::root::default_tests_dir(&self.source_root))
+    /// The test trees or files the runner gets; never empty.
+    pub fn tests_paths(&self) -> Vec<PathBuf> {
+        crate::util::root::tests_or_default(&self.tests, &self.source_root)
     }
 
     /// The most a mutant run may take, extension included: an explicit

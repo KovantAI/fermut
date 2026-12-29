@@ -12,6 +12,11 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
 - `include` globs (config key and `--include`) limit a run to the matching
   files; `exclude` still applies. `fermut migrate mutmut` writes mutmut's
   `only_mutate` there instead of leaving it for manual review.
+- `tests` takes a list (`tests = ["tests", "integration"]`), and `--tests` on
+  `fermut run` and `fermut coverage` can be repeated, for the pytest and rstest
+  runners. `fermut migrate mutmut` writes the list instead of keeping only the
+  first path, and merges `tests_dir` with
+  `pytest_add_cli_args_test_selection`, as mutmut 3 does.
 - `source_root` takes a list (`source_root = ["src", "lib"]`), and `fermut run`,
   `list`, `hom` and `cache` take several `PATH`s: one run, score and cache over
   all of them. `fermut migrate mutmut` writes the list instead of keeping only
@@ -50,11 +55,11 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
 - `fermut migrate mutmut` reads `do_not_mutate`, `do_not_mutate_patterns` and
   `pytest_add_cli_args` from `setup.cfg`, where a list is one item per line.
   They went to manual review. Quotes in a migrated value are escaped.
-- `fermut migrate mutmut` prefers mutmut's current key when an old spelling is
-  set too. `tests_dir` used to beat `pytest_add_cli_args_test_selection`
-  silently, so the config could point at the wrong tests. A dropped path is now
-  listed under manual review. `tests_dir` written as a list is read as paths; it
-  used to end up in the config as the list's text.
+- `fermut migrate mutmut` lists `paths_to_mutate` under manual review when
+  `source_paths` overrides it and a path is lost. `tests_dir` written as a list
+  is read as paths; it used to end up in the config as the list's text. Pytest
+  options and node ids in `pytest_add_cli_args_test_selection` go under manual
+  review; an option could end up as the tests path.
 - `fermut coverage` no longer prints `CoverageWarning: Couldn't use data file
   '.coverage.fermut-fingerprints.json': file is not a database` when it
   refreshes an existing `.coverage`. The refresh itself was right.

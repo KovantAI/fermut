@@ -9,7 +9,7 @@ use anyhow::{anyhow, Context, Result};
 
 use super::{
     apply_runner_command, as_bool, list_value, normalize_excludes_against_source_root,
-    parse_ini_section, path_list, take_single_path, toml_table_to_strings, unquote, Translation,
+    parse_ini_section, path_list, toml_table_to_strings, unquote, Translation,
 };
 
 pub(super) fn translate_mutmut(
@@ -35,46 +35,26 @@ pub(super) fn translate_mutmut(
     Ok(out)
 }
 
-/// `(deprecated, current, what mutmut 3 does when both are set)`.
-const RENAMED_KEYS: &[(&str, &str, &str)] = &[
-    (
-        "paths_to_mutate",
-        "source_paths",
-        "mutmut 3 reads only `source_paths`",
-    ),
-    (
-        "tests_dir",
-        "pytest_add_cli_args_test_selection",
-        "mutmut 3 runs both, fermut takes one tests path",
-    ),
-];
-
-/// When both spellings of a renamed key are set, keep one and drop the other
-/// from `table`, reporting any path that is lost. The current spelling wins
-/// unless it is empty or holds pytest options (`-m unit`) rather than paths.
+/// When both spellings of the source key are set, keep `source_paths` (mutmut 3
+/// reads only that one) unless it is empty, and drop the other from `table`,
+/// reporting any path that is lost. `tests_dir` and the test selection don't
+/// conflict: mutmut 3 runs both, so both end up in `tests`.
 fn resolve_renamed_keys(table: &mut BTreeMap<String, String>, out: &mut Translation) {
-    for (old, new, mutmut_does) in RENAMED_KEYS {
-        let find = |name: &str| table.keys().find(|k| k.replace('-', "_") == name).cloned();
-        let (Some(old_key), Some(new_key)) = (find(old), find(new)) else {
-            continue;
-        };
-        let old_paths = path_list(&table[&old_key]);
-        let new_paths = path_list(&table[&new_key]);
-        let new_usable = new_paths
-            .first()
-            .is_some_and(|p| !p.to_string_lossy().starts_with('-'));
-        let (kept, dropped, kept_paths, dropped_paths) = if new_usable || old_paths.is_empty() {
-            (new_key, old_key, new_paths, old_paths)
-        } else {
-            (old_key, new_key, old_paths, new_paths)
-        };
-        let raw = table.remove(&dropped).unwrap_or_default();
-        if dropped_paths.iter().any(|p| !kept_paths.contains(p)) {
-            out.unmapped.push((
-                dropped,
-                format!("conflicts with `{kept}`, which was used instead (dropped value was `{raw}`; {mutmut_does}). Check the result."),
-            ));
-        }
+    let find = |name: &str| table.keys().find(|k| k.replace('-', "_") == name).cloned();
+    let (Some(old), Some(new)) = (find("paths_to_mutate"), find("source_paths")) else {
+        return;
+    };
+    let new_paths = path_list(&table[&new]);
+    if new_paths.is_empty() {
+        table.remove(&new);
+        return;
+    }
+    let raw = table.remove(&old).unwrap_or_default();
+    if path_list(&raw).iter().any(|p| !new_paths.contains(p)) {
+        out.unmapped.push((
+            old,
+            format!("conflicts with `{new}`, which was used instead (dropped value was `{raw}`; mutmut 3 reads only `source_paths`). Check the result."),
+        ));
     }
 }
 
@@ -237,13 +217,33 @@ pub(super) fn translate_mutmut_key(key: &str, raw: &str, out: &mut Translation) 
         }
         // `tests_dir` is a string in 2.x and a list in 3.x.
         "tests_dir" | "pytest_add_cli_args_test_selection" => {
-            if let Some(p) = take_single_path(
-                raw,
-                key,
-                "fermut takes one tests path — append the rest to `pytest_args` if you need them on the pytest command line.",
-                out,
-            ) {
-                out.config.tests = Some(p);
+            // pytest options may follow the paths (`-m unit`); their values
+            // can't be told from paths, so everything from the first one on is
+            // left to the user. So are node ids: `tests` takes files.
+            let entries = path_list(raw);
+            let is_option = |p: &PathBuf| p.to_string_lossy().starts_with('-');
+            let end = entries.iter().position(is_option).unwrap_or(entries.len());
+            let (paths, options) = entries.split_at(end);
+            let is_node_id = |p: &&PathBuf| p.to_string_lossy().contains("::");
+            let (ids, paths): (Vec<_>, Vec<_>) = paths.iter().partition(is_node_id);
+            for p in paths {
+                if !out.config.tests.contains(p) {
+                    out.config.tests.push(p.clone());
+                }
+            }
+            let rest: Vec<String> = ids
+                .into_iter()
+                .chain(options)
+                .map(|p| p.display().to_string())
+                .collect();
+            if !rest.is_empty() {
+                out.unmapped.push((
+                    key.into(),
+                    format!(
+                        "`{}` left out: `tests` takes directories and files. Put pytest options in `pytest_args`.",
+                        rest.join(" ")
+                    ),
+                ));
             }
         }
         "pytest_add_cli_args" => match list_value(raw) {

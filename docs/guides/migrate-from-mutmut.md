@@ -64,9 +64,10 @@ works too:
   `do_not_mutate*` it goes under manual review rather than being split
   by guesswork.
 - **`pytest_add_cli_args_test_selection` is a *list* of test paths.**
-  fermut still expects a single `tests` directory; if the list has
-  more than one entry, the extras are surfaced as a note. Either
-  pick the most important entry or fold the rest into `pytest_args`.
+  It becomes `tests`, a list when there are several. Pytest options in
+  it (`-m unit`) and node ids (`test_x.py::test_y`) go under manual
+  review: `tests` takes directories and files, options belong in
+  `pytest_args`.
 - **`runner` disappears in 3.x.** mutmut 3 runs only pytest and
   exposes its CLI via `pytest_add_cli_args*`. The
   migrator only writes a `runner` key when it translates a 2.x
@@ -80,14 +81,11 @@ works too:
 
 If your project was on 2.x and the team has been gradually
 porting keys to 3.x in the same `[tool.mutmut]` block, the migrator
-reads both halves and merges them. When both spellings of a path key are
-set, the current one wins: `source_paths` over `paths_to_mutate`, and
-`pytest_add_cli_args_test_selection` over `tests_dir`. The older spelling
-is used only if the current one is empty or starts with a pytest option
-(`-m unit`) instead of a path. If that drops a path, the dropped key is
-listed under manual review with its value. Check the tests path in
-particular: mutmut 3 runs `tests_dir` *and* the test selection, while
-fermut takes one `tests` path.
+reads both halves and merges them. When both spellings of the source key
+are set, `source_paths` wins over `paths_to_mutate`, as in mutmut 3, unless
+it is empty. If that drops a path, the dropped key is listed under manual
+review with its value. `tests_dir` and `pytest_add_cli_args_test_selection`
+both end up in `tests`: mutmut 3 runs the two together.
 
 The other pairs don't conflict. Either of `use_coverage` /
 `mutate_only_covered_lines` set to `true` turns coverage on, and
@@ -158,7 +156,7 @@ Common-key mapping:
 | `paths_to_mutate` (2.x, earlier 3.x) | `source_root` (or positional path on `fermut run`)              |
 | `source_paths` (current)            | `source_root` (a string, or a list for several)                  |
 | `tests_dir` (2.x, earlier 3.x)      | `tests`                                                          |
-| `pytest_add_cli_args_test_selection` (current)| `tests` (first path; extras surface as a note)           |
+| `pytest_add_cli_args_test_selection` (current)| `tests` (a list for several)                             |
 | `runner` (2.x)                      | `runner` (`"pytest"` / `"unittest"`) + `pytest_args`             |
 | `pytest_add_cli_args` (3.x)         | `pytest_args`                                                    |
 | `backup` (2.x)                      | n/a — fermut uses per-worker mirrors (see `isolation`)           |

@@ -2,7 +2,7 @@
 //! survivor bases and the survivor-delta re-check. The run-wide part of the
 //! scope is [`crate::history::compute_scope_prefix`].
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
@@ -43,9 +43,16 @@ pub(super) fn deselection_key(cfg: &Config, scope_prefix: &str, test_tree: &Test
             .unwrap_or_default()
             .as_bytes(),
     );
-    let tests = cfg.tests_path();
-    let tests = tests.canonicalize().unwrap_or(tests);
-    for dir in tests.ancestors().skip(1) {
+    let tests: Vec<PathBuf> = cfg
+        .tests_paths()
+        .into_iter()
+        .map(|t| t.canonicalize().unwrap_or(t))
+        .collect();
+    let mut seen = HashSet::new();
+    for dir in tests.iter().flat_map(|t| t.ancestors().skip(1)) {
+        if !seen.insert(dir) {
+            continue;
+        }
         for name in CONFIGS {
             let path = dir.join(name);
             if let Ok(body) = std::fs::read(&path) {
@@ -723,7 +730,7 @@ mod tests {
 
     /// Only `config_hash`: which mutants are scored, or keyed per mutant.
     const HISTORY_ONLY: &[Change] = &[
-        ("tests", |c| c.tests = Some(c.source_root.join("t"))),
+        ("tests", |c| c.tests = vec![c.source_root.join("t")]),
         ("ty_filter", |c| c.ty_filter = false),
         ("ruff_filter", |c| c.ruff_filter = true),
         ("tce", |c| c.tce = true),
@@ -913,7 +920,7 @@ mod tests {
             let root = tmp.path().canonicalize().unwrap();
             let mut c = default_config(&root);
             c.source_root = root.join("pkg");
-            c.tests = Some(root.join("tests"));
+            c.tests = vec![root.join("tests")];
             c.coverage.path = Some(root.join(".coverage"));
             c.exec.python = Some(root.join(".venv/bin/python"));
             c.unittest_top_level = Some(root.clone());

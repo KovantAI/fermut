@@ -25,7 +25,7 @@ pub fn kept_mirrors() -> Vec<PathBuf> {
 
 /// Build a one-shot, unprecompiled mirror (tests).
 #[cfg(test)]
-pub(crate) fn build_mirror(tests: &Path, mode: IsolationMode) -> Result<Mirror> {
+pub(crate) fn build_mirror(tests: &[PathBuf], mode: IsolationMode) -> Result<Mirror> {
     Mirror::build(tests, mode)
 }
 
@@ -36,7 +36,7 @@ pub(crate) fn build_mirror(tests: &Path, mode: IsolationMode) -> Result<Mirror> 
 /// cached in a thread-local — the baseline runs once on the calling thread
 /// before the rayon pool spins up, so there is nothing to reuse.
 pub(crate) fn build_baseline_mirror(
-    tests: &Path,
+    tests: &[PathBuf],
     mode: IsolationMode,
     python: Option<&Path>,
 ) -> Result<Mirror> {
@@ -68,7 +68,7 @@ pub(crate) fn mirror_pythonpath(mirror: &Mirror) -> Result<std::ffi::OsString> {
 /// Both runners funnel through here so the mirror-reuse + patch-lifecycle wiring
 /// lives in exactly one place.
 pub(crate) fn run_patched<F>(
-    tests: &Path,
+    tests: &[PathBuf],
     mode: IsolationMode,
     python: Option<&Path>,
     mutant: &Mutant,
@@ -88,7 +88,8 @@ where
 pub(crate) struct Mirror {
     _workdir: tempfile::TempDir,
     pub root: PathBuf,
-    pub tests: PathBuf,
+    /// The mirror copies of the tests paths, in the given order.
+    pub tests: Vec<PathBuf>,
     pub project_root: PathBuf,
     /// `project_root` resolved, as it appears inside a node id (pytest starts
     /// from `getcwd()` and escapes the id; see [`id_path`]). Ids recorded in
@@ -115,7 +116,7 @@ pub(crate) struct Mirror {
 #[doc(hidden)]
 pub fn time_mirror_build(tests: &Path, mode: IsolationMode) -> Result<Duration> {
     let start = std::time::Instant::now();
-    let m = Mirror::build(tests, mode)?;
+    let m = Mirror::build(&[tests.to_path_buf()], mode)?;
     let elapsed = start.elapsed();
     drop(m);
     Ok(elapsed)
@@ -152,17 +153,19 @@ impl Mirror {
         Ok(self.root.join(rel))
     }
 
-    pub(super) fn build(tests: &Path, mode: IsolationMode) -> Result<Self> {
+    pub(super) fn build(tests: &[PathBuf], mode: IsolationMode) -> Result<Self> {
         let mut workdir = tempfile::tempdir().context("creating workdir")?;
         if let Some(kept) = lock_recover(&KEPT_MIRRORS).as_mut() {
             workdir.disable_cleanup(true);
             kept.push(workdir.path().to_path_buf());
         }
-        let project_root = crate::util::project_root(tests).unwrap_or_else(|| {
-            tests
+        // Several paths always have a project (`util::root::resolve_tests`).
+        let shared = crate::util::root::common_ancestor(tests).context("no tests path")?;
+        let project_root = crate::util::project_root(&shared).unwrap_or_else(|| {
+            shared
                 .parent()
                 .map(|p| p.to_path_buf())
-                .unwrap_or_else(|| tests.to_path_buf())
+                .unwrap_or_else(|| shared.clone())
         });
         // Resolved, so paths handed to pytest match its `getcwd()`. On macOS the
         // temp dir sits behind the `/var` → `/private/var` symlink, and pytest
@@ -171,8 +174,10 @@ impl Mirror {
         let base = workdir.path().canonicalize().context("resolving workdir")?;
         let root = base.join("project");
         copy_dir_all(&project_root, &root, mode)?;
-        let tests_rel = tests.strip_prefix(&project_root).unwrap_or(tests);
-        let tests_in_mirror = root.join(tests_rel);
+        let tests_in_mirror = tests
+            .iter()
+            .map(|t| root.join(t.strip_prefix(&project_root).unwrap_or(t)))
+            .collect();
         // Short name: tmp_path lands under it, and AF_UNIX socket paths in
         // tests are limited to ~104 bytes.
         let pytest_temproot = base.join("t");
@@ -358,9 +363,11 @@ pub(crate) fn apply_patch(mirror: &Mirror, mutant: &Mutant) -> Result<PatchGuard
     Ok(guard)
 }
 
+/// A worker's mirror, with the tests paths and isolation it was built for.
+type WorkerMirror = (Vec<PathBuf>, IsolationMode, Mirror, pristine::Pristine);
+
 thread_local! {
-    static WORKER_MIRROR: RefCell<Option<(PathBuf, IsolationMode, Mirror, pristine::Pristine)>> =
-        const { RefCell::new(None) };
+    static WORKER_MIRROR: RefCell<Option<WorkerMirror>> = const { RefCell::new(None) };
 }
 
 /// Run `f` against this worker's mirror, building one on first call.
@@ -370,7 +377,7 @@ thread_local! {
 /// interpreter); see [`precompile`]. After `f`, files its tests left changed
 /// are restored ([`pristine`]), so the next mutant sees the tree as built.
 pub(crate) fn with_worker_mirror<F, T>(
-    tests: &Path,
+    tests: &[PathBuf],
     mode: IsolationMode,
     python: Option<&Path>,
     f: F,
@@ -385,7 +392,7 @@ where
             *slot = None;
             let mirror = build_baseline_mirror(tests, mode, python)?;
             let pristine = pristine::Pristine::take(&mirror.root, &mirror.project_root);
-            *slot = Some((tests.to_path_buf(), mode, mirror, pristine));
+            *slot = Some((tests.to_vec(), mode, mirror, pristine));
         }
         let (_, _, mirror, pristine) = slot.as_mut().unwrap();
         let out = f(mirror);

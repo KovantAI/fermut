@@ -34,7 +34,7 @@ TOML primitives: `string`, `bool`, `int`, `float`, `array<string>`.
 | Key                | Type            | Default                                        | Effect                                                                                          |
 |--------------------|-----------------|------------------------------------------------|-------------------------------------------------------------------------------------------------|
 | `source_root`      | `string` or `array<string>` (paths) | cwd or `path` argument      | Python source root, or [several](#several-source-roots).                                         |
-| `tests`            | `string` (path) | `<source_root>/tests`                           | Test directory. A file `source_root` looks beside the file; if that `tests/` is missing, the project root's `tests/` is used. |
+| `tests`            | `string` or `array<string>` (paths) | `<source_root>/tests`       | Test directory, or [several](#several-tests-paths). A file `source_root` looks beside the file; if that `tests/` is missing, the project root's `tests/` is used. |
 | `jobs`             | `int`           | logical CPU count                               | Parallel workers (one mutant per worker at a time).                                              |
 | `timeout`          | `int` (s)       | `30`                                            | Per-mutant test timeout.                                                                          |
 | `runner`           | `string`        | `"pytest"`                                      | `"pytest"`, `"rstest"` (pytest-compatible drop-in), or `"unittest"`.                              |
@@ -153,6 +153,25 @@ list. Needs a fermut release newer than 0.11.0.
   holds all the roots, usually the project root.
 - `fermut coverage` measures that whole directory, so the coverage report
   also lists files outside the roots. They aren't mutated.
+
+### Several tests paths
+
+```toml
+tests = ["tests", "integration"]
+```
+
+Mutants run against all of them, and an edit under any of them counts as a
+test change for the cache and for coverage. On the command line, repeat
+`--tests`; that replaces the config's list. Needs a fermut release newer than
+0.11.0.
+
+- Each path (a directory or a file) must exist and lie inside the source's
+  project, which needs a marker such as `pyproject.toml`. A path inside
+  another one is dropped.
+- `runner = "unittest"` takes one path: `unittest discover` has one start
+  directory.
+- `fermut autofix` reads style samples and picks its target file from the first path;
+  pass `--tests` for another.
 
 ### Per-path overrides
 

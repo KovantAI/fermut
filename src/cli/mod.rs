@@ -200,9 +200,10 @@ pub(crate) struct FilterArgs {
 #[derive(Args, Debug, Clone, Default)]
 pub(crate) struct RunConfigArgs {
     /// Test directory passed to pytest. Defaults to `<path>/tests` (beside a
-    /// file `<path>`), else the project root's `tests/`.
-    #[arg(long)]
-    pub tests: Option<PathBuf>,
+    /// file `<path>`), else the project root's `tests/`. Repeat for several
+    /// (pytest and rstest runners).
+    #[arg(long, value_name = "PATH")]
+    pub tests: Vec<PathBuf>,
 
     /// Parallel worker count. Defaults to logical CPU count.
     #[arg(long)]

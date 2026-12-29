@@ -108,7 +108,11 @@ pub fn run_cancellable(
     // Before any test runs: an edit made during the run must count as one.
     let test_hashes = cfg.record_kill_sets.as_ref().map(|_| {
         let root = crate::util::root::resolve_root(&cfg.source_root);
-        crate::util::fingerprint_tree(&cfg.tests_path(), &root)
+        let trees = cfg.tests_paths();
+        trees
+            .iter()
+            .flat_map(|t| crate::util::fingerprint_tree(t, &root))
+            .collect()
     });
     info!(path = %cfg.source_root.display(), "collecting mutations");
     // Wrap each mutant in an `Arc` once, here, so the per-mutant testing loop
@@ -402,7 +406,7 @@ fn prepare(cfg: &Config, mutants: &[Arc<Mutant>]) -> Result<RunState> {
     ) {
         files.cov = Some(CovIdentity::build(
             ctx,
-            &cfg.tests_path(),
+            &cfg.tests_paths(),
             files.hashes.keys().map(PathBuf::as_path),
         ));
     }
@@ -429,7 +433,7 @@ fn prepare(cfg: &Config, mutants: &[Arc<Mutant>]) -> Result<RunState> {
     let mut filters = chain(cfg)?;
     let scope_prefix = compute_scope_prefix(cfg);
     // Walked and hashed once; each mutant's test fingerprint folds from it.
-    let test_tree = TestTree::walk(&cfg.tests_path());
+    let test_tree = TestTree::walk(&cfg.tests_paths());
     let cache = if cfg.sidecars.cache {
         let mut c = Cache::load(&cfg.sidecars.cache_path);
         c.relativize_keys(&files.root);

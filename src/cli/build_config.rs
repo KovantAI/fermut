@@ -165,9 +165,12 @@ pub(crate) fn build_config(
     // (and the `actions/cache` CI key) actually points at where the cache
     // lands instead of `src/.fermut/`.
     let artifact_root = crate::util::root::resolve_root(&source_root);
-    let tests = cli_tests
-        .or_else(|| file.tests.clone().map(|p| loaded.resolve_path(p)))
-        .map(|p| absolutize(&p));
+    let tests = if cli_tests.is_empty() {
+        loaded.tests()
+    } else {
+        cli_tests
+    };
+    let tests = crate::util::root::resolve_tests(&tests, &source_root)?;
 
     let jobs = cli_jobs.or(file.jobs);
 
@@ -237,7 +240,7 @@ pub(crate) fn build_config(
         },
         &loaded,
         &source_root,
-        tests.as_deref(),
+        &tests,
     )?;
 
     let hypothesis_seed = cli_hypothesis_seed.or(file.hypothesis_seed);
@@ -369,6 +372,12 @@ pub(crate) fn build_config(
         &loaded,
         &source_root,
     )?;
+    anyhow::ensure!(
+        tests.len() < 2 || exec.runner != RunnerKind::Unittest,
+        "the unittest runner takes one `tests` path (`unittest discover -s`), got {}; \
+         point it at a directory above them, or use `runner = \"pytest\"`",
+        tests.len()
+    );
 
     Ok(Config {
         source_root,

@@ -176,7 +176,9 @@ pub fn autofix(opts: AutofixOpts) -> Result<()> {
         .cache_path
         .clone()
         .unwrap_or_else(|| default_cache_path(&crate::util::root::resolve_root(&cfg.source_root)));
-    let tests_dir = opts.tests.clone().or_else(|| cfg.tests.clone());
+    // ponytail: with several configured `tests` paths, only the first is mined
+    // for samples and the apply target; `--tests` picks another.
+    let tests_dir = opts.tests.clone().or_else(|| cfg.tests.first().cloned());
 
     let core = Core {
         runner: runner.as_ref(),
@@ -210,7 +212,7 @@ fn build_run_config(opts: &AutofixOpts) -> Result<crate::config::Config> {
     crate::cli::build_config::build_config(
         Some(opts.path.clone()).filter(|p| p != Path::new(".")),
         crate::cli::RunConfigArgs {
-            tests: opts.tests.clone(),
+            tests: opts.tests.clone().into_iter().collect(),
             timeout: opts.timeout,
             no_cache: true,   // autofix doesn't read the mutation cache
             no_history: true, // a verify run isn't a real scored run
@@ -626,7 +628,7 @@ pub(crate) struct AutofixArgs {
     pub(crate) path: std::path::PathBuf,
 
     /// Tests directory: mined for style samples + the apply target, and
-    /// mirrored by the verifier. Defaults to the configured tests dir.
+    /// mirrored by the verifier. Defaults to the first configured tests path.
     #[arg(long)]
     pub(crate) tests: Option<std::path::PathBuf>,
 

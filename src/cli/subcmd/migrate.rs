@@ -95,7 +95,7 @@ struct Translation {
 #[derive(Debug, Default)]
 struct FermutConfig {
     source_root: Vec<PathBuf>,
-    tests: Option<PathBuf>,
+    tests: Vec<PathBuf>,
     runner: Option<&'static str>,
     pytest_args: Vec<String>,
     timeout: Option<u64>,
@@ -218,7 +218,7 @@ pub fn migrate(opts: MigrateOpts) -> Result<()> {
 impl FermutConfig {
     fn is_empty(&self) -> bool {
         self.source_root.is_empty()
-            && self.tests.is_none()
+            && self.tests.is_empty()
             && self.runner.is_none()
             && self.pytest_args.is_empty()
             && self.timeout.is_none()
@@ -269,25 +269,6 @@ fn normalize_excludes_against_source_root(out: &mut Translation) {
     out.notes.extend(warnings);
 }
 
-/// Parse a config value that fermut treats as a *single* path but the source
-/// tool may express as several ("src/, lib/" or a TOML list). Returns the
-/// first path, and when extra entries were present pushes a note joining
-/// `key`/`raw` with `on_extra` (the tool-specific fallback advice) so nothing
-/// is silently dropped.
-fn take_single_path(
-    raw: &str,
-    key: &str,
-    on_extra: &str,
-    out: &mut Translation,
-) -> Option<PathBuf> {
-    let paths = path_list(raw);
-    if paths.len() > 1 {
-        out.notes
-            .push(format!("`{key}` had multiple entries ({raw}); {on_extra}"));
-    }
-    paths.into_iter().next()
-}
-
 /// Parse a shell-style runner command (`"python -m pytest -x -q"`) into
 /// `runner` + `pytest_args`. When neither pytest nor unittest is recognized,
 /// push an unmapped entry under `source_key` so the command surfaces under
@@ -323,19 +304,13 @@ fn apply_runner_command(cmd: &str, source_key: &str, out: &mut Translation) {
 
 fn render_fermut_body(c: &FermutConfig) -> String {
     let mut out = String::new();
-    match c.source_root.as_slice() {
-        [] => {}
-        [p] => out.push_str(&format!("source_root = \"{}\"\n", p.display())),
-        many => {
-            let quoted: Vec<String> = many
-                .iter()
-                .map(|p| format!("\"{}\"", p.display()))
-                .collect();
-            out.push_str(&format!("source_root = [{}]\n", quoted.join(", ")));
+    for (key, paths) in [("source_root", &c.source_root), ("tests", &c.tests)] {
+        let shown: Vec<String> = paths.iter().map(|p| p.display().to_string()).collect();
+        match shown.as_slice() {
+            [] => {}
+            [p] => out.push_str(&format!("{key} = \"{p}\"\n")),
+            many => out.push_str(&format!("{key} = {}\n", toml_list(many))),
         }
-    }
-    if let Some(p) = &c.tests {
-        out.push_str(&format!("tests = \"{}\"\n", p.display()));
     }
     if let Some(r) = c.runner {
         out.push_str(&format!("runner = \"{r}\"\n"));

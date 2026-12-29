@@ -148,15 +148,13 @@ where
     pump(rebuild, &mut changes, on_report, stale)
 }
 
-/// The source roots plus the tests dir, unless one of them holds it.
+/// The source roots plus the tests paths none of them holds.
 fn watch_roots(cfg: &Config) -> Vec<PathBuf> {
-    let tests = cfg
-        .tests
-        .clone()
-        .unwrap_or_else(|| crate::util::root::default_tests_dir(&cfg.source_root));
     let mut roots = cfg.roots().to_vec();
-    if tests.is_dir() && !roots.iter().any(|r| tests.starts_with(r)) {
-        roots.push(tests);
+    for tests in cfg.tests_paths() {
+        if tests.exists() && !roots.iter().any(|r| tests.starts_with(r)) {
+            roots.push(tests);
+        }
     }
     roots
 }
@@ -367,7 +365,7 @@ mod tests {
         crate::cli::build_config::build_config(
             [root.to_path_buf()],
             crate::cli::RunConfigArgs {
-                tests: Some(root.join("tests")),
+                tests: vec![root.join("tests")],
                 jobs: Some(1),
                 timeout: Some(30),
                 python,

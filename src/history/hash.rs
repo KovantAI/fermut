@@ -90,7 +90,7 @@ fn hash_settings(cfg: &Config, purpose: Purpose) -> String {
     let Config {
         source_root,     // paths are relative to its project; itself not hashed
         source_roots: _, // which targets, like `source_root`
-        tests: _,        // fed through `tests_path()`
+        tests: _,        // fed through `tests_paths()`
         jobs: _,
         exec,
         ty_filter,
@@ -343,8 +343,14 @@ fn hash_settings(cfg: &Config, purpose: Purpose) -> String {
     h.history("|equiv=", on_off(*equiv_detect));
     // A different suite or coverage file. The cache keys the tests that run
     // against each mutant: `compute_mutant_scope`.
-    let tests = rel_to(&root, &absolutize(&cfg.tests_path()));
-    h.history("|tests=", sized(&tests));
+    let tests = cfg.tests_paths();
+    let mut tests: Vec<String> = tests
+        .iter()
+        .map(|t| rel_to(&root, &absolutize(t)))
+        .collect();
+    tests.sort(); // the same suite in another order
+    let tests: Vec<u8> = tests.iter().flat_map(|t| sized(t)).collect();
+    h.history("|tests=", tests);
     let covpath = coverage_path.as_deref().map(absolutize);
     let covpath = covpath.map(|p| sized(&rel_to(&root, &p)));
     h.history("|covpath=", covpath.unwrap_or_else(none));
@@ -432,7 +438,7 @@ mod tests {
         Config {
             source_root: PathBuf::from("."),
             source_roots: Vec::new(),
-            tests: None,
+            tests: Vec::new(),
             jobs: None,
             exec: ExecConfig {
                 timeout_secs: 30,
@@ -691,7 +697,7 @@ mod tests {
         // Test-suite / coverage-file selection: pointing at a different suite
         // or coverage file is a shape change, so the hash must differ.
         let tests = config_hash(&Config {
-            tests: Some(PathBuf::from("other_tests")),
+            tests: vec![PathBuf::from("other_tests")],
             ..cfg()
         });
         let covpath = config_hash(&Config {
@@ -723,12 +729,12 @@ mod tests {
         // suite's location in the project, not the checkout prefix.
         let a = config_hash(&Config {
             source_root: PathBuf::from("/checkout-a"),
-            tests: Some(PathBuf::from("/checkout-a/tests")),
+            tests: vec![PathBuf::from("/checkout-a/tests")],
             ..cfg()
         });
         let b = config_hash(&Config {
             source_root: PathBuf::from("/checkout-b"),
-            tests: Some(PathBuf::from("/checkout-b/tests")),
+            tests: vec![PathBuf::from("/checkout-b/tests")],
             ..cfg()
         });
         assert_eq!(a, b, "same relative suite across checkouts must match");
@@ -743,7 +749,7 @@ mod tests {
             std::fs::create_dir(root.join("src")).unwrap();
             let mut c = Config {
                 source_root: root.join("src"),
-                tests: Some(root.join("src/tests")),
+                tests: vec![root.join("src/tests")],
                 ..cfg()
             };
             f(root, &mut c);

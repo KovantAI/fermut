@@ -105,7 +105,7 @@ fn mutmut_keys_translate_to_fermut_config() {
     translate_mutmut_key("runner", "\"python -m pytest -x -q\"", &mut tx);
     translate_mutmut_key("use_coverage", "true", &mut tx);
     assert_eq!(tx.config.source_root, vec![PathBuf::from("src/")]);
-    assert_eq!(tx.config.tests, Some(PathBuf::from("tests")));
+    assert_eq!(tx.config.tests, [PathBuf::from("tests")]);
     assert_eq!(tx.config.runner, Some("pytest"));
     assert_eq!(tx.config.pytest_args, vec!["-x", "-q"]);
     assert_eq!(tx.config.coverage, Some(PathBuf::from(".coverage")));
@@ -128,7 +128,7 @@ fn mutmut_3_keys_translate_to_fermut_config() {
     );
     translate_mutmut_key("mutate_only_covered_lines", "true", &mut tx);
     assert_eq!(tx.config.source_root, vec![PathBuf::from("src/")]);
-    assert_eq!(tx.config.tests, Some(PathBuf::from("tests/")));
+    assert_eq!(tx.config.tests, [PathBuf::from("tests/")]);
     assert_eq!(tx.config.pytest_args, vec!["-x", "-q", "-m", "not slow"]);
     assert_eq!(tx.config.coverage, Some(PathBuf::from(".coverage")));
     assert!(tx.unmapped.is_empty(), "unmapped: {:?}", tx.unmapped);
@@ -235,21 +235,18 @@ fn mutmut_3_type_check_command_surfaces_as_replaced_by_ty() {
 }
 
 #[test]
-fn mutmut_3_multi_test_path_emits_note() {
+fn mutmut_3_test_selection_list_becomes_a_tests_list() {
     let mut tx = Translation::default();
     translate_mutmut_key(
         "pytest_add_cli_args_test_selection",
         "[\"tests/\", \"integration/\"]",
         &mut tx,
     );
-    assert_eq!(tx.config.tests, Some(PathBuf::from("tests/")));
-    assert!(
-        tx.notes
-            .iter()
-            .any(|n| n.contains("pytest_add_cli_args_test_selection")),
-        "notes: {:?}",
-        tx.notes
-    );
+    assert!(tx.unmapped.is_empty(), "{:?}", tx.unmapped);
+    let body = render_fermut_body(&tx.config);
+    assert_eq!(body, "tests = [\"tests/\", \"integration/\"]\n");
+    let parsed: crate::config::file::FileConfig = toml::from_str(&body).unwrap();
+    assert_eq!(parsed.tests, tx.config.tests);
 }
 
 #[test]
@@ -288,10 +285,14 @@ fn mutmut_conflicting_old_and_new_keys_prefer_current_and_warn() {
          tests-dir = \"tests_old/\"\npytest_add_cli_args_test_selection = [\"tests/\"]\n",
     );
     assert_eq!(tx.config.source_root, [PathBuf::from("src/")]);
-    assert_eq!(tx.config.tests, Some(PathBuf::from("tests/")));
+    // mutmut 3 runs both.
+    assert_eq!(
+        tx.config.tests,
+        [PathBuf::from("tests/"), PathBuf::from("tests_old/")]
+    );
     let keys: Vec<_> = tx.unmapped.iter().map(|(k, _)| k.as_str()).collect();
-    assert_eq!(keys, ["paths_to_mutate", "tests-dir"]);
-    assert!(tx.unmapped[1].1.contains("tests_old/"), "{:?}", tx.unmapped);
+    assert_eq!(keys, ["paths_to_mutate"]);
+    assert!(tx.unmapped[0].1.contains("old/"), "{:?}", tx.unmapped);
 }
 
 #[test]
@@ -299,27 +300,38 @@ fn mutmut_old_and_new_keys_that_agree_do_not_warn() {
     let tx = translate_table(
         "tests_dir = [\"tests\"]\npytest_add_cli_args_test_selection = [\"tests/\"]\n",
     );
-    assert_eq!(tx.config.tests, Some(PathBuf::from("tests")));
+    assert_eq!(tx.config.tests, [PathBuf::from("tests")]);
     assert!(tx.unmapped.is_empty(), "{:?}", tx.unmapped);
 }
 
 #[test]
 fn mutmut_old_key_wins_when_current_one_has_no_path() {
     let tx = translate_table("tests_dir = \"t\"\npytest_add_cli_args_test_selection = []\n");
-    assert_eq!(tx.config.tests, Some(PathBuf::from("t")));
+    assert_eq!(tx.config.tests, [PathBuf::from("t")]);
     assert!(tx.unmapped.is_empty(), "{:?}", tx.unmapped);
 
     let tx = translate_table(
         "tests_dir = \"t\"\npytest_add_cli_args_test_selection = [\"-m\", \"unit\"]\n",
     );
-    assert_eq!(tx.config.tests, Some(PathBuf::from("t")));
+    assert_eq!(tx.config.tests, [PathBuf::from("t")]);
     assert_eq!(tx.unmapped[0].0, "pytest_add_cli_args_test_selection");
+    assert!(tx.unmapped[0].1.contains("`-m unit`"), "{:?}", tx.unmapped);
+
+    let tx = translate_table(
+        "pytest_add_cli_args_test_selection = [\"a\", \"b/test_x.py::test_y\", \"-k\", \"z\"]\n",
+    );
+    assert_eq!(tx.config.tests, [PathBuf::from("a")]);
+    assert!(
+        tx.unmapped[0].1.contains("`b/test_x.py::test_y -k z`"),
+        "{:?}",
+        tx.unmapped
+    );
 }
 
 #[test]
 fn mutmut_3_tests_dir_list_is_read_as_paths() {
     let tx = translate_table("tests_dir = [\"tests/\"]\n");
-    assert_eq!(tx.config.tests, Some(PathBuf::from("tests/")));
+    assert_eq!(tx.config.tests, [PathBuf::from("tests/")]);
 }
 
 #[test]
@@ -410,11 +422,6 @@ fn mutmut_several_source_paths_become_a_list() {
     assert_eq!(tx.notes.len(), 2, "{:?}", tx.notes);
     assert!(tx.notes[0].contains("`src` equals source_root"));
     assert!(tx.notes[1].contains("`docs/*` does not sit under"));
-    // The tests path still takes one.
-    let key = "pytest_add_cli_args_test_selection";
-    translate_mutmut_key(key, "[\"t1\", \"t2\"]", &mut tx);
-    assert_eq!(tx.config.tests, Some(PathBuf::from("t1")));
-    assert!(tx.notes[2].contains("multiple entries"));
 }
 
 #[test]
@@ -555,7 +562,7 @@ name = "celery4"
 fn render_emits_only_set_keys() {
     let c = FermutConfig {
         source_root: vec![PathBuf::from("src")],
-        tests: Some(PathBuf::from("tests")),
+        tests: vec![PathBuf::from("tests")],
         runner: Some("pytest"),
         pytest_args: vec!["-x".into(), "-q".into()],
         timeout: Some(60),

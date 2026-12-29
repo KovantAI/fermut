@@ -45,8 +45,8 @@ fn sanitize_python_env_removes_caller_overrides() {
 #[test]
 fn mirror_commands_get_a_private_pytest_temp_root() {
     let (_tmp, _root, tests, _src) = fake_project();
-    let a = Mirror::build(&tests, IsolationMode::Auto).unwrap();
-    let b = Mirror::build(&tests, IsolationMode::Auto).unwrap();
+    let a = Mirror::build(std::slice::from_ref(&tests), IsolationMode::Auto).unwrap();
+    let b = Mirror::build(std::slice::from_ref(&tests), IsolationMode::Auto).unwrap();
     let mut cmd = std::process::Command::new("true");
     crate::runner::configure_mirror_cmd(&mut cmd, &a, true).unwrap();
     let env: std::collections::HashMap<_, _> = cmd.get_envs().collect();
@@ -77,8 +77,8 @@ fn mirror_commands_get_a_private_pytest_temp_root() {
 #[test]
 fn mirror_commands_get_a_private_home_unless_opted_out() {
     let (_tmp, _root, tests, _src) = fake_project();
-    let a = Mirror::build(&tests, IsolationMode::Auto).unwrap();
-    let b = Mirror::build(&tests, IsolationMode::Auto).unwrap();
+    let a = Mirror::build(std::slice::from_ref(&tests), IsolationMode::Auto).unwrap();
+    let b = Mirror::build(std::slice::from_ref(&tests), IsolationMode::Auto).unwrap();
     let env_of = |m: &Mirror, private: bool| {
         let mut cmd = std::process::Command::new("true");
         crate::runner::configure_mirror_cmd(&mut cmd, m, private).unwrap();
@@ -157,7 +157,7 @@ fn python_home_resolves_into_the_private_home_on_windows() {
         return;
     };
     let (_tmp, _root, tests, _src) = fake_project();
-    let m = Mirror::build(&tests, IsolationMode::Auto).unwrap();
+    let m = Mirror::build(std::slice::from_ref(&tests), IsolationMode::Auto).unwrap();
     let mut cmd = std::process::Command::new(py);
     cmd.args([
         "-c",

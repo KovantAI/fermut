@@ -156,7 +156,7 @@ pub(crate) fn compute_baseline(args: BaselineArgs) -> Result<BaselineReport> {
     crate::cli::subcmd::coverage::coverage(crate::cli::subcmd::coverage::CoverageArgs {
         path: args.path.clone(),
         source: None,
-        tests: None,
+        tests: Vec::new(),
         full: false,
         output: Some(cov_db.clone()),
         pytest_args: Vec::new(),

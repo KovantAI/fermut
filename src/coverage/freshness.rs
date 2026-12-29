@@ -33,15 +33,12 @@ pub(crate) fn discover_coverage_db(project_root: &Path) -> Option<PathBuf> {
 pub(crate) fn stale_coverage_witness(
     coverage: &Path,
     source_root: &Path,
-    tests: Option<&Path>,
+    tests: &[PathBuf],
     project_root: &Path,
     base_dir: &Path,
 ) -> Option<PathBuf> {
-    let tests_dir = tests.map_or_else(
-        || crate::util::root::default_tests_dir(source_root),
-        Path::to_path_buf,
-    );
-    super::fingerprints::content_staleness(coverage, source_root, &tests_dir, base_dir)
+    let known = crate::util::root::tests_or_default(tests, source_root);
+    super::fingerprints::content_staleness(coverage, source_root, &known, base_dir)
         .unwrap_or_else(|| newer_source_than_coverage(coverage, source_root, tests, project_root))
 }
 
@@ -52,10 +49,10 @@ pub(crate) fn stale_coverage_witness(
 /// (fresh), or that mtimes couldn't be read (be permissive — never block a run
 /// on a stat failure).
 ///
-/// Which trees are scanned depends on whether a `tests` dir is known:
+/// Which trees are scanned depends on whether `tests` paths are known:
 ///  - `tests` given → `source_root` plus `tests` (a nested tests dir is folded
 ///    into the `source_root` walk to avoid double-stating).
-///  - `tests` unknown → the whole `project_root`, so a newly-added test
+///  - `tests` empty → the whole `project_root`, so a newly-added test
 ///    *anywhere* (the primary staleness case) is still caught rather than
 ///    silently missed. Vendored/cache dirs are pruned so this stays a cheap
 ///    stat walk instead of a venv/site-packages crawl.
@@ -65,23 +62,21 @@ pub(crate) fn stale_coverage_witness(
 pub(crate) fn newer_source_than_coverage(
     coverage: &Path,
     source_root: &Path,
-    tests: Option<&Path>,
+    tests: &[PathBuf],
     project_root: &Path,
 ) -> Option<PathBuf> {
     let cov_mtime = std::fs::metadata(coverage).ok()?.modified().ok()?;
     let mut roots: Vec<&Path> = Vec::new();
-    match tests {
-        Some(t) => {
-            roots.push(source_root);
-            // Skip a tests dir nested under source_root — walking source_root
-            // already covers it, and double-walking is wasted stats.
-            if !t.starts_with(source_root) {
-                roots.push(t);
-            }
-        }
+    if tests.is_empty() {
         // No configured tests dir: scan the whole project so a new test file
         // located outside source_root still trips the guard.
-        None => roots.push(project_root),
+        roots.push(project_root);
+    } else {
+        roots.push(source_root);
+        // Skip a tests dir nested under source_root — walking source_root
+        // already covers it, and double-walking is wasted stats.
+        let outside = tests.iter().filter(|t| !t.starts_with(source_root));
+        roots.extend(outside.map(PathBuf::as_path));
     }
     for root in roots {
         for entry in walkdir::WalkDir::new(root)

@@ -157,12 +157,13 @@ fn session(opts: &CoverageArgs, loaded: &LoadedConfig) -> Result<Session> {
     // monorepo root config) or, with no config, the PATH argument itself.
     let base_dir = crate::util::project_root(&source).unwrap_or_else(|| loaded.base_dir.clone());
 
-    let tests = opts
-        .tests
-        .clone()
-        .map(absolute)
-        .or_else(|| loaded.file.tests.clone().map(|p| loaded.resolve_path(p)))
-        .unwrap_or_else(|| crate::util::root::default_tests_dir(&source));
+    let tests = if opts.tests.is_empty() {
+        loaded.tests()
+    } else {
+        opts.tests.iter().cloned().map(absolute).collect()
+    };
+    let tests = crate::util::root::resolve_tests(&tests, &source)?;
+    let tests = crate::util::root::tests_or_default(&tests, &source);
 
     // Absolute: pytest runs from `base_dir`, not our cwd, and gets this path
     // via `COVERAGE_FILE`, so a relative `--output` would resolve differently
@@ -209,7 +210,7 @@ fn session(opts: &CoverageArgs, loaded: &LoadedConfig) -> Result<Session> {
 
 /// Measure the whole suite into a new database. Returns whether it passed.
 fn rebuild(s: &Session, current: &Fingerprints) -> Result<bool> {
-    let ran_ok = s.run(std::slice::from_ref(&s.tests), false)?;
+    let ran_ok = s.run(&s.tests, false)?;
     // Only record the baseline if the suite actually passed. A failed full
     // run wrote partial coverage; saving the sidecar would mark it complete
     // and make the next `fermut coverage` skip as "up to date". Leaving no
@@ -501,7 +502,7 @@ fn plan_incremental(
     prior: &Fingerprints,
     db_path: &Path,
     base_dir: &Path,
-    tests: &Path,
+    tests: &[PathBuf],
     dead_id_files: &[String],
 ) -> Result<Option<IncrementalPlan>> {
     let mut changed_tests = changed_paths(&current.tests, &prior.tests, base_dir);
@@ -565,7 +566,7 @@ fn plan_incremental(
     // A changed or removed support file under the tests tree holds no tests of
     // its own: pytest collects nothing from it and exits 5. Re-run what it
     // affects instead, scoped like `test_tree`: a `conftest.py` its directory,
-    // any other module (a helper some unknown tests import) the whole tree.
+    // any other module (a helper some unknown tests import) every tests path.
     let mut dirs = std::collections::BTreeSet::<PathBuf>::new();
     let mut test_files: Vec<PathBuf> = Vec::new();
     for f in changed_tests.into_iter().chain(
@@ -578,7 +579,13 @@ fn plan_incremental(
         } else if crate::test_tree::is_conftest(&f) {
             dirs.extend(f.parent().map(Path::to_path_buf));
         } else {
-            dirs.insert(tests.to_path_buf());
+            for t in tests {
+                if t.is_file() {
+                    test_files.push(t.clone());
+                } else {
+                    dirs.insert(t.clone());
+                }
+            }
         }
     }
     let dirs: Vec<PathBuf> = dirs
@@ -635,7 +642,7 @@ fn files_with_dead_ids(
     db_path: &Path,
     live: &std::collections::BTreeSet<String>,
     base_dir: &Path,
-    tests: &Path,
+    tests: &[PathBuf],
 ) -> Result<(Vec<String>, Option<String>)> {
     let contexts = crate::coverage::db::contexts(db_path)?;
     let mut files = std::collections::BTreeSet::new();
@@ -647,7 +654,7 @@ fn files_with_dead_ids(
             continue; // `<module>|collect` or the shared `""`
         };
         let path = base_dir.join(file);
-        if live.contains(id) || !path.starts_with(tests) || !path.is_file() {
+        if live.contains(id) || !tests.iter().any(|t| path.starts_with(t)) || !path.is_file() {
             continue;
         }
         example.get_or_insert_with(|| id.to_owned());
@@ -746,8 +753,9 @@ pub(crate) struct CoverageArgs {
     pub(crate) source: Option<std::path::PathBuf>,
 
     /// Tests location. Defaults to the configured `tests`, else `<source>/tests`.
-    #[arg(long)]
-    pub(crate) tests: Option<std::path::PathBuf>,
+    /// Repeat for several.
+    #[arg(long, value_name = "PATH")]
+    pub(crate) tests: Vec<std::path::PathBuf>,
 
     /// Re-run the full suite even when an up-to-date `.coverage` exists.
     #[arg(long)]

@@ -1934,3 +1934,66 @@ fn list_mutates_every_configured_source_root() {
         .stdout(contains("src_mod.py").and(contains("lib_mod.py")))
         .stdout(contains("tools_mod.py").not());
 }
+
+#[test]
+#[ignore = "requires pytest + pytest-cov + coverage on PATH; enable once env is set up"]
+fn several_tests_paths_all_run_and_all_count_for_coverage() {
+    // `add` is only tested in `tests/`, `sub` only in `integration/`: dropping
+    // either path leaves survivors.
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let write = |rel: &str, body: &str| {
+        let p = root.join(rel);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, body).unwrap();
+    };
+    write("pyproject.toml", "[project]\nname = \"x\"\n");
+    write(
+        "fermut.toml",
+        "source_root = \"src\"\ntests = [\"tests\", \"integration\"]\nty_filter = false\n",
+    );
+    write(
+        "src/calc.py",
+        "def add(a, b):\n    return a + b\n\n\ndef sub(a, b):\n    return a - b\n",
+    );
+    write(
+        "tests/test_add.py",
+        "from calc import add\n\n\ndef test_add():\n    assert add(2, 3) == 5\n",
+    );
+    let sub_test = "from calc import sub\n\n\ndef test_sub():\n    assert sub(5, 3) == 2\n";
+    write("integration/test_sub.py", sub_test);
+    let fermut = |args: &[&str]| {
+        let mut cmd = Command::cargo_bin("fermut").unwrap();
+        cmd.args(args)
+            .current_dir(root)
+            .env("PYTHONPATH", root.join("src"));
+        cmd.assert().success()
+    };
+    let survivors = |extra: &[&str]| -> usize {
+        fermut(
+            &[
+                &["run", "--no-cache", "--no-fail", "--json", "out.json"],
+                extra,
+            ]
+            .concat(),
+        );
+        let raw = std::fs::read_to_string(root.join("out.json")).unwrap();
+        let report: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        assert!(report["summary"]["killed"].as_u64().unwrap() > 0, "{raw}");
+        report["summary"]["survived"].as_u64().unwrap() as usize
+    };
+    assert_eq!(survivors(&["--no-coverage"]), 0);
+    assert_eq!(survivors(&["--no-coverage", "--no-schemata"]), 0);
+    assert!(survivors(&["--no-coverage", "--tests", "tests"]) > 0);
+
+    fermut(&["coverage"]);
+    assert_eq!(survivors(&[]), 0);
+    // A change under the second path is noticed and re-measured alone.
+    write(
+        "integration/test_sub.py",
+        &format!("{sub_test}\n# edited\n"),
+    );
+    fermut(&["coverage"])
+        .stderr(contains("integration/test_sub.py").and(contains("test_add.py").not()));
+    assert_eq!(survivors(&[]), 0);
+}

@@ -119,7 +119,7 @@ impl ScopeFixture {
         Config {
             source_root: self.root().join("src"),
             source_roots: Vec::new(),
-            tests: Some(self.root().join("tests")),
+            tests: vec![self.root().join("tests")],
             coverage: CoverageConfig {
                 contexts: coverage,
                 ..base_test_config().coverage
@@ -142,7 +142,7 @@ impl ScopeFixture {
 
     /// Scope of the mutant on `line` against the tree as it is now.
     pub(super) fn scope(&self, cfg: &Config, line: u32) -> String {
-        let tree = TestTree::walk(&cfg.tests_path());
+        let tree = TestTree::walk(&cfg.tests_paths());
         compute_mutant_scope(&compute_scope_prefix(cfg), cfg, &tree, &self.mutant(line))
     }
 }
@@ -201,7 +201,7 @@ pub(super) fn base_test_config() -> Config {
     Config {
         source_root: PathBuf::from("."),
         source_roots: Vec::new(),
-        tests: None,
+        tests: Vec::new(),
         jobs: None,
         exec: ExecConfig {
             timeout_secs: 30,
@@ -540,7 +540,7 @@ fn identity_hash_uses_the_coverage_identity() {
         },
         ..base_test_config()
     };
-    let id = CovIdentity::build(&cov, &tmp.path().join("tests"), [py.as_path()]);
+    let id = CovIdentity::build(&cov, &[tmp.path().join("tests")], [py.as_path()]);
     let mut m = arith_mutant("x + 1", "+", "-");
     m.file = py;
     m.line = 2;
@@ -693,7 +693,7 @@ fn eval_with(
     let m = Arc::new(fx.mutant(1));
     let mut hashes = HashMap::new();
     hashes.insert(m.file.clone(), src_hash.to_string());
-    let tree = TestTree::walk(&cfg.tests_path());
+    let tree = TestTree::walk(&cfg.tests_paths());
     let prefix = compute_scope_prefix(&cfg);
     let stats = CacheStats::default();
     let killer_hits = Mutex::new(Vec::new());
@@ -1043,7 +1043,7 @@ fn is_cached_agrees_with_evaluate() {
                 ..FileArtifacts::default()
             },
             &compute_scope_prefix(&cfg),
-            &TestTree::walk(&cfg.tests_path()),
+            &TestTree::walk(&cfg.tests_paths()),
             &fx.mutant(1),
         )
     };
@@ -1754,7 +1754,7 @@ fn runner_build_picks_each_kind_without_spawning() {
                 runner: kind,
                 ..base_test_config().exec
             },
-            tests: Some(PathBuf::from("tests")),
+            tests: vec![PathBuf::from("tests")],
             ..base_test_config()
         };
         let r = runner::build(&cfg);

@@ -329,6 +329,46 @@ fn mutmut_old_key_wins_when_current_one_has_no_path() {
 }
 
 #[test]
+fn mutmut_3_test_selection_options_with_a_value_become_pytest_args() {
+    // An entry after one is still a path.
+    let tx = translate_table(
+        "pytest_add_cli_args = [\"-q\"]\n\
+         pytest_add_cli_args_test_selection = [\"tests/\", \"--ignore=tests/slow\", \"more/\"]\n",
+    );
+    assert_eq!(
+        tx.config.tests,
+        [PathBuf::from("tests/"), PathBuf::from("more/")]
+    );
+    assert_eq!(tx.config.pytest_args, ["-q", "--ignore=tests/slow"]);
+    assert!(tx.unmapped.is_empty(), "{:?}", tx.unmapped);
+
+    // Only what can't be told apart stays for the user.
+    let tx = translate_table(
+        "pytest_add_cli_args_test_selection = [\"t\", \"-m\", \"unit\", \"--ignore=t/slow\"]\n",
+    );
+    assert_eq!(tx.config.pytest_args, ["--ignore=t/slow"]);
+    assert!(
+        tx.unmapped[0].1.contains("`-m unit` left out"),
+        "{:?}",
+        tx.unmapped
+    );
+
+    // setup.cfg: one item per line, commas included.
+    let mut tx = Translation::default();
+    translate_mutmut_key(
+        "pytest_add_cli_args_test_selection",
+        "\ntests\n--deselect=tests/test_a.py::test_x[1,2]",
+        &mut tx,
+    );
+    assert_eq!(tx.config.tests, [PathBuf::from("tests")]);
+    assert_eq!(
+        tx.config.pytest_args,
+        ["--deselect=tests/test_a.py::test_x[1,2]"]
+    );
+    assert!(tx.unmapped.is_empty(), "{:?}", tx.unmapped);
+}
+
+#[test]
 fn mutmut_3_tests_dir_list_is_read_as_paths() {
     let tx = translate_table("tests_dir = [\"tests/\"]\n");
     assert_eq!(tx.config.tests, [PathBuf::from("tests/")]);

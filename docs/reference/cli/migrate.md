@@ -27,7 +27,7 @@ fermut migrate <FROM> [PATH] [--config PATH] [--pyproject] [--force]
 | `[tool.mutmut].paths_to_mutate` (2.x, earlier 3.x)          | `source_root` (a list when there are several) |
 | `[tool.mutmut].source_paths` (current)                       | `source_root` (a list when there are several) |
 | `[tool.mutmut].tests_dir` (2.x, earlier 3.x)                | `tests` (a list when there are several)     |
-| `[tool.mutmut].pytest_add_cli_args_test_selection` (current) | `tests`, together with `tests_dir`          |
+| `[tool.mutmut].pytest_add_cli_args_test_selection` (current) | `tests`, together with `tests_dir`; `--opt=value` items go to `pytest_args` |
 | `[tool.mutmut].runner` (2.x)                               | `runner` + `pytest_args`                    |
 | `[tool.mutmut].pytest_add_cli_args` (3.x)                  | `pytest_args`                               |
 | `[tool.mutmut].use_coverage = true` (2.x)                  | `coverage = ".coverage"`                    |
@@ -52,7 +52,7 @@ couldn't map, with a short reason. Common cases:
   `timeout_constant`, `max_stack_depth`, `debug`, `use_setproctitle`.
 - mutmut: `paths_to_mutate` beside `source_paths`, when they name different
   paths. `source_paths` is used.
-- mutmut: pytest options (`-m unit`) and node ids in
+- mutmut: pytest options without `=` (`-m unit`) and node ids in
   `pytest_add_cli_args_test_selection`. `tests` takes directories and files.
 - mutmut: lines in CI files (`.github/workflows/*.yml`, `tox.ini`,
   `noxfile.py`, `Makefile`, `.pre-commit-config.yaml`, `.gitlab-ci.yml`,

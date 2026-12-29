@@ -217,10 +217,24 @@ pub(super) fn translate_mutmut_key(key: &str, raw: &str, out: &mut Translation) 
         }
         // `tests_dir` is a string in 2.x and a list in 3.x.
         "tests_dir" | "pytest_add_cli_args_test_selection" => {
-            // pytest options may follow the paths (`-m unit`); their values
+            // The selection is one item per line in `setup.cfg`, so a comma
+            // belongs to its item; only `tests_dir` can be `a, b`.
+            let entries = match list_value(raw) {
+                Some(items) if norm != "tests_dir" => {
+                    items.into_iter().map(PathBuf::from).collect()
+                }
+                _ => path_list(raw),
+            };
+            // `--ignore=dir` holds its own value: a pytest arg wherever it is.
+            let (whole, entries): (Vec<_>, Vec<_>) = entries.into_iter().partition(|p| {
+                let s = p.to_string_lossy();
+                s.starts_with("--") && s.contains('=')
+            });
+            let whole = whole.iter().map(|p| p.display().to_string());
+            out.config.pytest_args.extend(whole);
+            // Other options may follow the paths (`-m unit`); their values
             // can't be told from paths, so everything from the first one on is
             // left to the user. So are node ids: `tests` takes files.
-            let entries = path_list(raw);
             let is_option = |p: &PathBuf| p.to_string_lossy().starts_with('-');
             let end = entries.iter().position(is_option).unwrap_or(entries.len());
             let (paths, options) = entries.split_at(end);

@@ -65,9 +65,10 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
   `fermut show <id> --apply`. It said there was no equivalent.
 - `fermut migrate mutmut` lists `paths_to_mutate` under manual review when
   `source_paths` overrides it and a path is lost. `tests_dir` written as a list
-  is read as paths; it used to end up in the config as the list's text. Pytest
-  options and node ids in `pytest_add_cli_args_test_selection` go under manual
-  review; an option could end up as the tests path.
+  is read as paths; it used to end up in the config as the list's text. In
+  `pytest_add_cli_args_test_selection`, `--opt=value` items such as
+  `--ignore=tests/slow` move to `pytest_args`; other options and node ids go
+  under manual review. An option could end up as the tests path.
 - `fermut coverage` no longer prints `CoverageWarning: Couldn't use data file
   '.coverage.fermut-fingerprints.json': file is not a database` when it
   refreshes an existing `.coverage`. The refresh itself was right.

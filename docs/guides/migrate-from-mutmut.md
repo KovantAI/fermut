@@ -91,8 +91,9 @@ works too:
   `do_not_mutate*` it goes under manual review rather than being split
   by guesswork.
 - **`pytest_add_cli_args_test_selection` is a *list* of test paths.**
-  It becomes `tests`, a list when there are several. Pytest options in
-  it (`-m unit`) and node ids (`test_x.py::test_y`) go under manual
+  It becomes `tests`, a list when there are several. Options written as
+  one item (`--ignore=tests/slow`) move to `pytest_args`. Other options
+  (`-m unit`) and node ids (`test_x.py::test_y`) go under manual
   review: `tests` takes directories and files, options belong in
   `pytest_args`. A `tests` list needs a fermut release newer than 0.11.0,
   as do a `source_root` list and `include`.
@@ -117,8 +118,8 @@ both end up in `tests`: mutmut 3 runs the two together.
 
 The other pairs don't conflict. Either of `use_coverage` /
 `mutate_only_covered_lines` set to `true` turns coverage on, and
-`pytest_add_cli_args` and `runner` both contribute to the final
-`pytest_args` list.
+`pytest_add_cli_args`, `runner` and `--opt=value` items in the test selection
+all contribute to the final `pytest_args` list.
 
 ## Ignore markers
 
@@ -184,7 +185,7 @@ Common-key mapping:
 | `paths_to_mutate` (2.x, earlier 3.x) | `source_root` (or positional path on `fermut run`)              |
 | `source_paths` (current)            | `source_root` (a string, or a list for several)                  |
 | `tests_dir` (2.x, earlier 3.x)      | `tests`                                                          |
-| `pytest_add_cli_args_test_selection` (current)| `tests` (a list for several)                             |
+| `pytest_add_cli_args_test_selection` (current)| `tests` (a list for several); `--opt=value` items go to `pytest_args` |
 | `runner` (2.x)                      | `runner` (`"pytest"` / `"unittest"`) + `pytest_args`             |
 | `pytest_add_cli_args` (3.x)         | `pytest_args`                                                    |
 | `backup` (2.x)                      | n/a — fermut uses per-worker mirrors (see `isolation`)           |

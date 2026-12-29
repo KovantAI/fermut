@@ -27,7 +27,7 @@ use serde::Serialize;
 
 use crate::cli::build_config::build_config;
 use crate::cli::Format;
-use crate::report::{MutantOutcome, Report};
+use crate::report::{MutantOutcome, Report, ScoreInterval};
 
 /// Default fraction of mutants tested in the sampled pass. Tuned for a
 /// minutes-not-hours first impression; `--full` overrides to 1.0.
@@ -87,6 +87,10 @@ pub(crate) struct BaselineReport {
     /// measurement (grade `na`), so JSON/MCP consumers must not read the score
     /// as a genuine 100%.
     scored: usize,
+    /// 95% confidence interval for the `--full` score, `scored` being the
+    /// sample size. Absent when the pass left no mutant out.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    score_interval: Option<ScoreInterval>,
     /// `100 - mutation_score`: of the code tests *do* execute, the share of
     /// behavior changes no test would notice — the false-confidence gap.
     /// This is on the covered-code denominator (same as `mutation_score`),
@@ -257,6 +261,7 @@ pub(crate) fn compute_baseline(args: BaselineArgs) -> Result<BaselineReport> {
         line_coverage,
         mutation_score: summary.mutation_score,
         scored: summary.scored,
+        score_interval: summary.score_interval,
         quality_gap,
         untested_risk,
         grade,
@@ -332,6 +337,12 @@ fn print_human(r: &BaselineReport) {
         println!("  mutation score    N/A  (nothing scored — no mutants got a verdict)");
     } else {
         println!("  mutation score    {:.0}%{est}", r.mutation_score);
+        if let Some(i) = r.score_interval {
+            println!(
+                "  95% interval      {:.0}–{:.0}%  ({} mutants scored)",
+                i.low, i.high, r.scored
+            );
+        }
         println!("  ───────────────────────────────");
         println!(
             "  test-quality gap  {:.0} pts   ← covered code whose behavior no test checks",
@@ -474,6 +485,9 @@ mod tests {
         let v = serde_json::to_value(sample_report(Grade::Ok, true, Some(75.0))).unwrap();
         assert_eq!(v["line_coverage"], 75.0);
         assert_eq!(v["untested_risk"], 25.0);
+        assert_eq!(v["score_interval"]["low"], 23.7);
+        let v = serde_json::to_value(sample_report(Grade::Ok, false, None)).unwrap();
+        assert!(v.get("score_interval").is_none());
     }
 
     #[cfg(unix)]
@@ -551,6 +565,10 @@ mod tests {
             line_coverage,
             mutation_score: 54.0,
             scored: 10,
+            score_interval: sampled.then_some(ScoreInterval {
+                low: 23.7,
+                high: 76.3,
+            }),
             quality_gap: 46.0,
             untested_risk: line_coverage.map(|lc| round1(100.0 - lc)),
             grade,

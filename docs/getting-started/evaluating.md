@@ -15,6 +15,7 @@ pytest plugin, whose score is the mutation badge in the
 fermut is a tool Kovant AB builds for its own use and maintains actively.
 Support is best-effort through GitHub issues.
 
+- **Who decides:** see [Governance](../reference/policies/governance.md).
 - **Bugs and feature requests:** [GitHub issues](https://github.com/KovantAI/fermut/issues).
   See [Getting help](getting-help.md) for what to include.
 - **Security:** report privately to <security@kovant.com>, never in a
@@ -47,8 +48,8 @@ Mutation testing runs your tests once per mutant, so cost depends on the
 suite more than on lines of code. Two numbers matter: the full sweep, and
 the per-PR run.
 
-**Full sweep.** From real sessions on Python application backends (not
-libraries):
+**Full sweep.** Wall-clock time in real sessions on Python application
+backends (not libraries):
 
 | Codebase | First full run | Re-run, mostly cached |
 |----------|----------------|-----------------------|
@@ -60,6 +61,61 @@ For pinned open-source libraries measured on one machine, see
 (trio), most under 4 min. Windows runs are slower: no
 [schemata](../reference/cli/run-schemata.md), see
 [Windows support](../reference/policies/windows.md).
+
+### In money
+
+Estimates for a private repository on GitHub's standard Linux runner:
+2 vCPUs at **$0.006 per minute**
+([GitHub's price list](https://docs.github.com/en/billing/reference/actions-runner-pricing),
+read 2026-12-29). Standard runners are free for public repositories, and
+paid plans include some usage each month.
+
+| Source lines | Runners | Cold sweep: low | Typical | High | Warm sweep, little changed |
+|--------------|---------|-----------------|---------|------|----------------------------|
+| 5k           | 1       | $0.10           | $0.50   | $1.40 | $0.04                     |
+| 20k          | 4       | $0.40           | $1.90   | $5.50 | $0.15                     |
+| 60k          | 8       | $1.00           | $5.70   | $16   | $0.30                     |
+| 200k         | 32      | $3.60           | $19     | $55   | $1.20                     |
+
+**A PR gate run costs 1–4 cents at the median, 4–20 cents at the 90th
+percentile.** That is 2–6 and 7–32 billed minutes, from the last 25 finished
+PR runs of three private services with 40k–180k source lines, setup
+included and including runs that had little to mutate. It follows the size
+of the diff and the speed of the tests, not the size of the repository.
+Every push to a PR is a run.
+
+The formula behind the sweep columns, to use with your own numbers:
+
+```text
+billed minutes = kLoC × minutes per kLoC + runners × setup minutes
+cost           = billed minutes × price per minute
+```
+
+| Suite                                       | Minutes per kLoC | Measured on |
+|---------------------------------------------|------------------|-------------|
+| **Low:** library with fast unit tests       | 2                | pyjwt: 2.0  |
+| **Typical:** application, tests in process or on a database | 15 | two private services: 7 and 19 |
+| **High:** large application with slow tests | 45               | one private service: 45 |
+
+- **Lines of code are a weak predictor.** The measured range is over 20×,
+  driven by how long the tests that reach a mutant take. Use the row that
+  fits your suite and expect to be off by 2× or more. To estimate from your
+  own timings instead, run `fermut run --sample 0.05`, then
+  [`fermut list --estimate`](../reference/cli/list.md).
+- **How it was measured.** Complete cold sweeps on `ubuntu-latest` in
+  December 2026, fermut v0.9.2–v0.10.0. The services' figures are the run
+  times of all shards added up. pyjwt ran on the 4-vCPU runner public
+  repositories get, so its minutes are doubled. Lines are all lines of
+  `src/**/*.py`, blank lines and comments included.
+- **Setup** is 6 minutes per runner here: checkout, install and coverage
+  took 4–8.
+- **Sharding cuts the wait, not the cost.** Each extra runner adds its
+  setup minutes. GitHub ends a job after 6 hours, so a slow suite needs
+  more shards anyway.
+- **Warm sweep** is the setup alone, for a week when nearly every verdict
+  comes from the cache. What you changed comes on top, up to the cold
+  figure. Sharded sweeps with the GitHub Action need v0.11.0 or later to
+  reuse verdicts reliably.
 
 **Keeping it cheap:**
 
@@ -97,6 +153,11 @@ are the noise in mutation testing.
 - **Gate on new code first.** `--diff-only` shows each developer only the
   survivors on lines they just wrote, which is when they're cheapest to
   judge.
+
+## What it looks like in practice
+
+[Case study: two private services](case-study.md) has the scores, CI cost
+and test changes after several months, and what wasn't measured.
 
 ## Reporting progress upward
 

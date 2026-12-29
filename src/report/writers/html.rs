@@ -36,7 +36,7 @@ impl Report {
             c.skipped,
             c.equivalent,
             c.errored,
-            c.score_label()
+            self.score_label()
         ));
         if !self.projects.is_empty() {
             body.push_str(

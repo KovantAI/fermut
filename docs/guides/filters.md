@@ -237,6 +237,30 @@ fermut run src/ --sample 0.25 --sample-seed 0
 Deterministic per `--sample-seed`. The `local` profile uses
 `sample = 0.25, sample_seed = 0`.
 
+### Reading a sampled score
+
+A sampled score is an estimate, so fermut prints a 95% confidence interval and
+the sample size (the mutants that got a verdict) next to it:
+
+```text
+score: 60.7% (95% CI 50.0–70.5%, n=84)
+```
+
+Testing every mutant would most likely give a score inside that range. Two
+sampled scores whose ranges overlap a lot may not differ at all: raise the
+ratio before reading anything into the gap. The range narrows with the square
+root of the sample size, so halving it takes about four times the mutants.
+
+It is a [Wilson interval](https://en.wikipedia.org/wiki/Binomial_proportion_confidence_interval#Wilson_score_interval),
+which stays usable for small samples and scores near 0% or 100%. It covers
+sampling error only, not flaky tests or equivalent mutants, and is a little too
+wide when the ratio is high. `--fail-under` compares the score itself, not the
+range.
+
+There is no interval when `--max-time` stopped the run early or `fermut merge`
+pooled several projects: the tested mutants are then not a uniform sample. In
+JSON it is [`summary.score_interval`](../reference/json.md).
+
 ## `--ruff-filter`
 
 Skip mutants that introduce new ruff lints. Off by default.

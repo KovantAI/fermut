@@ -37,7 +37,7 @@ impl Report {
         md.push('\n');
         md.push_str(&format!(
             "## fermut report\n\n**Score:** {} ({} / {} detected)\n\n",
-            c.score_label(),
+            self.score_label(),
             c.killed + c.timed_out,
             c.scored()
         ));

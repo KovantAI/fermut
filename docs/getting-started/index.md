@@ -3,8 +3,8 @@
 Install fermut, run your first mutation report, and learn what else
 it can do.
 
-- **[Installation](installation.md)** — prerequisites, build paths,
-  pre-commit hooks, MSRV policy.
+- **[Installation](installation.md)** — prerequisites, install options,
+  building from source.
 - **[First steps](first-steps.md)** — five minutes from zero to a
   mutation report. `fermut init`, `fermut baseline`, then `fermut run`.
 - **[Features](features.md)** — short tour of what fermut can do:
@@ -13,6 +13,8 @@ it can do.
   troubleshooting pointers, where to open an issue.
 - **[Evaluating fermut for your team](evaluating.md)** — who maintains
   it, release cadence and stability, CI cost, noise, reporting progress.
+- **[Case study](case-study.md)** — scores and CI cost on two private
+  services.
 
 New to mutation testing as a concept? Read
 **[Mutation testing concepts](../concepts/mutation-testing.md)** for

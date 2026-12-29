@@ -17,7 +17,7 @@ use std::collections::BTreeMap;
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize, Serializer};
 
-pub use crate::outcome::{Counts, MutantOutcome, OperatorStat, ProjectSummary};
+pub use crate::outcome::{Counts, MutantOutcome, OperatorStat, ProjectSummary, ScoreInterval};
 pub use diff::unified_diff_for;
 pub use writers::ReportSinks;
 
@@ -84,6 +84,12 @@ pub struct Summary {
     /// `mutation_score` is a placeholder, not a perfect score.
     #[serde(default)]
     pub scored: usize,
+    /// 95% confidence interval for the score had every mutant been tested.
+    /// Present only when `--sample` left mutants out; `scored` is the sample
+    /// size. Absent when `--max-time` cut the run short or the report pools
+    /// projects, as the tested mutants are then not a uniform sample.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub score_interval: Option<ScoreInterval>,
     /// Dominator mutation score in percent. Present only when a fresh
     /// `fermut subsume` store covers every scored mutant.
     // See `crate::subsume::report_dominator_score`.
@@ -312,11 +318,48 @@ impl Report {
             errored: c.errored,
             mutation_score: round1(c.mutation_score()),
             scored: c.scored(),
+            score_interval: self.score_interval(),
             dominator_score: self.dominator_score,
             survivor_targets: fold::fold(&fold::survivors(&self.outcomes)).len(),
             inferred_killed: c.inferred_killed,
             observed_score: c.observed_score_opt().map(round1),
             skipped_by_filter: self.skipped_by_filter().into_iter().collect(),
+        }
+    }
+
+    /// Uncertainty of a `--sample` score (see [`Summary::score_interval`]).
+    /// Derived from the outcomes, so a merged or reloaded report has it too.
+    pub fn score_interval(&self) -> Option<ScoreInterval> {
+        let skipped_by = |name: &str| {
+            self.outcomes
+                .iter()
+                .any(|o| matches!(o, MutantOutcome::Skipped { filter, .. } if filter == name))
+        };
+        if !self.projects.is_empty()
+            || !skipped_by(crate::filter::sample::SAMPLE_FILTER)
+            || skipped_by(crate::filter::select::TIME_BUDGET_FILTER)
+        {
+            return None;
+        }
+        self.counts().wilson_interval().map(|i| ScoreInterval {
+            low: round1(i.low),
+            high: round1(i.high),
+        })
+    }
+
+    /// [`Counts::score_label`], plus the interval and sample size when the
+    /// score comes from a sample.
+    pub fn score_label(&self) -> String {
+        let c = self.counts();
+        match self.score_interval() {
+            Some(i) => format!(
+                "{} (95% CI {:.1}–{:.1}%, n={})",
+                c.score_label(),
+                i.low,
+                i.high,
+                c.scored()
+            ),
+            None => c.score_label(),
         }
     }
 

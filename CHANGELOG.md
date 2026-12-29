@@ -9,6 +9,9 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
 ## [Unreleased]
 
 ### Added
+- Scores from `fermut run --sample` and `fermut baseline` come with a 95%
+  confidence interval and the sample size, in the terminal, Markdown and HTML
+  reports and as `score_interval` in JSON.
 - `--config <file>` on every command reads that config file instead of searching
   for `fermut.toml` or `[tool.fermut]`. Paths in it are relative to its own
   directory. `fermut migrate --config` still names the file to translate.

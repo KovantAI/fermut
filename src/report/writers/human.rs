@@ -68,7 +68,7 @@ impl Report {
             skipped,
             c.equivalent,
             c.errored,
-            c.score_label()
+            self.score_label()
         );
         // Inferred kills (`--only-dominators`) are in `killed` and the score;
         // never print that score without the observed-only one beside it.

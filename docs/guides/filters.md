@@ -273,6 +273,8 @@ above comes from. Cache key is
 - AST hash invalidates on any structural source change.
 - ty version invalidates on `ty` binary upgrade.
 - Schema bumps drop the cache entirely.
+- With [`FERMUT_CACHE_KEY`](../reference/environment-variables.md) set, a file
+  that is unsigned or was changed by hand is ignored.
 
 No flag — the cache is always on. Delete `.fermut/ty-cache.json` to
 force a cold rerun.

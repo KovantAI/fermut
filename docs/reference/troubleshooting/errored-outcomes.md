@@ -43,7 +43,8 @@ mutant runs once more in full and that verdict is reported; the run warns:
 a kill by a test known to flake didn't happen again with the mutant applied; re-running the mutant
 ```
 
-Kills by other tests cost nothing extra. `fermut clean` forgets the list. In
+Kills by other tests cost nothing extra. A test that hasn't flaked for 90 days
+is forgotten, and `fermut clean` forgets the whole list. In
 CI, cache `.fermut/flaky.json` with `.fermut/kill-order.json` so runs keep
 it. To keep flaky tests out of mutation runs altogether, deselect them in
 config:

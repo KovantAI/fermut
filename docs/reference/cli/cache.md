@@ -8,6 +8,7 @@ changed". See [Caching](../../concepts/caching.md) for what the key holds.
 
 ```sh
 fermut cache stats [PATH] [RUN FLAGS] [--format human|json]
+fermut cache report [PATH] [RUN FLAGS] [--json <PATH>] [--fail-under <SCORE>] [--max-pending <PCT>]
 fermut cache why <SELECTOR> [PATH] [RUN FLAGS] [--format human|json]
 fermut cache prune [PATH] [RUN FLAGS] [--stale-days <DAYS>] [--dry-run]
 fermut cache merge -o <OUTPUT> <INPUT>...
@@ -16,6 +17,7 @@ fermut cache merge -o <OUTPUT> <INPUT>...
 | Subcommand | Effect |
 |------------|--------|
 | `stats`    | Cache size, entries by status, orphan count, and how the next run would serve each mutant: `hit`, `killer_hit`, `survivor_delta`, `miss` (with a count per cause) or `filtered`. Ends with the score [so far](#score-so-far). |
+| `report`   | The [whole-project report](#accumulated-report) earlier runs add up to, survivors included. |
 | `why`      | One line per matching mutant: its lookup, the stored entry's status, and the cause. `<SELECTOR>` is a key, id, glob or substring, as in `run --mutant`. |
 | `merge`    | Combine cache files, say one per CI shard, into `<OUTPUT>`. Takes no run flags. See [Merging caches](#merging-caches). |
 | `prune`    | Drop orphan entries: keys no current mutant has because their file was deleted, or the file no longer yields that mutant. Entries for files this run doesn't mutate (other packages, `exclude`d) are kept. `--stale-days` also drops old [stale entries](#stale-entries). `--dry-run` only lists what would go. |
@@ -84,8 +86,36 @@ numbers under `verdicts`; its `mutation_score` is `null` when nothing is
 scored.
 
 Build the coverage database over the whole source root first (`fermut
-coverage`). A run outside the tree the database measured rebuilds it over the
+coverage`), on every machine that runs a part. A run outside the tree the database measured rebuilds it over the
 nearest directory containing both, which makes earlier verdicts pending once.
+
+## Accumulated report
+
+`fermut cache report` turns those verdicts into a normal report without running
+a test: survivors, errors and score as `fermut run` prints them, with each
+pending mutant skipped as `time-budget`.
+
+```sh
+fermut cache report src --json report.json
+fermut badge --report report.json
+fermut merge report.json --html report.html --markdown report.md   # any other format
+```
+
+It exits 0 whatever the result, even with `fail_under` in the config, which is
+meant for full runs. To gate on it, pass both:
+
+```sh
+fermut cache report src --fail-under 80 --max-pending 10
+```
+
+`--fail-under` looks only at mutants with a verdict, so on its own 95% over a
+fifth of the project passes. `--max-pending 10` fails when more than 10% of the
+mutants are pending.
+
+It records no history. A [gradual run](run.md#gradual-runs-gradual) already
+does: its entry is marked partial, and left out of trend comparisons, until
+nothing is pending. From then on it is on the same trend line as a full run
+with the same settings.
 
 ## Merging caches
 
@@ -102,7 +132,8 @@ journal into its cache.
 
 The smart-ordering history (`kill-order.json`) and flaky-test record
 (`flaky.json`) beside each input are merged beside `OUT` too: kill counts
-keep the larger per test, flaky tests their latest sighting.
+keep the larger per test, flaky tests their latest sighting. In both, a test
+not seen to kill, or flake, for 90 days is dropped.
 
 The [sharded sweep](../../guides/github-action.md#sharded-full-sweep) uses
 it to pool its shards' caches into one that every shard restores next run.

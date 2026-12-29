@@ -4,6 +4,7 @@ pub(crate) mod file;
 pub(crate) mod process_group;
 pub(crate) mod root;
 pub(crate) mod search;
+pub(crate) mod signing;
 pub(crate) mod venv;
 
 /// `path` relative to `base`, or `None` when it isn't a descendant.
@@ -249,6 +250,10 @@ pub(crate) fn unix_now() -> u64 {
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs())
 }
+
+/// How long `flaky.json` and `kill-order.json` remember a test that hasn't
+/// flaked, or killed, again.
+pub(crate) const TEST_MEMORY_SECS: u64 = 90 * 24 * 60 * 60;
 
 #[cfg(test)]
 mod tests {

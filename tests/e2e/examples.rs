@@ -183,17 +183,17 @@ fn smart_order_builds_sidecar_and_keeps_verdict() {
     // coverage-selected id has and `order()` can lift. If pytest ever normalizes
     // ids differently from what we pass as positionals, this assertion trips.
     //
-    // Sidecar shape: `{ file : { operator : { nodeid : count } } }`.
+    // Sidecar shape: `{ file : { operator : { nodeid : [kills, last] } } }`.
     let raw = std::fs::read_to_string(&sidecar).expect("sidecar readable");
     let ko: serde_json::Value = serde_json::from_str(&raw).expect("sidecar is valid JSON");
     let mut recorded = 0usize;
     for (_file, ops) in ko.as_object().expect("top level is a map") {
         for (_op, nodeids) in ops.as_object().expect("operator level is a map") {
-            for (nodeid, count) in nodeids.as_object().expect("nodeid level is a map") {
+            for (nodeid, tally) in nodeids.as_object().expect("nodeid level is a map") {
                 recorded += 1;
                 assert!(
-                    count.as_u64().is_some_and(|c| c >= 1),
-                    "kill count for {nodeid:?} must be >= 1, got {count}"
+                    tally[0].as_u64().is_some_and(|c| c >= 1),
+                    "kill count for {nodeid:?} must be >= 1, got {tally}"
                 );
                 // A well-formed pytest nodeid is `path::test`. A bare path (a
                 // collection error) or a whitespace-truncated id would fail here.
@@ -1419,6 +1419,10 @@ fn tests_writing_under_home_neither_race_nor_touch_the_real_home() {
         ran.iter().all(|o| o["status"] == "survived"),
         "no test checks f, so a kill here is the race: {ran:#?}"
     );
+    // `fermut coverage` uses rstest when it is installed, and rstest keeps its
+    // own cache there. `remove_dir` leaves a `.cache` that holds anything else.
+    let _ = std::fs::remove_dir_all(real_home.join(".cache/rstest"));
+    let _ = std::fs::remove_dir(real_home.join(".cache"));
     let left: Vec<_> = std::fs::read_dir(&real_home).unwrap().collect();
     assert!(left.is_empty(), "wrote into the real home: {left:?}");
 }

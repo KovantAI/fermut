@@ -12,8 +12,9 @@
 //!
 //! Stored as `{ nodeid: last_seen_unix_secs }` in `.fermut/flaky.json`,
 //! beside the kill-order sidecar. Advisory like it: a missing or bad file is
-//! an empty set, a failed write only forfeits the re-checks. `fermut clean`
-//! removes it.
+//! an empty set, a failed write only forfeits the re-checks. A test not seen to
+//! flake for [`TEST_MEMORY_SECS`] is forgotten, so a fixed one stops costing
+//! re-checks. `fermut clean` removes the file.
 
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -22,6 +23,7 @@ use std::sync::Mutex;
 use anyhow::{Context, Result};
 
 use crate::sync::lock_recover;
+use crate::util::{unix_now, TEST_MEMORY_SECS};
 
 /// The flake record beside the kill-order sidecar.
 #[must_use]
@@ -61,7 +63,7 @@ impl Flaky {
         if seen.is_empty() {
             return Ok(());
         }
-        let now = crate::util::unix_now();
+        let now = unix_now();
         let mut all = read(path);
         for id in seen {
             all.insert(id, now);
@@ -88,11 +90,15 @@ pub fn merge_files<'a>(output: &Path, inputs: impl IntoIterator<Item = &'a Path>
     crate::util::file::atomic_write(output, raw)
 }
 
+/// The sightings at `path` recent enough to still count.
 fn read(path: &Path) -> BTreeMap<String, u64> {
-    std::fs::read_to_string(path)
+    let mut all: BTreeMap<String, u64> = std::fs::read_to_string(path)
         .ok()
         .and_then(|raw| serde_json::from_str(&raw).ok())
-        .unwrap_or_default()
+        .unwrap_or_default();
+    let cutoff = unix_now().saturating_sub(TEST_MEMORY_SECS);
+    all.retain(|_, at| *at >= cutoff);
+    all
 }
 
 #[cfg(test)]
@@ -115,6 +121,26 @@ mod tests {
         second.save(&path).unwrap();
         let third = Flaky::load(&path);
         assert!(third.contains("t::a") && third.contains("t::b"));
+    }
+
+    #[test]
+    fn a_test_not_seen_to_flake_for_long_is_forgotten() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("flaky.json");
+        let now = unix_now();
+        let old = now - TEST_MEMORY_SECS - 60;
+        let recent = now - TEST_MEMORY_SECS + 60;
+        std::fs::write(&path, format!(r#"{{"t::old":{old},"t::recent":{recent}}}"#)).unwrap();
+
+        let f = Flaky::load(&path);
+        assert!(!f.contains("t::old") && f.contains("t::recent"));
+        f.add(["t::new".to_string()]);
+        f.save(&path).unwrap();
+        let raw = std::fs::read_to_string(&path).unwrap();
+        assert!(
+            !raw.contains("t::old") && raw.contains("t::recent"),
+            "{raw}"
+        );
     }
 
     #[test]

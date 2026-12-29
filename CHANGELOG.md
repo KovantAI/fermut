@@ -13,6 +13,9 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
   branch's sharded `sweep`. Only an unsharded sweep's were used before.
 - `fermut cache prune --stale-days <DAYS>` also drops old entries that changed
   code, tests or run flags have made useless. Verdicts that still hold stay.
+- `fermut cache report` writes the whole-project report that runs on parts of a
+  project add up to, without running tests. `--max-pending <PCT>` and
+  `--fail-under <SCORE>` gate on it.
 - `fermut run --gradual --max-time <SECS>` builds a whole-project result over
   several runs: untested mutants first, one folder at a time, then the oldest
   cached verdicts again with the time left.
@@ -24,6 +27,16 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
   alerts and in IDE SARIF viewers. Paths and fingerprints match
   `--codequality`: a survivor inside a function stays the same alert when code
   above it moves.
+- With `FERMUT_CACHE_KEY` set, the ty verdict cache (`.fermut/ty-cache.json`) is
+  signed too, and ignored when it fails verification. A forged entry could skip
+  a mutant without testing it. An existing unsigned file is rebuilt once.
+
+### Changed
+- fermut forgets a flaky test (`flaky.json`) that hasn't flaked for 90 days, so
+  a fixed one stops costing re-checks, and a test's kill history
+  (`kill-order.json`) 90 days after its last kill. Existing files keep working.
+  `kill-order.json` now stores `[kills, last kill]` per test; 0.11.0 and older
+  can't read that and start their history over.
 
 ### Fixed
 - The PR gate action, and `sweep` without `shard`, save their verdict cache on

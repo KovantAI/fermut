@@ -1,7 +1,7 @@
 //! `fermut cache`: what a run would do with each mutant's cache entry, decided
 //! the way [`super::evaluate_admitted`] decides it, without running anything.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -13,16 +13,16 @@ use super::identity::{
     survivor_basis,
 };
 use super::{
-    analyze_unique_files, narrow_to_baseline, prepare_candidates, retain_requested_ops,
+    analyze_unique_files, known_rejector, narrow_to_baseline, retain_requested_ops,
     select_candidates, FileArtifacts,
 };
 use crate::cache::Cache;
 use crate::config::{CacheScope, Config, Selection};
 use crate::cov_identity::CovIdentity;
-use crate::filter;
+use crate::filter::{self, select::TIME_BUDGET_FILTER};
 use crate::history::compute_scope_prefix;
 use crate::mutator::{self, Mutant};
-use crate::report::{Counts, MutantOutcome};
+use crate::report::{Counts, MutantOutcome, Report};
 use crate::test_tree::TestTree;
 
 /// How the next run would serve a mutant.
@@ -84,6 +84,21 @@ pub struct CacheProbe {
     /// [`Lookup::KillerHit`]), the mutant ledger applied: what every run so
     /// far adds up to.
     pub verdicts: Counts,
+    /// One per probe: its verdict when still valid, else a skip, by the filter
+    /// that rejects it or as [`TIME_BUDGET_FILTER`] (not tested yet).
+    pub outcomes: Vec<MutantOutcome>,
+}
+
+impl CacheProbe {
+    /// The report a `--max-time` run of `cfg` would give with no time to test
+    /// anything.
+    pub fn into_report(self, cfg: &Config) -> Report {
+        let mut report = Report::new(self.outcomes);
+        report.config_hash = Some(crate::history::universe_hash(cfg));
+        report.coverage_selection = Some(cfg.coverage.contexts.is_some());
+        report.env = Some(crate::report::env::RunEnv::capture(cfg));
+        report
+    }
 }
 
 /// Probe the cache at `cfg.sidecars.cache_path` against the mutants `cfg` generates.
@@ -126,15 +141,16 @@ pub fn probe(cfg: &Config, select: Option<&Selection>) -> Result<CacheProbe> {
         .deselection(&deselection_key(cfg, &prefix, &tree))
         .and_then(|d| narrow_to_baseline(cfg, d));
     let cfg = narrowed.as_ref().unwrap_or(cfg);
-    let admitted: HashSet<String> = prepare_candidates(&filter::build_chain(cfg)?, &mutants)
-        .into_iter()
-        .map(|m| m.id.clone())
+    let chain = filter::build_chain(cfg)?;
+    let rejected: HashMap<&str, &str> = mutants
+        .iter()
+        .filter_map(|m| Some((m.id.as_str(), known_rejector(&chain, m)?)))
         .collect();
 
     let probes: Vec<Probe> = mutants
         .iter()
         .map(|m| {
-            if admitted.contains(&m.id) {
+            if !rejected.contains_key(m.id.as_str()) {
                 classify(cfg, &cache, &files, &prefix, &tree, m)
             } else {
                 Probe {
@@ -148,18 +164,33 @@ pub fn probe(cfg: &Config, select: Option<&Selection>) -> Result<CacheProbe> {
             }
         })
         .collect();
-    let mut valid: Vec<MutantOutcome> = mutants
+    let mut outcomes: Vec<MutantOutcome> = mutants
         .iter()
         .zip(&probes)
-        .filter(|(_, p)| matches!(p.lookup, Lookup::Hit | Lookup::KillerHit))
-        .filter_map(|(m, p)| Some(cache.get(&p.key)?.outcome.clone().rebind(m.clone())))
+        .map(|(m, p)| {
+            let entry = match p.lookup {
+                Lookup::Hit | Lookup::KillerHit => cache.get(&p.key),
+                _ => None,
+            };
+            match entry {
+                Some(e) => e.outcome.clone().rebind(m.clone()),
+                None => {
+                    let filter = rejected.get(m.id.as_str()).copied();
+                    MutantOutcome::skipped(m.clone(), filter.unwrap_or(TIME_BUDGET_FILTER))
+                }
+            }
+        })
         .collect();
-    crate::ledger::apply(&cfg.sidecars.ledger_path, &files.root, &mut valid, false)?;
+    crate::ledger::apply(&cfg.sidecars.ledger_path, &files.root, &mut outcomes, false)?;
     Ok(CacheProbe {
         cache,
         probes,
         orphans,
-        verdicts: Counts::of(&valid),
+        verdicts: Counts {
+            skipped: 0,
+            ..Counts::of(&outcomes)
+        },
+        outcomes,
     })
 }
 

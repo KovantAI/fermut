@@ -1,4 +1,4 @@
-//! `fermut cache stats|prune|why|merge`: inspect, trim and combine the result
+//! `fermut cache stats|report|prune|why|merge`: inspect, trim and combine the result
 //! cache (`.fermut/cache.json`) without running tests. `merge` only reads and
 //! writes files; for the rest, every verdict comes from
 //! [`crate::engine::probe`], which decides each lookup as a run would, so the
@@ -29,6 +29,21 @@ enum CacheCmd {
     /// Size, entries by status, orphans, and how the next run would serve
     /// each mutant (hit, killer hit, survivor delta, miss and why).
     Stats(Target),
+    /// The whole-project report earlier runs add up to: every verdict that
+    /// still holds, everything else skipped as `time-budget` (pending).
+    /// Exits 0 whatever the result, unless a gate below is given.
+    Report {
+        /// Also write the JSON report here, for `show`, `badge --report` and
+        /// `merge`, which turns it into the other formats.
+        #[arg(long, value_name = "PATH")]
+        json: Option<PathBuf>,
+        /// Exit 1 when more than this percentage of mutants is pending. Pair
+        /// it with `--fail-under`, whose score leaves pending ones out.
+        #[arg(long, value_name = "PCT", value_parser = percent)]
+        max_pending: Option<f64>,
+        #[command(flatten)]
+        target: Target,
+    },
     /// Drop orphan entries: keys no current mutant has (deleted file, or
     /// code that no longer yields that mutant). Entries for files this run
     /// doesn't mutate (other packages, `exclude`d) are kept.
@@ -101,6 +116,29 @@ fn run_to(args: CacheArgs, out: &mut impl Write) -> Result<()> {
                 format,
                 out,
             )
+        }
+        CacheCmd::Report {
+            json,
+            max_pending,
+            target,
+        } => {
+            // The flag only: a config `fail_under` is the bar for a full run.
+            let fail_under = target.cfg_args.fail_under;
+            let (cfg, format) = target.config()?;
+            let p = probe::probe(&cfg, None)?;
+            let failures = gate(&p, fail_under, max_pending);
+            let report = p.into_report(&cfg);
+            report.print(format.into());
+            if let Some(path) = json {
+                report.write_json(&path)?;
+            }
+            if !failures.is_empty() {
+                for f in failures {
+                    eprintln!("{f}");
+                }
+                std::process::exit(1);
+            }
+            Ok(())
         }
         CacheCmd::Prune {
             dry_run,
@@ -199,6 +237,48 @@ fn merge<'a>(
     Ok(())
 }
 
+fn percent(s: &str) -> Result<f64, String> {
+    s.parse()
+        .ok()
+        .filter(|v| (0.0..=100.0).contains(v))
+        .ok_or_else(|| "expected a number from 0 to 100".into())
+}
+
+/// Mutants a run looks up in the cache: the ones no filter skips.
+fn looked_up(p: &CacheProbe) -> usize {
+    p.probes
+        .iter()
+        .filter(|pr| pr.lookup != Lookup::Filtered)
+        .count()
+}
+
+/// Why `cache report`'s gates fail; empty when they pass.
+fn gate(p: &CacheProbe, fail_under: Option<f64>, max_pending: Option<f64>) -> Vec<String> {
+    let mut failures = Vec::new();
+    let looked_up = looked_up(p);
+    let pending = looked_up - p.verdicts.total();
+    if let Some(max) = max_pending {
+        if pending as f64 * 100.0 > max * looked_up as f64 {
+            failures.push(format!(
+                "{pending} of {looked_up} mutants are pending, over --max-pending {max}%"
+            ));
+        }
+    }
+    if let Some(min) = fail_under {
+        match p.verdicts.mutation_score_opt().map(crate::report::round1) {
+            Some(score) if score < min => {
+                failures.push(format!("score {score}% is below --fail-under {min}%"));
+            }
+            // Nothing to mutate passes, as in `run`; nothing tested doesn't.
+            None if pending > 0 => failures.push(format!(
+                "no mutant is scored yet ({pending} pending), so --fail-under can't pass"
+            )),
+            _ => {}
+        }
+    }
+    failures
+}
+
 fn why(p: &CacheProbe, format: Format, out: &mut impl Write) -> Result<()> {
     match format {
         Format::Json => writeln!(out, "{}", serde_json::to_string_pretty(&p.probes)?)?,
@@ -238,7 +318,7 @@ fn stats(cache_path: &Path, p: &CacheProbe, format: Format, out: &mut impl Write
             *misses.entry(pr.cause).or_default() += 1;
         }
     }
-    let looked_up = p.probes.len() - by_lookup.get(&Lookup::Filtered).copied().unwrap_or(0);
+    let looked_up = looked_up(p);
     let served = looked_up - by_lookup.get(&Lookup::Miss).copied().unwrap_or(0);
     // What earlier runs, each perhaps on part of the project, add up to.
     let valid = p.verdicts.total();
@@ -445,6 +525,7 @@ mod tests {
                 survived: 1,
                 ..Counts::default()
             },
+            outcomes: vec![],
         }
     }
 
@@ -526,6 +607,35 @@ mod tests {
     }
 
     #[test]
+    fn report_gates_on_score_and_on_what_is_pending() {
+        // 2 killed, 1 survived, 2 pending, 1 filtered.
+        let tmp = tempfile::tempdir().unwrap();
+        let m = mutant(tmp.path());
+        let p = sample(entries(&m));
+        assert!(gate(&p, None, None).is_empty());
+        assert!(gate(&p, Some(66.7), Some(40.0)).is_empty());
+        assert_eq!(
+            gate(&p, Some(66.8), Some(39.9)),
+            [
+                "2 of 5 mutants are pending, over --max-pending 39.9%",
+                "score 66.7% is below --fail-under 66.8%"
+            ]
+        );
+
+        let untested = CacheProbe {
+            verdicts: Counts::default(),
+            ..p
+        };
+        assert_eq!(gate(&untested, Some(0.0), None).len(), 1, "no score yet");
+        let nothing = CacheProbe {
+            probes: vec![],
+            ..untested
+        };
+        assert!(gate(&nothing, Some(100.0), Some(0.0)).is_empty());
+        assert!(percent("101").is_err() && percent("x").is_err());
+    }
+
+    #[test]
     fn stats_reports_entries_that_failed_hmac() {
         let tmp = tempfile::tempdir().unwrap();
         let m = mutant(tmp.path());
@@ -538,6 +648,7 @@ mod tests {
             probes: vec![],
             orphans: vec![],
             verdicts: Counts::default(),
+            outcomes: vec![],
         };
         let human = text(|o| stats(&path, &p, Format::Human, o));
         assert!(!human.contains("by status"), "{human}");
@@ -617,6 +728,7 @@ mod tests {
                 probes,
                 orphans: vec![],
                 verdicts: Counts::default(),
+                outcomes: vec![],
             }
         };
         let dry = text(|o| prune(&path, probe(), Some(100), true, o));
@@ -811,21 +923,30 @@ mod tests {
     #[test]
     fn merge_combines_kill_order_and_flaky_beside_inputs() {
         let tmp = tempfile::tempdir().unwrap();
+        // Recent dates: old ones are dropped on load.
+        let new = crate::util::unix_now();
+        let old = new - 1000;
         let (a, b) = (tmp.path().join("a"), tmp.path().join("b"));
         std::fs::create_dir_all(&a).unwrap();
         std::fs::create_dir_all(&b).unwrap();
         std::fs::write(
             a.join("kill-order.json"),
-            r#"{"f.py":{"op":{"t1":3,"t2":1}}}"#,
+            format!(r#"{{"f.py":{{"op":{{"t1":[3,{old}],"t2":[1,{old}]}}}}}}"#),
         )
         .unwrap();
         std::fs::write(
             b.join("kill-order.json"),
-            r#"{"f.py":{"op":{"t1":2,"t3":5}},"g.py":{"op":{"t4":1}}}"#,
+            format!(
+                r#"{{"f.py":{{"op":{{"t1":[2,{new}],"t3":[5,{new}]}}}},"g.py":{{"op":{{"t4":[1,{new}]}}}}}}"#
+            ),
         )
         .unwrap();
-        std::fs::write(a.join("flaky.json"), r#"{"t1":10,"t2":30}"#).unwrap();
-        std::fs::write(b.join("flaky.json"), r#"{"t1":20}"#).unwrap();
+        std::fs::write(
+            a.join("flaky.json"),
+            format!(r#"{{"t1":{old},"t2":{new}}}"#),
+        )
+        .unwrap();
+        std::fs::write(b.join("flaky.json"), format!(r#"{{"t1":{new}}}"#)).unwrap();
 
         let out = tmp.path().join("out");
         let inputs = [a.join("cache.json"), b.join("cache.json")];
@@ -835,12 +956,15 @@ mod tests {
                 .unwrap();
         assert_eq!(
             ko,
-            serde_json::json!({"f.py":{"op":{"t1":3,"t2":1,"t3":5}},"g.py":{"op":{"t4":1}}})
+            serde_json::json!({
+                "f.py": {"op": {"t1": [3, new], "t2": [1, old], "t3": [5, new]}},
+                "g.py": {"op": {"t4": [1, new]}},
+            })
         );
         let flaky: serde_json::Value =
             serde_json::from_str(&std::fs::read_to_string(out.join("flaky.json")).unwrap())
                 .unwrap();
-        assert_eq!(flaky, serde_json::json!({"t1":20,"t2":30}));
+        assert_eq!(flaky, serde_json::json!({"t1":new,"t2":new}));
 
         let bare = tmp.path().join("bare");
         merge_sidecars(

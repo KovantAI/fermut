@@ -1609,6 +1609,32 @@ fn gradual_runs_fill_the_gaps_then_recheck_old_verdicts() {
     let (again, stderr) = run("2.json", "600");
     assert_eq!(all, again);
     assert!(stderr.contains("cached verdicts; 0 changed"), "{stderr}");
+
+    // `cache report` gives the same verdicts without running anything.
+    let report = |gates: &[&str]| {
+        let out = tmp.path().join("acc.json");
+        let assert = Command::cargo_bin("fermut")
+            .unwrap()
+            .current_dir(&sample)
+            .args(["cache", "report"])
+            .arg(sample.join("src"))
+            .arg("--tests")
+            .arg(sample.join("tests"))
+            .arg("--no-ty-filter")
+            .args(gates)
+            .arg("--json")
+            .arg(&out)
+            .assert();
+        (statuses(&out), assert)
+    };
+    let (accumulated, done) = report(&["--max-pending", "0"]);
+    done.success();
+    assert_eq!(accumulated, all);
+
+    std::fs::remove_file(sample.join(".fermut/cache.json")).unwrap();
+    let (pending, done) = report(&["--max-pending", "50"]);
+    done.code(1);
+    assert!(pending.values().all(|s| s == "skipped"), "{pending:?}");
 }
 
 // A stale auto-discovered `.coverage` (no fingerprint sidecar, older than the

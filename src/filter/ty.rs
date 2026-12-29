@@ -22,8 +22,12 @@
 //! the ty version invalidates on `ty` binary upgrade; the range +
 //! replacement strings disambiguate sibling mutants in the same file. A
 //! cache hit is a *deterministic* substitute for re-running ty.
+//!
+//! With `FERMUT_CACHE_KEY` set the file carries one HMAC over all of it, and a
+//! file that fails verification is ignored: a forged `false` would skip a
+//! mutant without testing it.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Mutex;
@@ -137,6 +141,12 @@ struct TyCache {
     /// key (hex sha256) -> admits-the-mutant
     #[serde(default)]
     entries: HashMap<String, bool>,
+    /// HMAC of the fields above under `FERMUT_CACHE_KEY`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    mac: Option<String>,
+    /// `FERMUT_CACHE_KEY`, when set. Never written.
+    #[serde(skip)]
+    key: Option<Vec<u8>>,
 }
 
 const CACHE_SCHEMA: &str = "ty-cache:v1";
@@ -224,7 +234,7 @@ impl TyFilter {
         };
         let cache = cache_path
             .as_deref()
-            .map(load_cache)
+            .map(|p| load_cache(p, crate::util::signing::cache_key_from_env()))
             .unwrap_or_default()
             .invalidate_on_mismatch(&bin_version);
         Ok(Self {
@@ -359,11 +369,11 @@ impl TyFilter {
     /// better than poisoning the run.
     fn persist(&self) {
         let Some(path) = &self.cache_path else { return };
-        let guard = match self.cache.lock() {
+        let mut guard = match self.cache.lock() {
             Ok(g) => g,
             Err(p) => p.into_inner(),
         };
-        if let Err(e) = save_cache(path, &guard) {
+        if let Err(e) = save_cache(path, &mut guard) {
             warn!(path = %path.display(), error = %e, "ty cache: save failed");
         }
     }
@@ -423,16 +433,46 @@ impl TyCache {
         }
         self
     }
+
+    /// What the signature covers: everything stored, in a stable order.
+    fn signed_bytes(&self) -> Result<Vec<u8>> {
+        let entries: BTreeMap<_, _> = self.entries.iter().collect();
+        serde_json::to_vec(&("ty-cache", &self.schema, &self.ty_version, entries))
+            .context("serializing ty cache for signing")
+    }
+
+    fn verified(&self, key: &[u8]) -> bool {
+        self.mac.as_deref().is_some_and(|mac| {
+            self.signed_bytes()
+                .is_ok_and(|msg| crate::util::signing::signature_matches(key, &msg, mac))
+        })
+    }
 }
 
-fn load_cache(path: &Path) -> TyCache {
+fn load_cache(path: &Path, key: Option<Vec<u8>>) -> TyCache {
     // Route through the shared loader so a corrupt cache is quarantined and
     // warned about, not silently reset to zero verdicts (a full ty re-run —
     // the most expensive filter — with no trace of why).
-    crate::util::file::load_or_quarantine(path)
+    let mut cache: TyCache = crate::util::file::load_or_quarantine(path);
+    if let Some(k) = key.as_deref() {
+        if !cache.entries.is_empty() && !cache.verified(k) {
+            warn!(
+                path = %path.display(),
+                dropped = cache.entries.len(),
+                "ty cache: failed HMAC verification; starting empty"
+            );
+            cache = TyCache::default();
+        }
+    }
+    cache.key = key;
+    cache
 }
 
-fn save_cache(path: &Path, cache: &TyCache) -> Result<()> {
+fn save_cache(path: &Path, cache: &mut TyCache) -> Result<()> {
+    cache.mac = match cache.key.as_deref() {
+        Some(k) => Some(crate::util::signing::sign(k, &cache.signed_bytes()?)?),
+        None => None,
+    };
     let raw = serde_json::to_string_pretty(cache).context("serializing ty cache")?;
     crate::util::file::atomic_write(path, raw)
 }
@@ -616,7 +656,7 @@ mod tests {
         let path = dir.path().join("ty-cache.json");
         std::fs::write(&path, "{ not json").unwrap();
 
-        let c = load_cache(&path);
+        let c = load_cache(&path, None);
         assert!(c.entries.is_empty());
         // Corrupt bytes moved aside, not silently overwritten on next save.
         assert!(!path.exists());
@@ -634,6 +674,7 @@ mod tests {
             schema: CACHE_SCHEMA.into(),
             ty_version: "old".into(),
             entries: HashMap::from([("k".to_string(), true)]),
+            ..Default::default()
         };
         c = c.invalidate_on_mismatch("new");
         assert!(c.entries.is_empty(), "entries must clear on version bump");
@@ -646,6 +687,7 @@ mod tests {
             schema: "ty-cache:v0".into(),
             ty_version: "v".into(),
             entries: HashMap::from([("k".to_string(), false)]),
+            ..Default::default()
         };
         c = c.invalidate_on_mismatch("v");
         assert!(c.entries.is_empty());
@@ -658,6 +700,7 @@ mod tests {
             schema: CACHE_SCHEMA.into(),
             ty_version: "v".into(),
             entries: HashMap::from([("k".to_string(), true)]),
+            ..Default::default()
         };
         c = c.invalidate_on_mismatch("v");
         assert_eq!(c.entries.get("k"), Some(&true));
@@ -667,21 +710,57 @@ mod tests {
     fn save_then_load_roundtrip() {
         let tmp = tempfile::tempdir().unwrap();
         let path = tmp.path().join("ty-cache.json");
-        let c = TyCache {
+        let mut c = TyCache {
             schema: CACHE_SCHEMA.into(),
             ty_version: "v1".into(),
             entries: HashMap::from([("a".to_string(), true), ("b".to_string(), false)]),
+            ..Default::default()
         };
-        save_cache(&path, &c).unwrap();
-        let loaded = load_cache(&path);
+        save_cache(&path, &mut c).unwrap();
+        let loaded = load_cache(&path, None);
         assert_eq!(loaded.entries.get("a"), Some(&true));
         assert_eq!(loaded.entries.get("b"), Some(&false));
         assert_eq!(loaded.ty_version, "v1");
     }
 
     #[test]
+    fn with_a_key_only_an_untouched_signed_file_loads() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("ty-cache.json");
+        let key = || Some(b"0123456789abcdef".to_vec());
+        let write = |key| {
+            let mut c = TyCache {
+                schema: CACHE_SCHEMA.into(),
+                ty_version: "v1".into(),
+                entries: HashMap::from([("a".to_string(), true), ("b".to_string(), true)]),
+                key,
+                ..Default::default()
+            };
+            save_cache(&path, &mut c).unwrap();
+        };
+
+        write(key());
+        assert_eq!(load_cache(&path, key()).entries.len(), 2);
+        // Without a key nothing is checked, and a re-save drops the signature.
+        let mut unkeyed = load_cache(&path, None);
+        assert_eq!(unkeyed.entries.len(), 2);
+        assert!(load_cache(&path, Some(b"another key 0000".to_vec()))
+            .entries
+            .is_empty());
+
+        // One verdict flipped to "reject".
+        let raw = std::fs::read_to_string(&path).unwrap();
+        std::fs::write(&path, raw.replacen("true", "false", 1)).unwrap();
+        assert!(load_cache(&path, key()).entries.is_empty());
+
+        save_cache(&path, &mut unkeyed).unwrap();
+        assert!(!std::fs::read_to_string(&path).unwrap().contains("mac"));
+        assert!(load_cache(&path, key()).entries.is_empty(), "unsigned");
+    }
+
+    #[test]
     fn load_missing_file_returns_default() {
-        let c = load_cache(Path::new("/does/not/exist/ty-cache.json"));
+        let c = load_cache(Path::new("/does/not/exist/ty-cache.json"), None);
         assert!(c.entries.is_empty());
     }
 
@@ -689,8 +768,7 @@ mod tests {
     fn save_creates_parent_directories() {
         let tmp = tempfile::tempdir().unwrap();
         let nested = tmp.path().join("nested/.fermut/ty-cache.json");
-        let c = TyCache::default();
-        save_cache(&nested, &c).unwrap();
+        save_cache(&nested, &mut TyCache::default()).unwrap();
         assert!(nested.exists());
     }
 
@@ -743,7 +821,7 @@ mod tests {
         let bin_version = probe_version(bin);
         TyFilter {
             bin: Some(bin.to_string()),
-            cache: Mutex::new(load_cache(&cache_path).invalidate_on_mismatch(&bin_version)),
+            cache: Mutex::new(load_cache(&cache_path, None).invalidate_on_mismatch(&bin_version)),
             bin_version,
             baseline: Mutex::new(HashMap::new()),
             ast_hashes: Mutex::new(HashMap::new()),
@@ -776,7 +854,7 @@ mod tests {
 
         // A fresh filter answers from the persisted cache: a `ty` that now
         // fails every check is never consulted.
-        let saved = load_cache(&cache_path);
+        let saved = load_cache(&cache_path, None);
         assert_eq!(saved.entries.len(), 2);
         assert_eq!(saved.ty_version, "ty 9.9");
         let f = subprocess_filter(&bin, cache_path);

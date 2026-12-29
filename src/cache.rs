@@ -62,35 +62,13 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
-use hmac::{Hmac, KeyInit, Mac};
 use serde::{Deserialize, Serialize};
-use sha2::Sha256;
-use subtle::ConstantTimeEq;
 use tracing::warn;
 
 use crate::outcome::MutantOutcome;
 use crate::runner::Deselection;
 use crate::util::file::{atomic_write, load_or_quarantine};
-
-/// Env var that activates HMAC-signed cache entries. When set, every cache
-/// entry is signed on insert and verified on load; entries that fail to
-/// verify are dropped with a warning. When unset, cache I/O behaves as it
-/// always has — no signing, no verification.
-///
-/// Intended for CI where the cache may be restored from a shared artifact
-/// store and a malicious PR could otherwise pre-seed `Killed` outcomes for
-/// real survivors to game the score. Store the key as a secret and inject
-/// it on every job. The value is treated as raw bytes; pick something with
-/// at least 128 bits of entropy.
-const CACHE_KEY_ENV: &str = "FERMUT_CACHE_KEY";
-
-type HmacSha256 = Hmac<Sha256>;
-
-fn hmac_sha256(key: &[u8], msg: &[u8]) -> Result<[u8; 32]> {
-    let mut mac = HmacSha256::new_from_slice(key).context("hmac key init")?;
-    mac.update(msg);
-    Ok(mac.finalize().into_bytes().into())
-}
+use crate::util::signing::{cache_key_from_env, same_signature, sign};
 
 #[derive(Default, Debug, Serialize, Deserialize)]
 pub struct Cache {
@@ -154,7 +132,7 @@ struct SavedDeselection {
 fn deselection_mac(key: &[u8], fingerprint: &str, d: &Deselection) -> Result<String> {
     let json = serde_json::to_string(d).context("serializing deselection")?;
     let msg = format!("deselection\0{fingerprint}\0{json}");
-    Ok(hex::encode(hmac_sha256(key, msg.as_bytes())?))
+    sign(key, msg.as_bytes())
 }
 
 /// What a survivor's verdict rested on: every covering test at the time,
@@ -270,35 +248,6 @@ fn is_zero(n: &u64) -> bool {
     *n == 0
 }
 
-fn cache_key_from_env() -> Option<Vec<u8>> {
-    match std::env::var(CACHE_KEY_ENV) {
-        Ok(v) if v.is_empty() => {
-            // Exporting `FERMUT_CACHE_KEY=` (empty) is almost always a
-            // misconfiguration: the user thinks signing is on, but the
-            // empty-string branch silently disables it. Warn loudly so
-            // the next CI log line points straight at the issue.
-            warn!(
-                "{CACHE_KEY_ENV} is set but empty; cache HMAC signing is DISABLED. \
-                 Unset the variable to suppress this warning, or set a real key."
-            );
-            None
-        }
-        Ok(v) => {
-            if v.len() < 16 {
-                // 16 bytes ≈ 128 bits, the documented floor. Short keys
-                // still produce a MAC, but the security margin shrinks.
-                warn!(
-                    bytes = v.len(),
-                    "{CACHE_KEY_ENV} is shorter than the documented 16-byte floor; \
-                     HMAC strength is reduced."
-                );
-            }
-            Some(v.into_bytes())
-        }
-        Err(_) => None,
-    }
-}
-
 fn compute_mac(key: &[u8], mutant_id: &str, entry: &CacheEntry) -> Result<String> {
     // serde_json of the outcome — stable across runs because MutantOutcome
     // serializes its variants and fields by name. Any change to the outcome
@@ -348,7 +297,7 @@ fn compute_mac(key: &[u8], mutant_id: &str, entry: &CacheEntry) -> Result<String
         msg.push(4);
         msg.extend_from_slice(&entry.at.to_le_bytes());
     }
-    Ok(hex::encode(hmac_sha256(key, &msg)?))
+    sign(key, &msg)
 }
 
 fn verify_entry(key: &[u8], mutant_id: &str, entry: &CacheEntry) -> bool {
@@ -361,7 +310,7 @@ fn verify_entry(key: &[u8], mutant_id: &str, entry: &CacheEntry) -> bool {
     // Constant-time compare on the raw hex bytes. Both sides are the same
     // length (64 hex chars from SHA-256) when the mac was computed against
     // the same algorithm, so timing leak via length is moot too.
-    stored.as_bytes().ct_eq(expected.as_bytes()).into()
+    same_signature(stored, &expected)
 }
 
 impl Cache {
@@ -506,7 +455,7 @@ impl Cache {
         if let (Some(k), Some(saved)) = (&key, &cache.deselection) {
             let verified = saved.mac.as_deref().is_some_and(|stored| {
                 deselection_mac(k, &saved.key, &saved.deselection)
-                    .is_ok_and(|expected| stored.as_bytes().ct_eq(expected.as_bytes()).into())
+                    .is_ok_and(|expected| same_signature(stored, &expected))
             });
             if !verified {
                 warn!(path = %path.display(), "cache: dropped a saved deselection that failed HMAC verification");
@@ -779,7 +728,7 @@ impl Cache {
 /// only to exercise that path in the suite.
 #[cfg(test)]
 pub fn hash_file(path: &Path) -> Result<String> {
-    use sha2::Digest;
+    use sha2::{Digest, Sha256};
     let bytes = std::fs::read(path).with_context(|| format!("reading {}", path.display()))?;
     let mut hasher = Sha256::new();
     hasher.update(&bytes);

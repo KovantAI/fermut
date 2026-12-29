@@ -513,8 +513,8 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
   3 times), so only its mutants run normally instead of every mutant in the
   shard. Code that reads its own source while importing (a decorator that
   checks a function's body with `inspect.getsource`) sees every mutant's
-  variant in a schematized function: agent-library's tool registry rejected
-  an inactive `record_tool_outcome(None)` variant, and its affected shards ran
+  variant in a schematized function: one application's tool registry rejected
+  an inactive `None`-argument variant, and its affected shards ran
   every mutant normally and hit `--max-time`. The end-of-run summary counts
   those mutants as "file broke the template's import".
 - `fermut init --profile pr-gate`, and plain `fermut init` on a large repo,
@@ -562,7 +562,7 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
   covers keep their `shard`/`coverage` skip instead of becoming
   `time-budget`. The budget now skips only what would have been tested, so
   the "N mutant(s) not tested" warning and merge's never-tested count stop
-  overcounting (an agent-library shard of ~4k mutants reported 60k), and a
+  overcounting (one application shard of ~4k mutants reported 60k), and a
   leftover wave no longer queues mutants it can only skip.
 
 ## [0.9.1] - 2026-12-02
@@ -868,7 +868,7 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
   function-body mutant is built into one schema, and each mutant runs in a
   fork of a single pytest process that imported and collected the suite
   once, instead of in a fresh pytest. Whole runs were 1.5–3.9× faster on most
-  suites tested (apb-mutation 794 s → 203 s; starlette 226 s → 116 s), with
+  suites tested (one application 794 s → 203 s; starlette 226 s → 116 s), with
   the same verdicts: 0 differences that held across 3 runs on 10 libraries
   and 2 application suites. Anything it can't vouch for runs the normal way:
   mutants outside function bodies or in code that ran during import or
@@ -994,8 +994,8 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
   shebang when `--python` isn't set), by its canonical directory and target.
   Existing cache entries are invalidated once.
 - Schemata no longer refuses the template over a third-party daemon thread
-  started at import (sqlmesh's analytics flusher made every apb-mutation
-  mutant run the normal way: 790 s instead of 233 s). Threads running project
+  started at import (sqlmesh's analytics flusher made every mutant of one
+  application run the normal way: 790 s instead of 233 s). Threads running project
   code, non-daemon threads and threads whose code can't be found still refuse
   it, and the message now names each thread's code.
 - Mutants covered only by tests pytest deselects (`--deselect`, `-k`, `-m`

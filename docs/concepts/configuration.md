@@ -55,9 +55,10 @@ config file.
 # config sets `diff_only` and `coverage = ".coverage"`, so drop the diff
 # scope and build the coverage file first.
 - run: fermut coverage
-- run: fermut run src/ --tests tests/ --no-diff-only \
-       --experimental --ops "" --timeout 60 \
-       --markdown nightly.md
+- run: |
+    fermut run src/ --tests tests/ --no-diff-only \
+        --experimental --ops "" --timeout 60 \
+        --markdown nightly.md
 ```
 
 ## Profiles

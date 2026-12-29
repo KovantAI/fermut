@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 # Persists the trend history on an orphan branch: one file per run under
 # entries/, named `<timestamp>-<sha>.json`, so concurrent runs never conflict
-# on content and the files sort into chronological order. Same layout as
-# 4thbrain/actions' fermut-record-history.yml.
+# on content and the files sort into chronological order.
 #
 # Works in an isolated repo under RUNNER_TEMP; the workspace checkout is never
 # touched.

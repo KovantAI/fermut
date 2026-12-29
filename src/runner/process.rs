@@ -194,7 +194,7 @@ fn wait_draining_stdout_with_grace(
 
 /// One rstest worker per mutant run. rstest defaults to a pool of one
 /// worker per core (`-n auto`), each collecting the suite, but fermut
-/// already runs a mutant per core: agent-library ran ~200 interpreters at
+/// already runs a mutant per core: one application suite ran ~200 interpreters at
 /// once and every mutant hit its 30 s timeout. The baseline, a single run,
 /// keeps the pool. A `-n` the user passes wins.
 pub(crate) fn single_worker(cmd: &mut Command, exe: &str, user_args: &[String]) {

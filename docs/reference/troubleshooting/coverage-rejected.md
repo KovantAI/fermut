@@ -47,7 +47,7 @@ change):
 
 ```sh
 fermut coverage
-fermut run --coverage .coverage
+fermut run
 ```
 
 Or, manually, produce a legacy JSON export instead:

@@ -81,7 +81,7 @@ Common-key mapping:
 | `[cosmic-ray.execution-engine] name = "celery4"` | n/a — see *What doesn't translate*          |
 | `[cosmic-ray.cloning] method = "copy"`    | `isolation = "copy"` (or `auto` / `reflink` / `hardlink`) |
 | `[cosmic-ray.interceptors] enabled = [...]` | n/a — see *What doesn't translate*               |
-| `[cosmic-ray.badge]`                       | n/a — use `fermut trend` + the Markdown report    |
+| `[cosmic-ray.badge]`                       | [`fermut badge`](../reference/cli/badge.md)       |
 
 Side-by-side:
 
@@ -182,12 +182,9 @@ cosmic-ray features without a fermut equivalent today:
   ignores) cover most of the common uses but don't accept arbitrary
   Python callbacks. If you used `spor` to mark equivalent mutants,
   the closest fermut surface is the inline `# fermut: ignore` marker.
-- **Badges / `cr-rate`.** No standalone badge generator. The
-  Markdown report (`--markdown`) embeds the score and the trend
-  block (`--trend`) is what most teams pin in their README.
 - **Multiple test-command variants.** cosmic-ray supports calling
-  any shell command as the test runner. fermut supports `pytest`
-  and `unittest` (extensible at the trait level in Rust) but not an
+  any shell command as the test runner. fermut supports `pytest`,
+  `rstest` and `unittest` (extensible at the trait level in Rust) but not an
   arbitrary shell command. Most cosmic-ray `test-command` values
   decompose into `pytest_args`.
 

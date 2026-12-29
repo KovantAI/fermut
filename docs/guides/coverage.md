@@ -27,7 +27,7 @@ adding one test costs that file's runtime, not a full-suite sweep:
 ```sh
 # edit tests/test_orders.py, add a case…
 fermut coverage            # re-runs only test_orders.py, updates .coverage
-fermut run --coverage .coverage
+fermut run                 # finds .coverage and keeps it fresh
 ```
 
 This solves the "coverage goes stale the moment I add a test" problem:

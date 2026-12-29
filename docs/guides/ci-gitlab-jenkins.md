@@ -106,9 +106,9 @@ fermut:
 - **`--no-verify-baseline`** is safe here because `fermut coverage` ran the
   full suite in the same job. Drop it if you split coverage into its own
   job; see [baseline check in CI](ci-quickstart.md#baseline-check-in-ci).
-  Skipping it also drops the [timeout budget](../reference/cli/run.md#timeout-budgets):
-  for a suite under about 8 s with hanging mutants, keeping it is usually
-  faster; for a longer suite it saves nothing.
+  fermut still runs the suite for a few seconds to size the
+  [timeout budget](../reference/cli/run.md#timeout-budgets); a suite that takes
+  longer gets the flat `--timeout` instead.
 - **Code Quality** (`--codequality`) lists each survived (`major`) and
   errored (`minor`) mutant. The MR widget shows it on every GitLab tier;
   GitLab marks issues new or resolved against the target branch's last

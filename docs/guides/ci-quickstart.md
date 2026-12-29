@@ -166,7 +166,7 @@ Only do this when the coverage step and the fermut step run in the **same job**
 against the **same checkout** — otherwise keep the check on.
 
 The baseline also sizes each mutant's timeout (`3 ×` its wall time `+ 5 s`;
-see [timeout budgets](../reference/cli/run.md#timeout-budgets)). a `timeout`
+see [timeout budgets](../reference/cli/run.md#timeout-budgets)). A `timeout`
 you set caps it, and the `pr-gate` profile sets 15 s; the default 30 s
 doesn't. On short suites with hanging mutants it pays for itself: more-itertools
 took 93 s with it and 269 s without, markupsafe 12 s and 34 s, pyjwt 34 s and

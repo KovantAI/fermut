@@ -13,7 +13,7 @@ operators, caching — works unchanged.
 
 ```sh
 jupytext --set-formats ipynb,py:percent analysis.ipynb   # pair once
-fermut coverage --source analysis --tests tests/          # writes .coverage
+fermut coverage --source . --tests tests/                 # writes .coverage
 fermut run analysis.py --tests tests/ --coverage .coverage
 ```
 
@@ -94,7 +94,7 @@ def test_scale():
 
 ```sh
 jupytext --sync analysis.ipynb                       # analysis.ipynb -> analysis.py
-fermut coverage --source analysis --tests tests/     # writes .coverage
+fermut coverage --source . --tests tests/            # writes .coverage
 fermut run analysis.py --tests tests/ --coverage .coverage
 ```
 
@@ -121,7 +121,7 @@ neither goes stale against the notebook:
 
 ```sh
 jupytext --sync analysis.ipynb && \
-  fermut coverage --source analysis --tests tests/ && \
+  fermut coverage --source . --tests tests/ && \
   fermut run analysis.py --tests tests/ --coverage .coverage
 ```
 

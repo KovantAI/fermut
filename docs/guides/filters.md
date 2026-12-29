@@ -99,7 +99,8 @@ diff_only = "main"
 that commit against the **working tree** (`git diff <merge-base>`). It
 scopes to every line this branch changed since it forked from `base` —
 committed **and** uncommitted edits — unaffected by `base` advancing
-after the fork. Untracked files (never `git add`ed) are not seen.
+after the fork. Untracked files count as
+changed throughout, unless they are gitignored.
 
 If `base` doesn't exist as a local ref but `origin/<base>` does (a CI PR
 checkout has no local `main`), fermut uses `origin/<base>`.
@@ -301,7 +302,7 @@ FERMUT_TY_EMBEDDED=0 fermut run src/
 ```
 
 Use this only when you suspect the embedded checker is misclassifying
-a mutant. Cross-platform parity on agent-platform-backend (29,792
+a mutant. On a large application (29,792
 mutants): embedded's reject set is a strict subset of subprocess's —
 the only divergence is 156 mutants in `alembic/versions/` that the
 subprocess path over-rejected because tempfile invocations couldn't

@@ -73,21 +73,21 @@ Walls are medians. Total 1658 → 893 s (1.9×).
 Apps (`linux/run.sh apps 3`, 4 workers: at the default 14 the suites OOM the
 8 GB VM). Sources copied into the volume (`COPYFILE_DISABLE=1`, or macOS tar
 adds `._*` AppleDouble files pytest collects), venvs pinned to the macOS ones
-(Python 3.12; the private `kovant-*` wheels re-zipped from the uv cache, no
+(Python 3.12; private wheels re-zipped from the uv cache, no
 index credentials in the container), coverage via `fermut coverage --full`
-with `runapps.sh`'s marker filter and deselects. agent-library needs
+with `runapps.sh`'s marker filter and deselects. App B needs
 `libmagic1` (Dockerfile).
 
 | app | executed | ref score | sch score | stable diffs | flaky | ref wall | sch wall | speedup |
 |---|---|---|---|---|---|---|---|---|
-| agent-library | 379 | 71.2 | 71.0 | 1 | 0/0 | 891s | 556s | 1.6× |
-| apb-mutation | 590 | 85.2 | 84.7 | 3 | 0/0 | 1076s | 237s | 4.5× |
+| app B | 379 | 71.2 | 71.0 | 1 | 0/0 | 891s | 556s | 1.6× |
+| app A | 590 | 85.2 | 84.7 | 3 | 0/0 | 1076s | 237s | 4.5× |
 
 All 4 stable diffs are ref `timed_out` / schemata `survived` at the
 `--timeout 30` border: ref hung inside an ordinary test after ~21 s of test
 time plus ~9 s of cold start; the warm fork finished the same selection in
-23–28 s. A budget flip, not a semantic diff (macOS saw the same kind on apb,
-`usage_telemetry.py@1807`). agent-library is 1.6× faster on Linux where macOS
+23–28 s. A budget flip, not a semantic diff (macOS saw the same kind on
+app A). App B is 1.6× faster on Linux where macOS
 was slower than ref (fork-unsafe frameworks, #43), as #40 predicted.
 
 ## Phases 1–3 results (2026-10-25)

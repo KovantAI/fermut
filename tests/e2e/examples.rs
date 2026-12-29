@@ -658,7 +658,7 @@ fn schemata_gives_the_same_verdicts_as_a_normal_run() {
          register(\"alpha\")\n",
     );
     // Collecting test_leak.py leaves MODE wrong until a test's teardown puts it
-    // back (agent-library). A cold run of test_mode never imports it; a fork of
+    // back. A cold run of test_mode never imports it; a fork of
     // the template that collected everything does, so its test_mode fails with
     // no mutant active and every kill it reports must be confirmed.
     write(
@@ -1162,7 +1162,7 @@ fn dirs_the_app_creates_on_every_run_dont_stop_schemata() {
 #[cfg(unix)]
 #[ignore = "requires pytest on PATH; enable once env is set up"]
 fn a_test_leaving_files_behind_under_a_mutant_doesnt_stop_schemata() {
-    // agent-library trend shard 4: a mutant dropping an "output_dir must be
+    // Seen on an application's sharded sweep: a mutant dropping an "output_dir must be
     // absolute" guard made a test write into cwd, and the shared mirror's
     // drift sent every later mutant in the shard down the spawn path (~1h).
     // The drift is put back once no fork is running, and serving goes on.

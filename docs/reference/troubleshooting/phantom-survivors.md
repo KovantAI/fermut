@@ -11,8 +11,9 @@ the file by hand and re-run pytest, the test fails.
   `hypothesis_seed = 12345` (or any fixed value) fixes it.
 - The coverage database is stale and missed a test that exercises
   the line. A stale `.coverage` (or legacy `coverage.json`) you passed
-  with `--coverage` or `coverage = "…"` is still used, with a warning;
-  an auto-discovered one is refreshed or ignored instead (see
+  with `--coverage`, or named in the config at a path other than the
+  project root's `.coverage`, is still used, with a warning; the project
+  root's `.coverage` is refreshed or ignored instead (see
   [Freshness guard](../../guides/coverage.md#freshness-guard)). Re-generate.
 - The coverage database was built on Python 3.14 without
   `COVERAGE_CORE=ctrace`, so each line names only the first test that ran

@@ -68,8 +68,9 @@ and prints `survived → killed` when the test works (see
 pytest-cov recipe, the `.coverage`-vs-`coverage.json` tradeoff, and
 the context-flag gotchas live in **[Coverage](coverage.md)**.
 
-If coverage tooling is broken in your environment, drop the
-`--coverage` flag entirely — fermut runs every test against every
+If coverage tooling is broken in your environment, pass
+`--no-coverage` (leaving out `--coverage` isn't enough: a `.coverage` at the
+project root is picked up on its own). fermut then runs every test against every
 mutant, slower but correct.
 
 ## `fermut list` — the dry-run companion
@@ -109,10 +110,9 @@ recall. Acceptable for inner loop; not for the PR gate.
 If `--diff-only --watch` still feels slow, three levers in order
 of impact:
 
-1. **Check the `ty` filter is on.** It runs embedded in fermut, so
-   this only bites with `FERMUT_TY_EMBEDDED=0` and no `ty` binary on
-   `$PATH`; without it the filter chain skips ~30% fewer mutants.
-   `fermut doctor` reports.
+1. **Check the `ty` filter is on.** It is by default, and drops about
+   30–40% of covered mutants before they cost a test run. Look for a
+   leftover `--no-ty-filter` or `ty_filter = false`.
 2. **Tighten `--ops`.** If you only care about boundary regressions
    today, `--ops boundary-shift,ror-equality,ror-const` cuts mutant
    count dramatically (under the default `minimal` profile those are

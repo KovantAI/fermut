@@ -29,7 +29,8 @@ Baseline every current survivor of a legacy codebase, then let the gate
 catch new ones:
 
 ```sh
-fermut show --format ids | xargs fermut ledger add --kind accepted --reason "legacy baseline"
+fermut show --status survived --format ids | tr '\n' '\0' \
+  | xargs -0 fermut ledger add --kind accepted --reason "legacy baseline"
 ```
 
 ## `fermut ledger remove`

@@ -624,6 +624,26 @@
         "python"
       ]
     },
+    "ScoreInterval": {
+      "description": "95% confidence interval (Wilson) for a score measured on a sample of the\nmutants.",
+      "type": "object",
+      "properties": {
+        "high": {
+          "description": "Upper bound, in percent, one decimal.",
+          "type": "number",
+          "format": "double"
+        },
+        "low": {
+          "description": "Lower bound, in percent, one decimal.",
+          "type": "number",
+          "format": "double"
+        }
+      },
+      "required": [
+        "low",
+        "high"
+      ]
+    },
     "Shard": {
       "description": "Which slice of a `--shard i/n` run a report covers. Recorded so `fermut\nmerge` can tell a missing or mismatched shard apart from a complete set.",
       "type": "object",
@@ -722,6 +742,17 @@
             "null"
           ],
           "format": "double"
+        },
+        "score_interval": {
+          "description": "95% confidence interval for the score had every mutant been tested.\nPresent only when `--sample` left mutants out; `scored` is the sample\nsize. Absent when `--max-time` cut the run short or the report pools\nprojects, as the tested mutants are then not a uniform sample.",
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ScoreInterval"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "scored": {
           "description": "The score's denominator: `killed + timed_out + survived`. `0` means\n`mutation_score` is a placeholder, not a perfect score.",

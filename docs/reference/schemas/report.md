@@ -149,6 +149,15 @@ One project's slice of an aggregated (`fermut merge DIR=REPORT`) report.
 | `ruff` | string | yes | ruff release the parser and embedded ty are pinned to. |
 | `runner` | string | yes | Test runner: `pytest`, `unittest` or `rstest`. |
 
+### ScoreInterval
+
+95% confidence interval (Wilson) for a score measured on a sample of the mutants.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `high` | number | yes | Upper bound, in percent, one decimal. |
+| `low` | number | yes | Lower bound, in percent, one decimal. |
+
 ### Shard
 
 Which slice of a `--shard i/n` run a report covers. Recorded so `fermut merge` can tell a missing or mismatched shard apart from a complete set.
@@ -181,6 +190,7 @@ Headline numbers of the run, derived from `outcomes`. Read `scored` before `muta
 | `killed` | integer | yes | Mutants with status `killed`. |
 | `mutation_score` | number | yes | `(killed + timed_out) / scored` in percent, one decimal. A placeholder `100.0` when `scored` is `0`. |
 | `observed_score` | number or null | no | The score over observed verdicts only: inferred kills removed from both numerator and denominator. Present only when `inferred_killed > 0`, so an inferred score is never read without its observed counterpart. |
+| `score_interval` | ScoreInterval or null | no | 95% confidence interval for the score had every mutant been tested. Present only when `--sample` left mutants out; `scored` is the sample size. Absent when `--max-time` cut the run short or the report pools projects, as the tested mutants are then not a uniform sample. |
 | `scored` | integer | yes | The score's denominator: `killed + timed_out + survived`. `0` means `mutation_score` is a placeholder, not a perfect score. |
 | `skipped` | integer | yes | Mutants with status `skipped`. |
 | `skipped_by_filter` | object of integer | no | `skipped` split by the filter that dropped each mutant (`ty`, `coverage`, `operator`, ...). Absent when nothing was skipped. |

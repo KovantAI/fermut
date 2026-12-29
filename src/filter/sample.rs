@@ -14,6 +14,9 @@ use sha2::{Digest, Sha256};
 use super::Filter;
 use crate::mutator::Mutant;
 
+/// `filter` label of a mutant `--sample` did not draw.
+pub const SAMPLE_FILTER: &str = "sample";
+
 pub struct SampleFilter {
     ratio: f64,
     seed: u64,
@@ -33,7 +36,7 @@ impl SampleFilter {
 
 impl Filter for SampleFilter {
     fn name(&self) -> &'static str {
-        "sample"
+        SAMPLE_FILTER
     }
 
     fn admits(&self, mutant: &Mutant) -> Result<bool> {

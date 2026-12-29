@@ -215,7 +215,7 @@ fn print_list(report: &Report, filter: &ListFilter, out: &mut impl Write) -> Res
         c.skipped,
         c.equivalent,
         c.errored,
-        c.score_label()
+        report.score_label()
     )?;
     Ok(())
 }

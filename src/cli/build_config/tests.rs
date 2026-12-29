@@ -1018,7 +1018,7 @@ fn content_stale_auto_coverage_is_refreshed_and_kept() {
     );
     let mut out = None;
     let log = logged(|| out = Some(call(root.clone(), None).unwrap()));
-    assert!(log.contains("refreshing it incrementally"), "{log}");
+    assert!(log.contains("changed); refreshing it"), "{log}");
     assert!(!log.contains("ignoring auto-discovered coverage"), "{log}");
     let cfg = out.unwrap();
     assert_eq!(cfg.coverage.path, Some(root.join(".coverage")));
@@ -1065,7 +1065,7 @@ fn config_default_coverage_db_is_refreshed_like_auto() {
     std::fs::write(root.join("fermut.toml"), "coverage = \".coverage\"\n").unwrap();
     let mut out = None;
     let log = logged(|| out = Some(call(root.clone(), None).unwrap()));
-    assert!(log.contains("refreshing it incrementally"), "{log}");
+    assert!(log.contains("changed); refreshing it"), "{log}");
     let cfg = out.unwrap();
     assert_eq!(cfg.coverage.path, Some(root.join(".coverage")));
     assert!(cfg.coverage.note.is_none());

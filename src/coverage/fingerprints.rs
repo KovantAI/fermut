@@ -59,6 +59,10 @@ pub(crate) struct Fingerprints {
     /// the re-run tests match the rest of the DB.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) subprocess: bool,
+    /// The config's `pytest_args` when the DB was measured; a change rebuilds
+    /// it. `None` from older fermut.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) config_args: Option<Vec<String>>,
 }
 
 /// Sidecar path: the DB path with `.fermut-fingerprints.json` appended, so a
@@ -199,6 +203,7 @@ pub(crate) fn current_fingerprints(
         sources,
         source: Some(source_key(source, base_dir)),
         subprocess: false,
+        config_args: None,
     }
 }
 
@@ -459,6 +464,7 @@ mod tests {
             sources: BTreeMap::from([("src/s.py".to_string(), "h2".to_string())]),
             source: Some("src".to_string()),
             subprocess: true,
+            config_args: Some(vec!["-q".to_string()]),
         };
         save_fingerprints(&db, &fp).unwrap();
         assert!(fingerprints_path(&db).exists());
@@ -466,6 +472,7 @@ mod tests {
         assert_eq!(loaded.tests, fp.tests);
         assert_eq!(loaded.sources, fp.sources);
         assert!(loaded.subprocess);
+        assert_eq!(loaded.config_args, fp.config_args);
     }
 
     #[test]

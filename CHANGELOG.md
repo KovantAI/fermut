@@ -52,6 +52,12 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
   can't read that and start their history over.
 
 ### Fixed
+- `fermut coverage`, and the refresh inside `fermut run`, apply the config's
+  `pytest_args`. They ignored the key, so tests left out with `--ignore` or
+  `--deselect` still ran while measuring. `--no-cov` is dropped there, and
+  changing `pytest_args` rebuilds the database.
+- A coverage refresh no longer re-runs an edited test file that `--ignore`
+  leaves out. Its tests were recorded and then selected for mutants.
 - `fermut migrate mutmut` reads `do_not_mutate`, `do_not_mutate_patterns` and
   `pytest_add_cli_args` from `setup.cfg`, where a list is one item per line.
   They went to manual review. Quotes in a migrated value are escaped.

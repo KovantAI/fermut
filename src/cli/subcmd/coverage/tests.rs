@@ -110,7 +110,10 @@ fn dead_id_file_reruns_with_unchanged_fingerprints() {
         &db,
         base,
         &[base.join("tests")],
-        &["tests/test_a.py".to_owned()],
+        &Collected {
+            dead: vec!["tests/test_a.py".to_owned()],
+            live: None,
+        },
     )
     .unwrap()
     .expect("a dead id is a change");
@@ -138,13 +141,60 @@ fn a_changed_helper_reruns_every_tests_path_files_included() {
     let prior = now();
     assert_eq!(prior.tests.len(), 3, "{:?}", prior.tests);
     std::fs::write(base.join("tests/helper.py"), "changed = 1\n").unwrap();
-    let mut plan = plan_incremental(&now(), &prior, &db, base, &trees, &[])
+    let mut plan = plan_incremental(&now(), &prior, &db, base, &trees, &Collected::default())
         .unwrap()
         .expect("the helper changed");
     plan.rerun.sort();
     let mut expected = trees.to_vec();
     expected.sort();
     assert_eq!(plan.rerun, expected);
+}
+
+#[test]
+fn an_uncollected_path_is_purged_but_not_rerun() {
+    // Named on the command line, a path beats `--ignore`.
+    let tmp = tempfile::tempdir().unwrap();
+    let base = tmp.path();
+    std::fs::create_dir_all(base.join("tests/slow")).unwrap();
+    for f in ["test_a.py", "slow/test_s.py", "slow/conftest.py"] {
+        std::fs::write(base.join("tests").join(f), "def test_x(): pass\n").unwrap();
+    }
+    let db = make_db(base);
+    let trees = [base.join("tests")];
+    let now = || current_fingerprints(&trees, &base.join("src"), base);
+    let prior = now();
+    let collected = Collected {
+        dead: Vec::new(),
+        live: Some(["tests/test_a.py".to_owned()].into()),
+    };
+    let plan = || {
+        plan_incremental(&now(), &prior, &db, base, &trees, &collected)
+            .unwrap()
+            .expect("a test changed")
+    };
+    std::fs::write(base.join("tests/slow/test_s.py"), "def test_y(): pass\n").unwrap();
+    std::fs::write(base.join("tests/test_a.py"), "def test_y(): pass\n").unwrap();
+    let p = plan();
+    assert_eq!(p.rerun, [base.join("tests/test_a.py")]);
+    assert_eq!(p.purge, ["tests/slow/test_s.py", "tests/test_a.py"]);
+    // Likewise the directory a changed conftest stands for.
+    std::fs::write(base.join("tests/slow/conftest.py"), "x = 1\n").unwrap();
+    let p = plan();
+    assert_eq!(p.rerun, [base.join("tests/test_a.py")]);
+    assert!(p.purge.contains(&"tests/slow/test_s.py".to_owned()));
+}
+
+#[test]
+fn config_pytest_args_drop_no_cov_and_unittest() {
+    let tmp = tempfile::tempdir().unwrap();
+    let args = |toml: &str| {
+        std::fs::write(tmp.path().join("fermut.toml"), toml).unwrap();
+        config_pytest_args(&LoadedConfig::load(tmp.path()).unwrap())
+    };
+    let set = "pytest_args = [\"--no-cov\", \"--ignore=tests/slow\"]\n";
+    assert_eq!(args(set), ["--ignore=tests/slow"]);
+    assert!(args(&format!("{set}runner = \"unittest\"\n")).is_empty());
+    assert!(args("").is_empty());
 }
 
 fn core_env(current: Option<&str>) -> Option<String> {
@@ -180,6 +230,7 @@ fn fp(tests: &[&str], sources: &[&str]) -> Fingerprints {
         tests: m(tests),
         sources: m(sources),
         source: None,
+        config_args: None,
         subprocess: false,
     }
 }
@@ -195,7 +246,7 @@ fn unchanged_tree_is_up_to_date() {
         &db,
         tmp.path(),
         &[tmp.path().join("tests")],
-        &[]
+        &Collected::default()
     )
     .unwrap()
     .is_none());
@@ -213,7 +264,7 @@ fn deleted_source_only_is_not_up_to_date() {
         &db,
         tmp.path(),
         &[tmp.path().join("tests")],
-        &[],
+        &Collected::default(),
     )
     .unwrap()
     .expect("a deletion-only change must not short-circuit as up to date");
@@ -238,9 +289,16 @@ fn deleted_source_reruns_its_coverers() {
     let prior = fp(&tests, &["src/foo.py", "src/bar.py"]);
     let current = fp(&tests, &["src/foo.py"]);
 
-    let plan = plan_incremental(&current, &prior, &db, base, &[base.join("tests")], &[])
-        .unwrap()
-        .unwrap();
+    let plan = plan_incremental(
+        &current,
+        &prior,
+        &db,
+        base,
+        &[base.join("tests")],
+        &Collected::default(),
+    )
+    .unwrap()
+    .unwrap();
     let rerun: Vec<String> = plan
         .rerun
         .iter()
@@ -281,9 +339,16 @@ fn reimported_covers_changed_tests_and_rerun_sources_only() {
     current.sources.insert("src/foo.py".into(), "h2".into());
     current.sources.insert("src/orphan.py".into(), "h2".into());
 
-    let plan = plan_incremental(&current, &prior, &db, base, &[base.join("tests")], &[])
-        .unwrap()
-        .unwrap();
+    let plan = plan_incremental(
+        &current,
+        &prior,
+        &db,
+        base,
+        &[base.join("tests")],
+        &Collected::default(),
+    )
+    .unwrap()
+    .unwrap();
     let mut got = plan.reimported.clone();
     got.sort();
     // The new test re-runs (so re-imports); foo.py's coverers re-run; nothing
@@ -318,9 +383,16 @@ fn changed_support_file_reruns_its_scope() {
         for f in changed {
             current.tests.insert(f.to_string(), "h2".into());
         }
-        let plan = plan_incremental(&current, &prior, &db, base, &[base.join("tests")], &[])
-            .unwrap()
-            .unwrap();
+        let plan = plan_incremental(
+            &current,
+            &prior,
+            &db,
+            base,
+            &[base.join("tests")],
+            &Collected::default(),
+        )
+        .unwrap()
+        .unwrap();
         let rel = |p: &PathBuf| {
             rel_to(p, base)
                 .unwrap()

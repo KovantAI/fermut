@@ -1997,3 +1997,60 @@ fn several_tests_paths_all_run_and_all_count_for_coverage() {
         .stderr(contains("integration/test_sub.py").and(contains("test_add.py").not()));
     assert_eq!(survivors(&[]), 0);
 }
+
+#[test]
+#[ignore = "requires pytest + pytest-cov + coverage on PATH; enable once env is set up"]
+fn coverage_applies_the_configured_pytest_args() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let write = |rel: &str, body: &str| {
+        let p = root.join(rel);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, body).unwrap();
+    };
+    let config = |args: &str| {
+        write(
+            "fermut.toml",
+            &format!("source_root = \"src\"\ntests = \"tests\"\nty_filter = false\npytest_args = [{args}]\n"),
+        );
+    };
+    write("pyproject.toml", "[project]\nname = \"x\"\n");
+    write("src/calc.py", "def add(a, b):\n    return a + b\n");
+    let test = "from calc import add\n\n\ndef test_add():\n    assert add(2, 3) == 5\n";
+    write("tests/test_add.py", test);
+    // Running it leaves a trace.
+    let ran = root.join("slow-ran");
+    let slow = format!(
+        "from calc import add\n\n\ndef test_slow():\n    open({:?}, \"w\").close()\n    assert add(1, 1) == 2\n",
+        ran.display().to_string()
+    );
+    write("tests/slow/test_slow.py", &slow);
+    let fermut = |args: &[&str]| {
+        let mut cmd = Command::cargo_bin("fermut").unwrap();
+        cmd.args(args)
+            .current_dir(root)
+            .env("PYTHONPATH", root.join("src"));
+        cmd.assert().success()
+    };
+
+    config("\"--ignore=tests/slow\", \"--no-cov\"");
+    fermut(&["coverage"]);
+    assert!(!ran.exists(), "the full measurement ran an ignored test");
+    // An edit there must not bring it in through the re-run list.
+    write("tests/slow/test_slow.py", &format!("{slow}\n# edited\n"));
+    fermut(&["coverage"]);
+    fermut(&["coverage"]).stderr(contains("up to date"));
+    write("tests/slow/test_slow.py", &slow);
+    fermut(&["run", "--no-fail"]);
+    assert!(!ran.exists(), "a refresh ran an ignored test");
+
+    // `run` notices that the args changed: no test file did.
+    config("\"--no-cov\"");
+    fermut(&["run", "--no-fail"]).stderr(contains("`pytest_args` changed in the config"));
+    assert!(ran.exists());
+    fermut(&["coverage"]).stderr(contains("up to date"));
+    // The flag replaces the config's list.
+    std::fs::remove_file(&ran).unwrap();
+    fermut(&["coverage", "--full", "--pytest-arg=--ignore=tests/slow"]);
+    assert!(!ran.exists());
+}

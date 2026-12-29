@@ -78,6 +78,7 @@ pub(super) fn resolve_coverage(
         tests,
         &project_root,
         cli.python,
+        &crate::cli::subcmd::coverage::config_pytest_args(loaded),
     );
 
     cov.contexts = match &cov.path {
@@ -114,6 +115,7 @@ fn check_coverage_freshness(
     tests: &[PathBuf],
     project_root: &Path,
     python: Option<PathBuf>,
+    config_args: &[String],
 ) -> bool {
     let Some(p) = cov.path.clone() else {
         return false;
@@ -146,11 +148,18 @@ fn check_coverage_freshness(
     // An auto-discovered DB that `fermut coverage` manages refreshes
     // incrementally in seconds; dropping it instead runs every mutant
     // against the whole suite and scores uncovered lines as survivors.
-    if let (true, Some(Some(changed))) = (auto, &content) {
+    let changed = match &content {
+        Some(Some(file)) => Some(file.display().to_string()),
+        Some(None) => crate::coverage::fingerprints::load_fingerprints(&p)
+            .and_then(|f| f.config_args)
+            .filter(|recorded| recorded != config_args)
+            .map(|_| "`pytest_args`".to_string()),
+        None => None,
+    };
+    if let (true, Some(changed)) = (auto, changed) {
         info!(
-            "coverage {} is stale ({} changed); refreshing it incrementally",
-            p.display(),
-            changed.display()
+            "coverage {} is stale ({changed} changed); refreshing it",
+            p.display()
         );
         let refreshed =
             crate::cli::subcmd::coverage::coverage(crate::cli::subcmd::coverage::CoverageArgs {
@@ -160,6 +169,8 @@ fn check_coverage_freshness(
                 full: false,
                 output: Some(p.clone()),
                 python,
+                // The config's apply. This run's own `--pytest-arg` (`-k one`)
+                // must not narrow the DB later runs read.
                 pytest_args: Vec::new(),
                 runner: None,
                 subprocess: false,

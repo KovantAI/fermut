@@ -388,14 +388,14 @@ pytest_args = ["--deselect=tests/test_serving.py"]
 ```
 
 ```sh
-fermut coverage --pytest-arg=--deselect=tests/test_serving.py
+fermut coverage
 fermut run
 ```
 
-`fermut coverage` doesn't read `pytest_args` from the config, so pass it any
-option the suite can't run without.
+Up to version 0.11.0, `fermut coverage` doesn't read `pytest_args` from the
+config: pass `--pytest-arg=--deselect=tests/test_serving.py` there too.
 
-**Results** on one Apple M4 Max (14 cores), 2026-11-12, fermut 0.7.0:
+**Results** on one Apple M4 Max (14 cores), 2026-11-12, fermut v0.7.0:
 
 |                               | mutmut 3.8.1  | fermut                       |
 |-------------------------------|---------------|------------------------------|

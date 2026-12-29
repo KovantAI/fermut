@@ -54,8 +54,8 @@ works too:
 
 - **mutmut 2.x accepts a bare string or comma list.** Examples:
   `paths_to_mutate = "src/"`, `paths_to_mutate = "src/, lib/"`. The
-  migrator takes the first entry and emits a manual-review note for
-  the rest.
+  second becomes `source_root = ["src/", "lib/"]`, as does a 3.x list
+  or a multi-line `setup.cfg` value.
 - **mutmut 3.x uses TOML lists.** `source_paths = ["src/"]`
   and `pytest_add_cli_args = ["-x", "-q"]` are the canonical forms.
   A scalar value here is a config error in mutmut itself; the
@@ -104,7 +104,7 @@ differs:
 | `# pragma: no mutate start` / `end` (3.x) | `# fermut: ignore-start` / `ignore-end` |
 | `# pragma: no mutate block` (3.x) | `# fermut: ignore-block`                   |
 | `do_not_mutate_patterns` (3.x) | `ignore_patterns` (same regexes)              |
-| `do_not_mutate` (3.x)          | `exclude` (globs re-rooted under `source_root`) |
+| `do_not_mutate` (3.x)          | `exclude` (globs re-rooted under a single `source_root`) |
 | (no operator scope)            | `# fermut: ignore[arith-op-swap]` (op-scoped) |
 
 fermut's marker is also operator-scopable — `# fermut: ignore[arith-op-swap]`
@@ -154,14 +154,14 @@ Common-key mapping:
 | mutmut key                          | fermut equivalent                                                |
 |-------------------------------------|------------------------------------------------------------------|
 | `paths_to_mutate` (2.x, earlier 3.x) | `source_root` (or positional path on `fermut run`)              |
-| `source_paths` (current)            | `source_root`                                                    |
+| `source_paths` (current)            | `source_root` (a string, or a list for several)                  |
 | `tests_dir` (2.x, earlier 3.x)      | `tests`                                                          |
 | `pytest_add_cli_args_test_selection` (current)| `tests` (first path; extras surface as a note)           |
 | `runner` (2.x)                      | `runner` (`"pytest"` / `"unittest"`) + `pytest_args`             |
 | `pytest_add_cli_args` (3.x)         | `pytest_args`                                                    |
 | `backup` (2.x)                      | n/a — fermut uses per-worker mirrors (see `isolation`)           |
 | `dict_synonyms` (2.x)               | n/a — see *What doesn't translate*                                |
-| `do_not_mutate` (3.x)               | `exclude` (patterns re-rooted under `source_root`)               |
+| `do_not_mutate` (3.x)               | `exclude` (patterns re-rooted under a single `source_root`)               |
 | `do_not_mutate_patterns` (3.x)      | `ignore_patterns`                                                |
 | `only_mutate` (3.x)                 | n/a — narrow `source_root` or list the rest in `exclude`         |
 | `also_copy`                         | n/a — worker mirror copies the source tree by default            |

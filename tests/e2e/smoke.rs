@@ -1907,3 +1907,30 @@ fn cache_stats_why_and_prune_predict_the_next_run() {
         "{stats}"
     );
 }
+
+#[test]
+fn list_mutates_every_configured_source_root() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    for d in ["src", "lib", "tools"] {
+        std::fs::create_dir(root.join(d)).unwrap();
+        std::fs::write(
+            root.join(d).join(format!("{d}_mod.py")),
+            "def f(x):\n    return x + 1\n",
+        )
+        .unwrap();
+    }
+    std::fs::write(
+        root.join("fermut.toml"),
+        "source_root = [\"src\", \"lib\"]\n",
+    )
+    .unwrap();
+    Command::cargo_bin("fermut")
+        .unwrap()
+        .args(["list", "--no-ty-filter"])
+        .current_dir(root)
+        .assert()
+        .success()
+        .stdout(contains("src_mod.py").and(contains("lib_mod.py")))
+        .stdout(contains("tools_mod.py").not());
+}

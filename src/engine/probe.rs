@@ -21,7 +21,7 @@ use crate::config::{CacheScope, Config, Selection};
 use crate::cov_identity::CovIdentity;
 use crate::filter::{self, select::TIME_BUDGET_FILTER};
 use crate::history::compute_scope_prefix;
-use crate::mutator::{self, Mutant};
+use crate::mutator::Mutant;
 use crate::report::{Counts, MutantOutcome, Report};
 use crate::test_tree::TestTree;
 
@@ -104,12 +104,12 @@ impl CacheProbe {
 /// Probe the cache at `cfg.sidecars.cache_path` against the mutants `cfg` generates.
 /// With `select`, only those mutants are probed (each selector must match).
 pub fn probe(cfg: &Config, select: Option<&Selection>) -> Result<CacheProbe> {
-    let all: Vec<Arc<Mutant>> =
-        mutator::collect_from_tree(&cfg.source_root, &cfg.exclude, &cfg.ignore_patterns)
-            .with_context(|| format!("collecting mutations under {}", cfg.source_root.display()))?
-            .into_iter()
-            .map(Arc::new)
-            .collect();
+    let all: Vec<Arc<Mutant>> = cfg
+        .collect_mutants()
+        .with_context(|| format!("collecting mutations under {}", cfg.source_root.display()))?
+        .into_iter()
+        .map(Arc::new)
+        .collect();
     let root = crate::util::root::resolve_root(&cfg.source_root);
     let cache = Cache::load_inspect(&cfg.sidecars.cache_path);
     let orphans = orphans(&cache, &all, &root);
@@ -356,6 +356,7 @@ fn list(tests: &[String]) -> String {
 mod tests {
     use super::*;
     use crate::config::SidecarConfig;
+    use crate::mutator;
 
     #[test]
     fn orphans_are_dead_keys_in_mutated_or_deleted_files_only() {

@@ -59,8 +59,8 @@ both built from the same crate root. The module structure:
 1. **`engine::run(cfg)`** is the entry point. Everything below is what
    it orchestrates.
 
-2. **Parse + collect.** `mutator::collect_from_tree(source_root, exclude)` walks
-   `.py` files under the source root, parses each with
+2. **Parse + collect.** `Config::collect_mutants` walks the
+   `.py` files under each source root, parses each with
    `ruff_python_parser`, runs the visitor over each AST, and emits a
    `Vec<Mutant>`. One `Mutant` = one specific operator application at
    one source location, carrying the byte range to replace + the

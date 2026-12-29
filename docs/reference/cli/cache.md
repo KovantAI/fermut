@@ -7,10 +7,10 @@ run flags (`--tests`, `--timeout`, `--coverage`, `--python`, ...) as the
 changed". See [Caching](../../concepts/caching.md) for what the key holds.
 
 ```sh
-fermut cache stats [PATH] [RUN FLAGS] [--format human|json]
-fermut cache report [PATH] [RUN FLAGS] [--json <PATH>] [--fail-under <SCORE>] [--max-pending <PCT>]
-fermut cache why <SELECTOR> [PATH] [RUN FLAGS] [--format human|json]
-fermut cache prune [PATH] [RUN FLAGS] [--stale-days <DAYS>] [--dry-run]
+fermut cache stats [PATH]... [RUN FLAGS] [--format human|json]
+fermut cache report [PATH]... [RUN FLAGS] [--json <PATH>] [--fail-under <SCORE>] [--max-pending <PCT>]
+fermut cache why <SELECTOR> [PATH]... [RUN FLAGS] [--format human|json]
+fermut cache prune [PATH]... [RUN FLAGS] [--stale-days <DAYS>] [--dry-run]
 fermut cache merge -o <OUTPUT> <INPUT>...
 ```
 

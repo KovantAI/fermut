@@ -148,14 +148,14 @@ where
     pump(rebuild, &mut changes, on_report, stale)
 }
 
-/// The source root plus the tests dir, unless the source root holds it.
+/// The source roots plus the tests dir, unless one of them holds it.
 fn watch_roots(cfg: &Config) -> Vec<PathBuf> {
     let tests = cfg
         .tests
         .clone()
         .unwrap_or_else(|| crate::util::root::default_tests_dir(&cfg.source_root));
-    let mut roots = vec![cfg.source_root.clone()];
-    if tests.is_dir() && !tests.starts_with(&cfg.source_root) {
+    let mut roots = cfg.roots().to_vec();
+    if tests.is_dir() && !roots.iter().any(|r| tests.starts_with(r)) {
         roots.push(tests);
     }
     roots
@@ -365,7 +365,7 @@ mod tests {
 
     fn config(root: &Path, python: Option<PathBuf>, no_history: bool) -> Config {
         crate::cli::build_config::build_config(
-            root.to_path_buf(),
+            [root.to_path_buf()],
             crate::cli::RunConfigArgs {
                 tests: Some(root.join("tests")),
                 jobs: Some(1),
@@ -581,7 +581,7 @@ mod tests {
         )
         .unwrap();
         let cfg =
-            crate::cli::build_config::build_config(root.join("src"), Default::default()).unwrap();
+            crate::cli::build_config::build_config([root.join("src")], Default::default()).unwrap();
         let seen = std::cell::Cell::new(0usize);
         // Bound and dropped: a `channel().1` temporary would keep the sender
         // alive for the whole statement, and `pump` would wait forever.

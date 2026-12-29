@@ -27,11 +27,33 @@ where
     crate::config::OperatorProfile::deserialize(name.into_deserializer()).map(Some)
 }
 
+/// `source_root`: one path or a list of them.
+fn one_or_more_paths<'de, D>(d: D) -> Result<Vec<PathBuf>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    #[derive(Deserialize)]
+    #[serde(untagged, expecting = "expected a path or a list of paths")]
+    enum Paths {
+        One(PathBuf),
+        Many(Vec<PathBuf>),
+    }
+    match Paths::deserialize(d)? {
+        Paths::One(p) => Ok(vec![p]),
+        Paths::Many(v) if v.is_empty() => Err(serde::de::Error::custom(
+            "the list is empty; name a path or drop the key",
+        )),
+        Paths::Many(v) => Ok(v),
+    }
+}
+
 /// Mirror of the TOML schema. Every field optional so partial files work.
 #[derive(Debug, Default, Deserialize, Clone)]
 #[serde(default, deny_unknown_fields)]
 pub struct FileConfig {
-    pub source_root: Option<PathBuf>,
+    /// Empty: unset.
+    #[serde(deserialize_with = "one_or_more_paths")]
+    pub source_root: Vec<PathBuf>,
     pub tests: Option<PathBuf>,
     pub jobs: Option<usize>,
     pub timeout: Option<u64>,
@@ -163,7 +185,6 @@ pub(super) struct PyprojectTool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::Path;
 
     #[test]
     fn parses_fermut_toml() {
@@ -181,7 +202,16 @@ mod tests {
             isolation = "hardlink"
         "#;
         let cfg: FileConfig = toml::from_str(toml_src).unwrap();
-        assert_eq!(cfg.source_root.as_deref(), Some(Path::new("src")));
+        assert_eq!(cfg.source_root, [PathBuf::from("src")]);
+        let roots = |v: &str| toml::from_str::<FileConfig>(&format!("source_root = {v}"));
+        assert_eq!(
+            roots("[\"src\", \"lib\"]").unwrap().source_root,
+            [PathBuf::from("src"), PathBuf::from("lib")]
+        );
+        for (bad, says) in [("[]", "list is empty"), ("3", "a path or a list of paths")] {
+            let err = roots(bad).unwrap_err().to_string();
+            assert!(err.contains(says), "{err}");
+        }
         assert_eq!(cfg.jobs, Some(4));
         assert_eq!(cfg.timeout, Some(60));
         assert_eq!(cfg.ty_filter, Some(false));

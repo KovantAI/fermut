@@ -386,6 +386,7 @@ mod tests {
     use crate::config::{MemoryCap, RunnerKind};
     use crate::engine::tests::{arith_mutant, base_test_config, ScopeFixture};
     use crate::engine::*;
+    use crate::mutator;
     use ruff_text_size::{TextRange, TextSize};
     use std::collections::HashSet;
 
@@ -766,6 +767,9 @@ mod tests {
     const NEITHER: &[Change] = &[
         // Which target, not how it's scored; the tests dir stays the same.
         ("source_root", |c| c.source_root = c.source_root.join("pkg")),
+        ("source_roots", |c| {
+            c.source_roots = vec![c.source_root.join("pkg")]
+        }),
         ("jobs", |c| c.jobs = Some(3)),
         ("schemata", |c| c.exec.schemata = !c.exec.schemata),
         ("isolation", |c| {
@@ -819,7 +823,7 @@ mod tests {
             std::fs::create_dir_all(root.join(dir)).unwrap();
         }
         let args = <Run as clap::Parser>::parse_from(["fermut", "--python", "/pin/python"]).args;
-        crate::cli::build_config::build_config(root.to_path_buf(), args).unwrap()
+        crate::cli::build_config::build_config([root.to_path_buf()], args).unwrap()
     }
 
     #[test]

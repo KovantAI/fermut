@@ -82,7 +82,7 @@ pub(crate) struct Refreshed {
 
 pub(crate) fn coverage(opts: CoverageArgs) -> Result<Refreshed> {
     let loaded = LoadedConfig::load(&opts.path)?;
-    let mut s = session(&opts, &loaded);
+    let mut s = session(&opts, &loaded)?;
     eprintln!("Measuring coverage with {}.", s.exe);
 
     let mut current = current_fingerprints(&s.tests, &s.source, &s.base_dir);
@@ -139,21 +139,18 @@ pub(crate) fn coverage(opts: CoverageArgs) -> Result<Refreshed> {
 }
 
 /// Resolve what to measure, where and with what, from the flags and config.
-fn session(opts: &CoverageArgs, loaded: &LoadedConfig) -> Session {
+fn session(opts: &CoverageArgs, loaded: &LoadedConfig) -> Result<Session> {
     // CLI paths are relative to the user's cwd; pytest runs elsewhere.
     let absolute = |p: PathBuf| std::path::absolute(&p).unwrap_or(p);
-    let source = opts
-        .source
-        .clone()
-        .map(absolute)
-        .or_else(|| {
-            loaded
-                .file
-                .source_root
-                .clone()
-                .map(|p| loaded.resolve_path(p))
-        })
-        .unwrap_or_else(|| loaded.base_dir.clone());
+    let configured = loaded.source_roots();
+    let source = match opts.source.clone() {
+        Some(p) => absolute(p),
+        None if configured.is_empty() => loaded.base_dir.clone(),
+        // ponytail: several roots measure their whole common directory, the
+        // tree `run` refreshes. One `--cov` per root would need a sidecar that
+        // records several sources; add it if measuring the rest costs too much.
+        None => crate::util::root::resolve_source_roots(configured)?.0,
+    };
     // Run pytest where `fermut run` does, the project root above the source,
     // so recorded node ids, the default DB location and the sidecar keys are
     // the ones `run` looks for. The config's directory can be an ancestor (a
@@ -198,7 +195,7 @@ fn session(opts: &CoverageArgs, loaded: &LoadedConfig) -> Session {
     let rstest_found = loaded.file.runner == Some(crate::config::RunnerKind::Rstest)
         || (auto && rstest_beside(python.as_deref()) && !pre9_pytest(python.as_deref()));
     let exe = coverage_exe(chosen, rstest_found);
-    Session {
+    Ok(Session {
         base_dir,
         source,
         tests,
@@ -207,7 +204,7 @@ fn session(opts: &CoverageArgs, loaded: &LoadedConfig) -> Session {
         exe,
         extra: opts.pytest_args.clone(),
         subprocess: opts.subprocess,
-    }
+    })
 }
 
 /// Measure the whole suite into a new database. Returns whether it passed.

@@ -26,6 +26,7 @@ mod chain_order_tests {
     fn empty_config() -> Config {
         Config {
             source_root: PathBuf::from("."),
+            source_roots: Vec::new(),
             tests: None,
             jobs: None,
             exec: ExecConfig {

@@ -3,6 +3,8 @@
 
 use std::path::{Path, PathBuf};
 
+use anyhow::{Context, Result};
+
 /// Resolve the directory whose `.fermut/` holds this project's history log.
 ///
 /// `fermut run <path>` and `fermut trend` are usually handed different
@@ -45,6 +47,47 @@ fn find_ancestor(start: &Path, pred: impl Fn(&Path) -> bool) -> Option<PathBuf> 
         }
         p = p.parent()?;
     }
+}
+
+/// The nearest directory (or the path itself, for one) holding all `paths`;
+/// `None` for no paths, or none in common (two Windows drives).
+pub(crate) fn common_ancestor(paths: &[PathBuf]) -> Option<PathBuf> {
+    let (first, rest) = paths.split_first()?;
+    let holds_all = |a: &&Path| rest.iter().all(|p| p.starts_with(a));
+    first.ancestors().find(holds_all).map(Path::to_path_buf)
+}
+
+/// Split the source roots a user gave into `Config`'s `source_root` and
+/// `source_roots`. Roots inside another one are dropped, so no file is mutated
+/// twice. One root is passed through as given.
+///
+/// # Errors
+/// With several roots, when one doesn't exist: it would silently add no
+/// mutants to a run that otherwise looks complete.
+pub(crate) fn resolve_source_roots(paths: Vec<PathBuf>) -> Result<(PathBuf, Vec<PathBuf>)> {
+    if let [one] = paths.as_slice() {
+        return Ok((super::absolutize(one), Vec::new()));
+    }
+    // Canonical: `common_ancestor` compares spellings.
+    let mut canonical = paths
+        .iter()
+        .map(|p| {
+            p.canonicalize()
+                .with_context(|| format!("source root {}", p.display()))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    canonical.sort(); // a parent sorts before what it holds
+    let mut roots: Vec<PathBuf> = Vec::new();
+    for p in canonical {
+        if !roots.iter().any(|r| p.starts_with(r)) {
+            roots.push(p);
+        }
+    }
+    let common = common_ancestor(&roots).context("the source roots share no directory")?;
+    if roots.len() == 1 {
+        roots.clear();
+    }
+    Ok((common, roots))
 }
 
 /// Tests dir when none is configured: `tests/` next to the mutation target
@@ -127,6 +170,32 @@ mod tests {
         let file = root.join("mod.py");
         std::fs::write(&file, "x = 1\n").unwrap();
         assert_eq!(resolve_root(&file), root);
+    }
+
+    #[test]
+    fn source_roots_split_into_their_common_dir_and_the_distinct_trees() {
+        let tmp = tempdir().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        for d in ["src/pkg", "src2", "lib"] {
+            std::fs::create_dir_all(root.join(d)).unwrap();
+        }
+        let split =
+            |dirs: &[&str]| resolve_source_roots(dirs.iter().map(|d| root.join(d)).collect());
+        let ok = |dirs: &[&str]| split(dirs).unwrap();
+        // `src2` is not inside `src`; `src/pkg` is.
+        assert_eq!(
+            ok(&["src/pkg", "src2", "src", "lib"]),
+            (
+                root.clone(),
+                vec![root.join("lib"), root.join("src"), root.join("src2")]
+            )
+        );
+        assert_eq!(ok(&["src", "src/pkg"]), (root.join("src"), vec![]));
+        assert_eq!(ok(&["src", "src"]), (root.join("src"), vec![]));
+        // One root may be missing, as before; one of several may not.
+        assert_eq!(ok(&["nope"]), (root.join("nope"), vec![]));
+        let err = format!("{:#}", split(&["src", "nope"]).unwrap_err());
+        assert!(err.contains("nope"), "{err}");
     }
 
     #[test]

@@ -149,7 +149,7 @@ ledger excludes. Files not yet committed or staged are not checked.
 ## `--exclude`
 
 Prune files from mutation collection entirely. Patterns are globs
-matched against paths relative to `source_root` (not project root).
+matched against paths relative to a source root or to the project root.
 Excluded files never reach the filter chain, so this is cheaper
 than skipping mutants downstream.
 

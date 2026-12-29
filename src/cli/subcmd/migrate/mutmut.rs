@@ -9,7 +9,7 @@ use anyhow::{anyhow, Context, Result};
 
 use super::{
     apply_runner_command, as_bool, normalize_excludes_against_source_root, parse_ini_section,
-    parse_string_list, take_single_path, toml_table_to_strings, unquote, Translation,
+    parse_string_list, path_list, take_single_path, toml_table_to_strings, unquote, Translation,
 };
 
 pub(super) fn translate_mutmut(
@@ -185,15 +185,10 @@ pub(super) fn translate_mutmut_key(key: &str, raw: &str, out: &mut Translation) 
     let norm = key.replace('-', "_");
     match norm.as_str() {
         "paths_to_mutate" | "source_paths" => {
-            // Accept "src/", "src/, lib/", or a TOML list rendered as `["src/"]`.
-            // Pick the first non-empty path; the rest are surfaced as a note.
-            if let Some(p) = take_single_path(
-                raw,
-                key,
-                "fermut takes one source root — run fermut once per extra root (`fermut run <root> --json <root>.json`) if you need them mutated too; give each run its own `--json` report so the per-root results stay separate.",
-                out,
-            ) {
-                out.config.source_root = Some(p);
+            // An unusable value leaves the other spelling of the key in place.
+            let roots = path_list(raw);
+            if !roots.is_empty() {
+                out.config.source_root = roots;
             }
         }
         "tests_dir" => {

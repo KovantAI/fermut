@@ -1014,11 +1014,15 @@ mod tests {
         // `run .` is the cwd, not "use source_root": CI passing `.` got the
         // config's `src` root and every `src/...` exclude glob missed.
         let path = |argv: &[&str]| match Cli::try_parse_from(argv).unwrap().cmd {
-            Cmd::Run(a) => a.path,
+            Cmd::Run(a) => a.paths,
             _ => unreachable!(),
         };
-        assert_eq!(path(&["fermut", "run"]), None);
-        assert_eq!(path(&["fermut", "run", "."]), Some(PathBuf::from(".")));
+        assert!(path(&["fermut", "run"]).is_empty());
+        assert_eq!(path(&["fermut", "run", "."]), [PathBuf::from(".")]);
+        assert_eq!(
+            path(&["fermut", "run", "src", "--jobs", "2", "lib"]),
+            [PathBuf::from("src"), PathBuf::from("lib")]
+        );
     }
 
     #[test]

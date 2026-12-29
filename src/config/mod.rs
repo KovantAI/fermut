@@ -23,7 +23,13 @@ pub use loader::{ConfigSource, LoadedConfig};
 /// merging `FileConfig` (TOML) with command-line arguments.
 #[derive(Debug, Clone)]
 pub struct Config {
+    /// What is mutated or, with several roots, the nearest directory holding
+    /// them all (see `source_roots`): it anchors the project root, coverage,
+    /// git and the relative paths.
     pub source_root: PathBuf,
+    /// The trees to mutate below `source_root` when several were given. Empty:
+    /// all of `source_root`. Read it through [`Config::roots`].
+    pub source_roots: Vec<PathBuf>,
     pub tests: Option<PathBuf>,
     pub jobs: Option<usize>,
     /// How mutants execute: runner, interpreter, isolation, timeouts, memory;
@@ -485,6 +491,25 @@ impl PathOverrides {
 }
 
 impl Config {
+    /// The trees to mutate.
+    pub fn roots(&self) -> &[PathBuf] {
+        if self.source_roots.is_empty() {
+            std::slice::from_ref(&self.source_root)
+        } else {
+            &self.source_roots
+        }
+    }
+
+    /// Every mutation candidate under [`Config::roots`].
+    pub fn collect_mutants(&self) -> anyhow::Result<Vec<crate::mutator::Mutant>> {
+        crate::mutator::collect_from_roots(
+            self.roots(),
+            &self.source_root,
+            &self.exclude,
+            &self.ignore_patterns,
+        )
+    }
+
     pub fn tests_path(&self) -> PathBuf {
         self.tests
             .clone()

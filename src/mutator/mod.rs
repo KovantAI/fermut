@@ -22,7 +22,9 @@ use std::path::{Path, PathBuf};
 use ruff_text_size::TextRange;
 use serde::{Deserialize, Serialize};
 
-pub use loader::collect_from_tree;
+pub use loader::collect_from_roots;
+#[cfg(test)]
+pub(crate) use loader::collect_from_tree;
 pub use operators::Operator;
 
 /// A single source-level mutation: replace `range` in `file` with `replacement`.

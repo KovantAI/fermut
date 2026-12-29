@@ -40,7 +40,7 @@ use serde::Deserialize;
 use crate::cli::build_config::build_config;
 use crate::cli::RunConfigArgs;
 use crate::config::RunnerKind;
-use crate::mutator::{self, Mutant};
+use crate::mutator::Mutant;
 use crate::runner::exit::{
     classify_exit, is_collection_failure, is_project_config_error, ExitVerdict, TestTool,
 };
@@ -51,9 +51,10 @@ use crate::util::process_group::kill_group;
 /// `fermut hom` arguments.
 #[derive(clap::Args, Debug)]
 pub(crate) struct HomArgs {
-    /// Python source root (same target used for the Phase-0 run).
+    /// Python source roots (same targets used for the Phase-0 run).
     /// Omitted: the config's `source_root`, else the current directory.
-    pub(crate) path: Option<PathBuf>,
+    #[arg(value_name = "PATH")]
+    pub(crate) paths: Vec<PathBuf>,
 
     #[command(flatten)]
     pub(crate) cfg_args: RunConfigArgs,
@@ -120,7 +121,7 @@ struct HomResult {
 )]
 pub(crate) fn run(args: HomArgs) -> Result<()> {
     let HomArgs {
-        path,
+        paths,
         cfg_args,
         kill_sets,
         out,
@@ -128,7 +129,7 @@ pub(crate) fn run(args: HomArgs) -> Result<()> {
         cross_function,
     } = args;
     tracing::warn!("`fermut hom` is experimental: its flags and output format may change");
-    let cfg = build_config(path, cfg_args)?;
+    let cfg = build_config(paths, cfg_args)?;
 
     let coverage = cfg.coverage.contexts.clone().ok_or_else(|| {
         anyhow::anyhow!(
@@ -150,9 +151,9 @@ pub(crate) fn run(args: HomArgs) -> Result<()> {
 
     // 2. Regenerate the FOM catalogue and join by id — the catalogue carries the
     //    ranges/replacements the JSONL omits.
-    let catalogue =
-        mutator::collect_from_tree(&cfg.source_root, &cfg.exclude, &cfg.ignore_patterns)
-            .context("regenerating FOM catalogue")?;
+    let catalogue = cfg
+        .collect_mutants()
+        .context("regenerating FOM catalogue")?;
     // Cache each file's function spans once so the same-function gate is a cheap
     // lookup per mutant rather than a re-parse.
     let mut spans_by_file: HashMap<PathBuf, Vec<TextRange>> = HashMap::new();

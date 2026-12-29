@@ -104,7 +104,7 @@ fn mutmut_keys_translate_to_fermut_config() {
     translate_mutmut_key("tests_dir", "\"tests\"", &mut tx);
     translate_mutmut_key("runner", "\"python -m pytest -x -q\"", &mut tx);
     translate_mutmut_key("use_coverage", "true", &mut tx);
-    assert_eq!(tx.config.source_root, Some(PathBuf::from("src/")));
+    assert_eq!(tx.config.source_root, vec![PathBuf::from("src/")]);
     assert_eq!(tx.config.tests, Some(PathBuf::from("tests")));
     assert_eq!(tx.config.runner, Some("pytest"));
     assert_eq!(tx.config.pytest_args, vec!["-x", "-q"]);
@@ -127,7 +127,7 @@ fn mutmut_3_keys_translate_to_fermut_config() {
         &mut tx,
     );
     translate_mutmut_key("mutate_only_covered_lines", "true", &mut tx);
-    assert_eq!(tx.config.source_root, Some(PathBuf::from("src/")));
+    assert_eq!(tx.config.source_root, vec![PathBuf::from("src/")]);
     assert_eq!(tx.config.tests, Some(PathBuf::from("tests/")));
     assert_eq!(tx.config.pytest_args, vec!["-x", "-q", "-m", "not slow"]);
     assert_eq!(tx.config.coverage, Some(PathBuf::from(".coverage")));
@@ -264,7 +264,7 @@ fn mutmut_mixed_1x_and_3x_block_merges_additively() {
     translate_mutmut_key("runner", "\"python -m pytest -x\"", &mut tx);
     translate_mutmut_key("source_paths", "[\"lib/\"]", &mut tx);
     // 3.x source_paths wins (later in sort order).
-    assert_eq!(tx.config.source_root, Some(PathBuf::from("lib/")));
+    assert_eq!(tx.config.source_root, vec![PathBuf::from("lib/")]);
     // Runner picked, and both arg sources contributed.
     assert_eq!(tx.config.runner, Some("pytest"));
     assert_eq!(tx.config.pytest_args, vec!["-q", "-x"]);
@@ -340,12 +340,62 @@ fn mutmut_ci_scan_reports_translations_without_rewriting() {
 }
 
 #[test]
-fn mutmut_multi_path_emits_note() {
+fn mutmut_several_source_paths_become_a_list() {
     let mut tx = Translation::default();
-    translate_mutmut_key("paths_to_mutate", "\"src/, lib/\"", &mut tx);
-    // First path wins.
-    assert_eq!(tx.config.source_root, Some(PathBuf::from("src/")));
-    assert!(tx.notes.iter().any(|n| n.contains("multiple")));
+    translate_mutmut_key("source_paths", "[\"src/\", \"lib/\"]", &mut tx);
+    translate_mutmut_key(
+        "do_not_mutate",
+        "[\"lib/gen/*\", \"src\", \"docs/*\"]",
+        &mut tx,
+    );
+    normalize_excludes_against_source_root(&mut tx);
+    let body = render_fermut_body(&tx.config);
+    assert!(
+        body.contains("source_root = [\"src/\", \"lib/\"]\n"),
+        "{body}"
+    );
+    // Not cut to `gen/*`, which would match under `src/` too.
+    assert_eq!(tx.config.exclude, ["lib/gen/*", "src", "docs/*"]);
+    assert_eq!(tx.notes.len(), 2, "{:?}", tx.notes);
+    assert!(tx.notes[0].contains("`src` equals source_root"));
+    assert!(tx.notes[1].contains("`docs/*` does not sit under"));
+    // The tests path still takes one.
+    let key = "pytest_add_cli_args_test_selection";
+    translate_mutmut_key(key, "[\"t1\", \"t2\"]", &mut tx);
+    assert_eq!(tx.config.tests, Some(PathBuf::from("t1")));
+    assert!(tx.notes[2].contains("multiple entries"));
+}
+
+#[test]
+fn migrate_rewrites_pragmas_under_every_source_path() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(
+        root.join("setup.cfg"),
+        "[mutmut]\nsource_paths =\n    src/\n    lib/\n",
+    )
+    .unwrap();
+    for d in ["src", "lib", "tools"] {
+        fs::create_dir(root.join(d)).unwrap();
+        fs::write(root.join(d).join("m.py"), "x = 1  # pragma: no mutate\n").unwrap();
+    }
+    migrate(MigrateOpts {
+        source: MigrateSource::Mutmut,
+        path: root.to_path_buf(),
+        config: None,
+        pyproject: false,
+        dry_run: false,
+        force: false,
+        no_pragma_rewrite: false,
+    })
+    .unwrap();
+    let rewritten = |d: &str| {
+        !fs::read_to_string(root.join(d).join("m.py"))
+            .unwrap()
+            .contains("pragma")
+    };
+    assert!(rewritten("src") && rewritten("lib"));
+    assert!(!rewritten("tools"));
 }
 
 #[test]
@@ -369,7 +419,7 @@ method = "copy"
     for (k, v) in cr {
         translate_cosmic_ray_key(k, v, &mut tx);
     }
-    assert_eq!(tx.config.source_root, Some(PathBuf::from("src/")));
+    assert_eq!(tx.config.source_root, vec![PathBuf::from("src/")]);
     assert_eq!(tx.config.timeout, Some(60));
     assert_eq!(tx.config.runner, Some("pytest"));
     assert_eq!(tx.config.pytest_args, vec!["-x", "-q"]);
@@ -425,7 +475,7 @@ fn cosmic_ray_excluded_modules_accepts_bare_string() {
     // cosmic-ray accepts either an array or a single string for
     // `excluded-modules`. Both shapes round-trip into `exclude`.
     let mut tx = Translation::default();
-    tx.config.source_root = Some(PathBuf::from("src/"));
+    tx.config.source_root = vec![PathBuf::from("src/")];
     let v = toml::Value::String("src/migrations/*".into());
     translate_cosmic_ray_key("excluded-modules", &v, &mut tx);
     normalize_excludes_against_source_root(&mut tx);
@@ -453,7 +503,7 @@ name = "celery4"
 #[test]
 fn render_emits_only_set_keys() {
     let c = FermutConfig {
-        source_root: Some(PathBuf::from("src")),
+        source_root: vec![PathBuf::from("src")],
         tests: Some(PathBuf::from("tests")),
         runner: Some("pytest"),
         pytest_args: vec!["-x".into(), "-q".into()],
@@ -709,11 +759,11 @@ fn normalize_excludes_handles_equal_prefix_and_missing_root() {
     assert_eq!(tx.config.exclude, vec!["src"]); // no source_root: untouched
     assert!(tx.notes.is_empty());
 
-    tx.config.source_root = Some(PathBuf::from("/"));
+    tx.config.source_root = vec![PathBuf::from("/")];
     normalize_excludes_against_source_root(&mut tx);
     assert!(tx.notes.is_empty()); // empty prefix: bail
 
-    tx.config.source_root = Some(PathBuf::from("src/"));
+    tx.config.source_root = vec![PathBuf::from("src/")];
     normalize_excludes_against_source_root(&mut tx);
     assert!(tx.notes.iter().any(|n| n.contains("equals source_root")));
 }
@@ -776,19 +826,23 @@ fn ini_parser_folds_continuation_lines() {
     let tbl = parse_ini_section(text, "mutmut").unwrap();
     assert_eq!(
         tbl.get("paths_to_mutate").map(String::as_str),
-        Some(" src/ lib/")
+        Some("\nsrc/\nlib/")
     );
 }
 
 #[test]
 fn path_helpers_edge_cases() {
-    assert_eq!(first_path("[1, 2]"), None);
-    assert_eq!(first_path("[not toml"), None);
-    assert_eq!(first_path("\"\""), None);
-    assert_eq!(first_path("'src'"), Some(PathBuf::from("src")));
-    assert!(!extra_paths_present("[not toml"));
-    assert!(!extra_paths_present("[\"a\"]"));
-    assert!(extra_paths_present("[\"a\", \"b\"]"));
+    let paths = |raw: &str| {
+        let list = path_list(raw).into_iter();
+        list.map(|p| p.display().to_string()).collect::<Vec<_>>()
+    };
+    for none in ["[1, 2]", "[not toml", "\"\"", "[]"] {
+        assert!(paths(none).is_empty(), "{none}");
+    }
+    assert_eq!(paths("'src'"), ["src"]);
+    for two in ["[\"a\", \"b\"]", "\"a, b\"", "a,\nb", "\na\nb"] {
+        assert_eq!(paths(two), ["a", "b"], "{two}");
+    }
     assert_eq!(parse_string_list("[1]"), None);
     assert_eq!(as_bool("off"), Some(false));
     assert_eq!(as_bool("maybe"), None);
@@ -1040,7 +1094,7 @@ method = "git"
 fn normalize_excludes_edge_cases() {
     // Empty prefix → untouched, no notes.
     let mut tx = Translation::default();
-    tx.config.source_root = Some(PathBuf::from("/"));
+    tx.config.source_root = vec![PathBuf::from("/")];
     tx.config.exclude = vec!["a/*".into()];
     normalize_excludes_against_source_root(&mut tx);
     assert_eq!(tx.config.exclude, vec!["a/*".to_string()]);
@@ -1048,7 +1102,7 @@ fn normalize_excludes_edge_cases() {
 
     // Pattern equal to source_root → warning; prefix-but-not-dir → silent.
     let mut tx = Translation::default();
-    tx.config.source_root = Some(PathBuf::from("src"));
+    tx.config.source_root = vec![PathBuf::from("src")];
     tx.config.exclude = vec!["src".into(), "src2/*".into()];
     normalize_excludes_against_source_root(&mut tx);
     assert_eq!(tx.notes.len(), 1);
@@ -1090,7 +1144,7 @@ fn ini_continuation_lines_fold_into_value() {
     let tbl = parse_ini_section(text, "mutmut").unwrap();
     assert_eq!(
         tbl.get("paths_to_mutate").map(String::as_str),
-        Some(" src/, lib/")
+        Some("\nsrc/,\nlib/")
     );
 }
 

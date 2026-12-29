@@ -53,10 +53,10 @@ fn resolve_smart_order(cli_no: bool, cli_yes: bool, file: Option<bool>) -> bool 
     }
 }
 
-/// Merge the parsed `run` CLI args (`cli_path` positional + the flattened
+/// Merge the parsed `run` CLI args (`PATH` positionals + the flattened
 /// [`RunConfigArgs`]) with the loaded config file into a runtime `Config`.
 ///
-/// `cli_path` is `None` only when no path was given; then the config's
+/// `cli_paths` is empty only when no path was given; then the config's
 /// `source_root` applies. Any explicit path — `.` included — is the mutation
 /// root, so `exclude` globs written relative to the project root match.
 #[expect(
@@ -64,10 +64,10 @@ fn resolve_smart_order(cli_no: bool, cli_yes: bool, file: Option<bool>) -> bool 
     reason = "predates the limit; split it when next changing it"
 )]
 pub(crate) fn build_config(
-    cli_path: impl Into<Option<PathBuf>>,
+    cli_paths: impl IntoIterator<Item = PathBuf>,
     args: RunConfigArgs,
 ) -> Result<Config> {
-    let cli_path: Option<PathBuf> = cli_path.into();
+    let cli_paths: Vec<PathBuf> = cli_paths.into_iter().map(|p| absolutize(&p)).collect();
     let RunConfigArgs {
         tests: cli_tests,
         jobs: cli_jobs,
@@ -118,7 +118,9 @@ pub(crate) fn build_config(
         warn!("`--record-kill-sets` is experimental: its output format may change");
     }
 
-    let loaded = LoadedConfig::load(cli_path.as_deref().unwrap_or(Path::new(".")))?;
+    let loaded = LoadedConfig::load(
+        &crate::util::root::common_ancestor(&cli_paths).unwrap_or_else(|| PathBuf::from(".")),
+    )?;
     let file = &loaded.file;
 
     if loaded.source != ConfigSource::None {
@@ -129,18 +131,32 @@ pub(crate) fn build_config(
         );
     }
 
-    let source_root = cli_path.unwrap_or_else(|| {
-        file.source_root
-            .clone()
-            .map(|p| loaded.resolve_path(p))
-            .unwrap_or_else(|| PathBuf::from("."))
-    });
+    let configured_roots = loaded.source_roots();
+    let given = [
+        cli_paths,
+        configured_roots.clone(),
+        vec![PathBuf::from(".")],
+    ]
+    .into_iter()
+    .find(|paths| !paths.is_empty())
+    .unwrap_or_default();
     // Mirror::build → find_project_root walks parents looking for a
     // project marker (`util::is_project_root`). With a relative `source_root` or `tests`
     // the walk's empty PathBuf can match a sibling marker in cwd and yield
     // an empty project_root, breaking the mirror copy. Absolutize both so
     // the walk always anchors on a real directory.
-    let source_root = absolutize(&source_root);
+    let (source_root, source_roots) = crate::util::root::resolve_source_roots(given)?;
+    // Workers copy the project; without one that would be whatever directory
+    // two unrelated paths happen to share, up to `/`.
+    anyhow::ensure!(
+        source_roots.is_empty()
+            || loaded.source != ConfigSource::None
+            || crate::util::project_root(&source_root).is_some()
+            || std::env::current_dir().is_ok_and(|cwd| source_root.starts_with(cwd)),
+        "the source roots have no project in common (nearest shared directory: {}); \
+         run fermut once per project",
+        source_root.display()
+    );
     // `.fermut/` sidecars (cache + history) share one anchor — the project
     // root (`crate::util::root::resolve_root`: nearest project marker, else an
     // existing `.fermut/`, else the target dir; a file target resolves to its
@@ -295,11 +311,16 @@ pub(crate) fn build_config(
     for pat in &exclude {
         globset::Glob::new(pat).with_context(|| format!("invalid exclude glob: {pat:?}"))?;
     }
-    let configured_root = file.source_root.clone().map(|p| loaded.resolve_path(p));
     let anchors: Vec<&Path> = std::iter::once(loaded.base_dir.as_path())
-        .chain(configured_root.as_deref())
+        .chain(configured_roots.iter().map(PathBuf::as_path))
         .collect();
-    let exclude = rebase_excludes(exclude, &source_root, &anchors);
+    // Several `PATH`s: globs relative to any of them work, as with one.
+    let exclude_anchors: Vec<&Path> = anchors
+        .iter()
+        .copied()
+        .chain(source_roots.iter().map(PathBuf::as_path))
+        .collect();
+    let exclude = rebase_excludes(exclude, &source_root, &exclude_anchors);
     let overrides = resolve_overrides(
         file.overrides.as_deref().unwrap_or_default(),
         &anchors,
@@ -341,6 +362,7 @@ pub(crate) fn build_config(
 
     Ok(Config {
         source_root,
+        source_roots,
         tests,
         jobs,
         exec,

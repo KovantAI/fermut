@@ -13,6 +13,9 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
   branch's sharded `sweep`. Only an unsharded sweep's were used before.
 - `fermut cache prune --stale-days <DAYS>` also drops old entries that changed
   code, tests or run flags have made useless. Verdicts that still hold stay.
+- `fermut cache report` writes the whole-project report that runs on parts of a
+  project add up to, without running tests. `--max-pending <PCT>` and
+  `--fail-under <SCORE>` gate on it.
 - `fermut run --gradual --max-time <SECS>` builds a whole-project result over
   several runs: untested mutants first, one folder at a time, then the oldest
   cached verdicts again with the time left.

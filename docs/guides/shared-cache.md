@@ -72,7 +72,24 @@ from the last night's cache, so:
 - **Run one at a time.** Two overlapping runs test the same mutants.
 
 Each run's report covers the cached verdicts too, so its score is the score so
-far. `time-budget` in the summary's `skipped` count is what's left to test.
+far. `time-budget` in the summary's `skipped` count is what's left to test. To
+gate on it, or to report without a run, use
+[`fermut cache report`](../reference/cli/cache.md#accumulated-report).
+
+### Parts on different machines
+
+Jobs that each mutate one folder (`fermut run src/billing` here, `src/auth`
+there) add up with `fermut cache merge`. They need no shared `.coverage`, but
+each must measure the **whole** source root, not just its folder:
+
+```sh
+fermut coverage --source src    # the same on every machine
+fermut run src/billing --coverage .coverage --no-fail
+```
+
+A verdict's key covers the code its tests run, as far as the database measured
+it. Databases measured over different folders give different keys, and none of
+the merged verdicts would be reused.
 
 ### GitHub, packaged actions
 

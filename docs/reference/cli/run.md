@@ -351,6 +351,7 @@ with the `.fermut/` directory kept between runs:
 ```sh
 fermut run src --gradual --max-time 1800 --no-fail
 fermut cache stats src    # the score so far, and how much is pending
+fermut cache report src   # the same as a full report, survivors listed
 ```
 
 - Untested mutants run in path order, so one folder is finished before the

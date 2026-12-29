@@ -605,17 +605,24 @@ fn selection_baseline_ids(cfg: &Config, to_run: &[Arc<Mutant>]) -> Option<Vec<St
 fn prepare_candidates(filters: &[Box<dyn Filter>], mutants: &[Arc<Mutant>]) -> Vec<Arc<Mutant>> {
     mutants
         .iter()
-        .filter(|m| {
-            filters.iter().all(|f| {
-                if f.costly() {
-                    f.cached_verdict(m) != Some(false)
-                } else {
-                    f.admits(m).unwrap_or(true)
-                }
-            })
-        })
+        .filter(|m| known_rejector(filters, m).is_none())
         .cloned()
         .collect()
+}
+
+/// The filter that skips `m`, as far as [`prepare_candidates`] can tell.
+fn known_rejector<'a>(filters: &'a [Box<dyn Filter>], m: &Mutant) -> Option<&'a str> {
+    let rejects = |f: &dyn Filter| {
+        if f.costly() {
+            f.cached_verdict(m) == Some(false)
+        } else {
+            !f.admits(m).unwrap_or(true)
+        }
+    };
+    filters
+        .iter()
+        .find(|f| rejects(f.as_ref()))
+        .map(|f| f.name())
 }
 
 /// Every mutant generated this run, in the forms a `--mutant` selector may

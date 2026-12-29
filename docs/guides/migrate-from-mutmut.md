@@ -100,7 +100,7 @@ differs:
 | mutmut                         | fermut                                        |
 |--------------------------------|-----------------------------------------------|
 | `# pragma: no mutate`          | `# fermut: ignore`                            |
-| `# pragma: no cover, no mutate` (3.x: any `# pragma:` comment containing `no mutate`) | `# fermut: ignore`, by hand (see below) |
+| `# pragma: no cover, no mutate` (3.x: any `# pragma:` comment containing `no mutate`) | `# fermut: ignore  # pragma: no cover` |
 | `# pragma: no mutate start` / `end` (3.x) | `# fermut: ignore-start` / `ignore-end` |
 | `# pragma: no mutate block` (3.x) | `# fermut: ignore-block`                   |
 | `do_not_mutate_patterns` (3.x) | `ignore_patterns` (same regexes)              |
@@ -113,11 +113,8 @@ all-or-nothing. See **[Inline ignore](../reference/operators/inline-ignore.md)**
 
 `fermut migrate mutmut` does all of the above: it rewrites the pragmas
 in place (region forms included) and writes `exclude` /
-`ignore_patterns` into the generated config. One gap: it only rewrites
-comments that start `# pragma: no mutate`. mutmut 3 also accepts
-`no mutate` later in a pragma list (`# pragma: no cover, no mutate`);
-find those with `grep -rn "pragma:.*, *no mutate" src/` and add
-`# fermut: ignore` by hand. Review the diff before
+`ignore_patterns` into the generated config. In a combined pragma
+(`# pragma: no cover, no mutate`) it keeps the other items. Review the diff before
 committing; mutmut pragmas occasionally land on lines where the fermut
 marker wants a narrower operator scope.
 

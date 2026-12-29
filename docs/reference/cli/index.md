@@ -16,6 +16,17 @@ fermut [-v|-vv|-q] <subcommand> [flags...]
 
 `RUST_LOG` env var, when set, takes precedence over `-v` / `-q`.
 
+## Exit codes
+
+| Code | Meaning |
+|---|---|
+| `0` | Success. |
+| `1` | A gate or check failed: survivors, a score below `--fail-under`, a regression, a failed `doctor` check. |
+| `2` | Usage error: unknown flag or bad value. |
+| `3` | fermut itself failed: bad config, red baseline, git or I/O error. `--no-fail` doesn't hide it. |
+
+Per command: [Coding agents → Exit codes](../../guides/coding-agents.md#exit-codes).
+
 ## Subcommands
 
 | Subcommand                          | What it does                                                                  |

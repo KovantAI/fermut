@@ -54,6 +54,8 @@ Two things make step 1 work after a failure:
 
 ## Nightly gradual run
 
+`--gradual` and `fermut cache report` need a fermut release newer than 0.11.0.
+
 When a full sweep doesn't fit in one night,
 [`--gradual`](../reference/cli/run.md#gradual-runs-gradual) spreads it over
 several. Each night tests the next folders, and once every mutant has a

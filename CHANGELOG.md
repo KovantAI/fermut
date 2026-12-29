@@ -39,6 +39,9 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
   can't read that and start their history over.
 
 ### Fixed
+- `fermut coverage` no longer prints `CoverageWarning: Couldn't use data file
+  '.coverage.fermut-fingerprints.json': file is not a database` when it
+  refreshes an existing `.coverage`. The refresh itself was right.
 - The PR gate action, and `sweep` without `shard`, save their verdict cache on
   every run. They saved only when the gate passed and a source or config file
   had changed, so a push after a failed gate re-tested the whole diff, and a

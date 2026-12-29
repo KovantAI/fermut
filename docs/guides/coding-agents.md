@@ -71,8 +71,10 @@ The `id` grammar is `<file>@<byte-offset>:<operator>:<original>-><replacement>`
 expression. **Caveat for agents that store ids across runs:** `<file>` is
 always the absolute path (even for `fermut run src/`), so ids captured on one
 machine/checkout won't match another.
-Don't persist ids as cross-machine keys; re-read them from each run's JSON, or
-key your own state on the stable `file` + `line` + `operator` fields instead.
+Don't persist ids. Store the `key` that `fermut next` prints
+(`src/auth.py::login@46:boundary-shift:>=->>`): it is relative to the project
+root, survives edits elsewhere in the file, and works in `run --mutant`,
+`show` and `explain`.
 
 **4. Write a killing test** — agent opens `src/auth.py:42`, reads the
 enclosing function, drops a test that asserts behavior at `age = 18`
@@ -88,9 +90,9 @@ Loop on step 1 until `summary.scored > 0` and the score clears the target,
 or every survivor left is justified as equivalent.
 
 **A survivor no test can kill** (an
-[equivalent mutant](equivalent-mutants.md): `x * 1` → `x / 1`) gets an
+[equivalent mutant](equivalent-mutants.md): `len(xs) > 0` → `len(xs) != 0`) gets an
 inline marker for its operator on that line,
-`# fermut: ignore[arith-op-swap]` ([Inline ignore](../reference/operators/inline-ignore.md)).
+`# fermut: ignore[ror-equality]` ([Inline ignore](../reference/operators/inline-ignore.md)).
 A marker hides the mutant from every later run, so add one only when no
 test could tell the two versions apart, never to reach a target, and list
 every marker you added in your summary to the user. On pyjwt, a cycle after editing

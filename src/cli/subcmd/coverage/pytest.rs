@@ -8,7 +8,7 @@ use std::process::Command;
 use anyhow::{bail, Context, Result};
 
 use super::shown;
-use crate::coverage::fingerprints::fingerprints_path;
+use crate::coverage::fingerprints::{fingerprints_path, hide_fingerprints};
 use crate::util::rel_to;
 
 /// What one `fermut coverage` call measures, where and with what: shared by
@@ -135,8 +135,12 @@ impl Session {
         // server's JSON-RPC stream, both of which run this in-process.
         cmd.stdout(std::process::Stdio::from(std::io::stderr()));
         let fragments_before = fragments(db_path);
+        // Only for an append run: a full one starts with coverage.py erasing the
+        // sidecar, which is what keeps a failed rebuild without a baseline.
+        let hidden = append.then(|| hide_fingerprints(db_path));
         let status = crate::util::retry_etxtbsy(|| cmd.status())
             .with_context(|| format!("spawning {exe} (is {exe} + pytest-cov installed?)"))?;
+        drop(hidden);
         // pytest exits non-zero when tests fail. Coverage data is still written for
         // the tests that ran, so warn rather than abort — the user wants the
         // `.coverage` either way. Returns whether it succeeded so the caller can

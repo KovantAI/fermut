@@ -50,12 +50,17 @@ Common families:
 
 | Pattern                                  | Why equivalent                                                          |
 |------------------------------------------|-------------------------------------------------------------------------|
-| `x + 0` → `x - 0`                        | Adding or subtracting zero is the identity.                            |
-| `x * 1` → `x / 1`                        | Multiplying or dividing by one is the identity.                        |
+| `x + 0` → `x - 0`                        | Adding or subtracting zero is the identity for integers.               |
+| `len(xs) > 0` → `len(xs) != 0`           | A length is never negative.                                            |
 | `x and True` → `x or False`              | Both reduce to `bool(x)` for boolean inputs.                            |
 | `len(xs) > 0` → `len(xs) >= 1`           | For integer lengths, `> 0` and `>= 1` are the same predicate.          |
 | `if not flag: return None` → `if not flag: return` | Bare `return` and `return None` are byte-identical in Python.   |
 | `range(n)` → `range(0, n)`               | Two spellings of the same iterator.                                    |
+
+Watch the result's **type**, not only its value. `x * 1` → `x / 1` looks
+like an identity, but `/` always returns a float: for `x = 3` the original
+gives `3` and the mutant `3.0`. A test that checks the type, the `repr` or the
+JSON output kills it, so it is a real gap.
 
 Less obviously, **domain-restricted equivalence** also counts: if a
 function is only ever called with `x >= 0` (enforced by the caller's
@@ -127,20 +132,20 @@ Source:
 
 ```python
 # src/billing.py
-def with_processing_fee(amount: float) -> float:
+def with_processing_fee(cents: int) -> int:
     # processing fee is zero for legacy accounts; kept as a constant
     # so the call site stays stable when the policy changes
-    return amount + 0
+    return cents + 0
 ```
 
 `fermut run` reports a survivor:
 
 ```
-SURVIVED  src/billing.py:5@213 [arith-op-swap] `+` → `-`
+SURVIVED  src/billing.py:5@207 [arith-op-swap] `+` → `-`
 ```
 
-Diff: `+` swapped to `-`. For every possible `amount`, `amount + 0`
-and `amount - 0` produce identical values. No assertion can
+Diff: `+` swapped to `-`. For every possible `cents`, `cents + 0`
+and `cents - 0` produce identical values. No assertion can
 distinguish them — the mutant is equivalent.
 
 Step 1: confirm equivalence. Either by inspection (adding and
@@ -149,9 +154,9 @@ property test:
 
 ```python
 from hypothesis import given
-from hypothesis.strategies import floats
+from hypothesis.strategies import integers
 
-@given(floats(allow_nan=False))
+@given(integers())
 def test_add_zero_equals_subtract_zero(x):
     assert x + 0 == x - 0
 ```
@@ -161,8 +166,8 @@ If it passes for thousands of inputs, the equivalence holds.
 Step 2: mark it on the source line:
 
 ```python
-def with_processing_fee(amount: float) -> float:
-    return amount + 0    # fermut: ignore[arith-op-swap]
+def with_processing_fee(cents: int) -> int:
+    return cents + 0    # fermut: ignore[arith-op-swap]
 ```
 
 Step 3: re-run. The mutant is no longer generated, so it drops out of
@@ -200,7 +205,7 @@ The pipeline, cheap-first:
 
 In practice, then, a survivor becomes `equivalent` only when its
 bytecode is identical to the original's. The worked example above
-(`amount + 0` → `amount - 0`) compiles to different bytecode, so it
+(`cents + 0` → `cents - 0`) compiles to different bytecode, so it
 stays `SURVIVED` and needs the inline marker.
 
 An LLM can't *prove* equivalence, so the LLM judge isn't a layer here

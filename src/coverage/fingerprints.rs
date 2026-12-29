@@ -63,10 +63,52 @@ pub(crate) struct Fingerprints {
 
 /// Sidecar path: the DB path with `.fermut-fingerprints.json` appended, so a
 /// cache that captures the `.coverage` DB captures its baseline too.
+///
+/// The name matches coverage.py's parallel-data pattern (`.coverage.*`). That is
+/// load-bearing: a bare `pytest --cov` erases such files along with the DB, so
+/// the sidecar never vouches for a DB fermut didn't write. The cost is that a
+/// `--cov-append` run tries to combine it; see [`hide_fingerprints`].
 pub(crate) fn fingerprints_path(db_path: &Path) -> PathBuf {
     let mut s = db_path.as_os_str().to_owned();
     s.push(".fermut-fingerprints.json");
     PathBuf::from(s)
+}
+
+/// Where [`hide_fingerprints`] keeps the sidecar: not a `.coverage.*` name.
+fn hidden_path(db_path: &Path) -> PathBuf {
+    let mut s = db_path.as_os_str().to_owned();
+    s.push("-fermut-fingerprints.json");
+    PathBuf::from(s)
+}
+
+/// Moves the sidecar back when dropped.
+pub(crate) struct HiddenFingerprints {
+    sidecar: PathBuf,
+    hidden: PathBuf,
+}
+
+impl Drop for HiddenFingerprints {
+    fn drop(&mut self) {
+        // On failure the hidden file stays, and `content_staleness` reads that
+        // as stale: a rebuild, never a wrong "fresh".
+        if let Err(e) = std::fs::rename(&self.hidden, &self.sidecar) {
+            tracing::warn!("restoring {}: {e}", self.sidecar.display());
+        }
+    }
+}
+
+/// Keep the sidecar out of coverage.py's sight while an append run combines its
+/// data files; it warns that the sidecar "is not a database" otherwise. `None`
+/// when it can't be moved: the run then only prints that warning.
+///
+/// A process killed meanwhile leaves the hidden file and no sidecar, beside a
+/// DB that may be half refreshed. [`content_staleness`] calls that stale and
+/// [`load_fingerprints`] ignores it, so the next refresh rebuilds in full.
+#[must_use]
+pub(crate) fn hide_fingerprints(db_path: &Path) -> Option<HiddenFingerprints> {
+    let (sidecar, hidden) = (fingerprints_path(db_path), hidden_path(db_path));
+    std::fs::rename(&sidecar, &hidden).ok()?;
+    Some(HiddenFingerprints { sidecar, hidden })
 }
 
 pub(crate) fn load_fingerprints(db_path: &Path) -> Option<Fingerprints> {
@@ -87,7 +129,8 @@ pub(crate) fn load_fingerprints(db_path: &Path) -> Option<Fingerprints> {
 /// another base dir), so content can't vouch for it; the caller falls back to
 /// mtime. `Some(None)`: every tracked file matches.
 /// `Some(Some(path))`: one changed, added or removed file, for the message —
-/// or the sidecar itself when it is from another schema version.
+/// or the sidecar itself when it is from another schema version or a killed
+/// refresh left it hidden.
 pub(crate) fn content_staleness(
     db_path: &Path,
     source: &Path,
@@ -99,9 +142,10 @@ pub(crate) fn content_staleness(
         // 3.14 lost per-test contexts) means the DB is ours but can't be
         // trusted: stale, so auto mode rebuilds it. With no sidecar at all
         // (a bare pytest-cov DB) the caller falls back to mtime as before.
-        return fingerprints_path(db_path)
-            .exists()
-            .then(|| Some(fingerprints_path(db_path)));
+        return [fingerprints_path(db_path), hidden_path(db_path)]
+            .into_iter()
+            .find(|p| p.exists())
+            .map(Some);
     };
     let current = current_fingerprints(tests, source, base_dir);
     if !prior.tests.keys().any(|k| current.tests.contains_key(k)) {
@@ -120,6 +164,8 @@ pub(crate) fn save_fingerprints(db_path: &Path, fp: &Fingerprints) -> Result<()>
     let path = fingerprints_path(db_path);
     let raw = serde_json::to_string_pretty(fp).context("serializing coverage fingerprints")?;
     std::fs::write(&path, raw).with_context(|| format!("writing {}", path.display()))?;
+    // Left by a refresh that was killed; this baseline replaces it.
+    let _ = std::fs::remove_file(hidden_path(db_path));
     Ok(())
 }
 
@@ -351,6 +397,39 @@ mod tests {
             content_staleness(&db, &src, &tests, base),
             Some(Some(sidecar))
         );
+    }
+
+    #[test]
+    fn hidden_sidecar_comes_back_and_a_leftover_one_is_stale() {
+        let tmp = tempfile::tempdir().unwrap();
+        let base = tmp.path();
+        let (src, tests) = (base.join("src"), base.join("tests"));
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::create_dir_all(&tests).unwrap();
+        std::fs::write(tests.join("test_a.py"), "def test_a(): pass\n").unwrap();
+        let db = base.join(".coverage");
+        std::fs::write(&db, "").unwrap();
+        assert!(hide_fingerprints(&db).is_none(), "nothing to hide");
+
+        seed_fingerprints(&db, &tests, &src, base);
+        let guard = hide_fingerprints(&db).unwrap();
+        assert!(!fingerprints_path(&db).exists());
+        drop(guard);
+        assert_eq!(content_staleness(&db, &src, &tests, base), Some(None));
+
+        // Killed while hidden: nothing changed on disk, but the DB can't be
+        // trusted, so stale and no baseline to refresh from.
+        std::fs::rename(fingerprints_path(&db), hidden_path(&db)).unwrap();
+        assert!(load_fingerprints(&db).is_none());
+        assert_eq!(
+            content_staleness(&db, &src, &tests, base),
+            Some(Some(hidden_path(&db)))
+        );
+
+        // The rebuild's baseline clears it.
+        seed_fingerprints(&db, &tests, &src, base);
+        assert!(!hidden_path(&db).exists());
+        assert_eq!(content_staleness(&db, &src, &tests, base), Some(None));
     }
 
     #[test]

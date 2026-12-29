@@ -226,5 +226,4 @@ directory it checks `fermut.toml` first, then a `pyproject.toml` that has a
 Set `FERMUT_NO_CONFIG=1` to skip discovery entirely.
 
 To force a specific config file when both exist, pass `path` to point at
-the directory containing the file you want. (A dedicated `--config
-<path>` flag is on the roadmap.)
+the directory containing the file you want. There is no `--config` flag.

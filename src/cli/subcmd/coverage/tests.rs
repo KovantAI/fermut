@@ -568,8 +568,10 @@ fn incremental_failed_rerun_keeps_baseline_and_skips_mass_prune() {
     std::fs::write(
         &py,
         format!(
-            "#!/bin/sh\necho \"$@\" > '{}'\nexit 1\n",
-            args_log.display()
+            "#!/bin/sh\necho \"$@\" > '{}'\nls -a '{}' > '{}'\nexit 1\n",
+            args_log.display(),
+            root.display(),
+            root.join("seen.txt").display()
         ),
     )
     .unwrap();
@@ -592,6 +594,11 @@ fn incremental_failed_rerun_keeps_baseline_and_skips_mass_prune() {
         std::fs::read(fingerprints_path(&db)).unwrap(),
         sidecar_before,
         "a failed re-run must not advance the baseline"
+    );
+    let seen = std::fs::read_to_string(root.join("seen.txt")).unwrap();
+    assert!(
+        !seen.lines().any(|f| f.starts_with(".coverage.")),
+        "coverage.py would try to combine the sidecar: {seen}"
     );
     let args = std::fs::read_to_string(&args_log).unwrap();
     assert!(args.contains("--cov=src"), "{args}");

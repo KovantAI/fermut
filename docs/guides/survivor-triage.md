@@ -192,8 +192,8 @@ suite genuinely doesn't exercise.
 `fermut show` reports outcomes you might mistake for "needs a
 test" (`fermut show --status survived` lists only `SURVIVED`):
 
-- **`ERROR`** — pytest crashed before producing a verdict. Not a
-  test gap; usually a test-suite side effect on the source tree.
+- **`ERROR`** — fermut couldn't reach a verdict. Not a
+  test gap; usually an order-dependent or flaky test.
   See [errored outcomes](../reference/troubleshooting/errored-outcomes.md).
 - **`TIMEOUT`** — pytest ran past the per-mutant limit,
   `3 × baseline + 5 s` (capped at an explicit `--timeout`) by default. Counts as

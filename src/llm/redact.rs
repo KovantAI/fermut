@@ -1,7 +1,7 @@
 //! Redact common secret shapes before shipping source snippets to an LLM.
 //!
 //! Defense in depth: the same source already lives on disk and in git; redaction
-//! exists so a developer who runs `fermut suggest` or `--equiv-llm` against a
+//! exists so a developer who runs `fermut suggest` or `autofix` against a
 //! file that *accidentally* embeds a real key (test fixture, hardcoded creds,
 //! demo snippet) doesn't leak it to a third-party API.
 //!

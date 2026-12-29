@@ -21,7 +21,7 @@ The **[troubleshooting reference](../reference/troubleshooting/index.md)**
 covers the symptoms we see most often. Direct links to the most
 common ones:
 
-- **[Lots of `errored` outcomes](../reference/troubleshooting/errored-outcomes.md)** — test suite has side-effects on the source tree.
+- **[Lots of `errored` outcomes](../reference/troubleshooting/errored-outcomes.md)** — an order-dependent or flaky test, or coverage naming tests pytest no longer collects.
 - **[Lots of timeouts](../reference/troubleshooting/timeouts.md)** — mutant introduces infinite loop, or pytest fixture doesn't terminate.
 - **[Phantom survivors](../reference/troubleshooting/phantom-survivors.md)** — survivor in the report that doesn't reproduce by hand.
 - **[Score swings](../reference/troubleshooting/score-swings.md)** — Hypothesis seed isn't pinned, or cache was cleared.

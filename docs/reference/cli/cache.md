@@ -17,10 +17,10 @@ fermut cache merge -o <OUTPUT> <INPUT>...
 | Subcommand | Effect |
 |------------|--------|
 | `stats`    | Cache size, entries by status, orphan count, and how the next run would serve each mutant: `hit`, `killer_hit`, `survivor_delta`, `miss` (with a count per cause) or `filtered`. Ends with the score [so far](#score-so-far). |
-| `report`   | The [whole-project report](#accumulated-report) earlier runs add up to, survivors included. |
+| `report`   | The [whole-project report](#accumulated-report) earlier runs add up to, survivors included. Needs a release newer than 0.11.0. |
 | `why`      | One line per matching mutant: its lookup, the stored entry's status, and the cause. `<SELECTOR>` is a key, id, glob or substring, as in `run --mutant`. |
 | `merge`    | Combine cache files, say one per CI shard, into `<OUTPUT>`. Takes no run flags. See [Merging caches](#merging-caches). |
-| `prune`    | Drop orphan entries: keys no current mutant has because their file was deleted, or the file no longer yields that mutant. Entries for files this run doesn't mutate (other packages, `exclude`d) are kept. `--stale-days` also drops old [stale entries](#stale-entries). `--dry-run` only lists what would go. |
+| `prune`    | Drop orphan entries: keys no current mutant has because their file was deleted, or the file no longer yields that mutant. Entries for files this run doesn't mutate (other packages, `exclude`d) are kept. `--stale-days` also drops old [stale entries](#stale-entries) (needs a release newer than 0.11.0). `--dry-run` only lists what would go. |
 
 Miss causes:
 

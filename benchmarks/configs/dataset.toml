@@ -1,0 +1,301 @@
+# Published dataset for the benchmarks (#211): PyTation's 13 subjects plus the
+# DyPyBench projects that pass a fixed rule. Same fields as repos.toml.
+#
+# Not part of `--repo all`; select with `--repo pytation`, `--repo dypybench` or
+# a single name.
+#
+# - pytation-*: all 13 subjects of PyTation (ICSE 2026, arXiv 2601.19088), at the
+#   SHAs in its benchmarks/benchmarks.csv.
+# - dypybench-*: from DyPyBench (FSE 2024, arXiv 2403.00539), at each project's
+#   last commit up to 2023-01-18, as DyPyBench pins them. Kept if, on Python 3.11
+#   and without network, the suite passes in under 120 s with at most 2% of tests
+#   deselected, and the project has 50+ tests, 1,000+ statements and 50%+
+#   coverage, and stays green when repeated five times.
+#
+# setuptools is capped because newer ones dropped pkg_resources.
+# `exclude_newer` installs packages as of that date: with today's versions half
+# the suites fail. Deselected tests need the network, write to $HOME, or fail on
+# the pinned commit.
+
+[pytation-blinker]
+url = "https://github.com/pallets-eco/blinker.git"
+ref = "8dcfa1b1abf70297e5c0f1733735035e8c19fea3"
+python = "3.11"
+exclude_newer = "2024-07-06"
+src_path = "src/blinker"
+test_path = "tests"
+install_cmd = "uv pip install -e . -r requirements/tests.txt 'setuptools<81' pytest pytest-cov"
+test_cmd = "pytest tests"
+loop_edit_file = "src/blinker/base.py"
+
+[pytation-schedule]
+# requirements-dev.txt can't be used: it pins black 20.8b1, whose metadata uv rejects.
+url = "https://github.com/dbader/schedule.git"
+ref = "82a43db1b938d8fdf60103bd41f329e06c8d3651"
+python = "3.11"
+exclude_newer = "2024-07-06"
+src_path = "schedule"
+test_path = "test_schedule.py"
+install_cmd = "uv pip install -e . pytz 'setuptools<81' pytest pytest-cov"
+test_cmd = "pytest test_schedule.py"
+loop_edit_file = "schedule/__init__.py"
+
+[pytation-pyjwt]
+url = "https://github.com/jpadilla/pyjwt.git"
+ref = "527fec277e8215a197f8facd3778b359043704ef"
+python = "3.11"
+exclude_newer = "2024-07-06"
+src_path = "jwt"
+test_path = "tests"
+install_cmd = "uv pip install -e . cryptography 'setuptools<81' pytest pytest-cov"
+test_cmd = "pytest tests --deselect=tests/test_jwks_client.py::TestPyJWKClient::test_get_jwt_set_sslcontext_default"
+pytest_extra_args = [
+  "--deselect=tests/test_jwks_client.py::TestPyJWKClient::test_get_jwt_set_sslcontext_default",
+]
+loop_edit_file = "jwt/algorithms.py"
+
+[pytation-pyquery]
+url = "https://github.com/gawel/pyquery.git"
+ref = "60ea3abafdf3e9cddcc580b9f94197c6badab09b"
+python = "3.11"
+exclude_newer = "2024-07-06"
+src_path = "pyquery"
+test_path = "tests"
+install_cmd = "uv pip install -e . requests webob webtest 'setuptools<81' pytest pytest-cov"
+test_cmd = "pytest tests --deselect=tests/test_pyquery.py::TestWebScrappingEncoding::test_get"
+pytest_extra_args = [
+  "--deselect=tests/test_pyquery.py::TestWebScrappingEncoding::test_get",
+]
+loop_edit_file = "pyquery/pyquery.py"
+
+[pytation-funcy]
+url = "https://github.com/Suor/funcy.git"
+ref = "721cfe8189f3968621cd4aba7a85840e8040724e"
+python = "3.11"
+exclude_newer = "2024-07-06"
+src_path = "funcy"
+test_path = "tests"
+install_cmd = "uv pip install -e . -r test_requirements.txt 'setuptools<81' pytest pytest-cov"
+test_cmd = "pytest tests"
+loop_edit_file = "funcy/seqs.py"
+
+[pytation-wtforms]
+url = "https://github.com/pallets-eco/wtforms.git"
+ref = "992145fde4af3122131336b7f2fe2835335bdda9"
+python = "3.11"
+exclude_newer = "2024-07-06"
+src_path = "src/wtforms"
+test_path = "tests"
+install_cmd = "uv pip install -e . babel email_validator 'setuptools<81' pytest pytest-cov"
+test_cmd = "pytest tests"
+loop_edit_file = "src/wtforms/validators.py"
+
+[pytation-python-patterns]
+# pytest 8.2.0 as in PyTation's install script; requirements-dev.txt asks for 6.2.
+url = "https://github.com/faif/python-patterns.git"
+ref = "81e78fe59496c38dec0547ca744c8b180bbbb8a2"
+python = "3.11"
+exclude_newer = "2024-07-06"
+src_path = "patterns"
+test_path = "tests"
+install_cmd = "uv pip install -e . pytest==8.2.0 pytest-randomly 'setuptools<81' pytest pytest-cov"
+test_cmd = "pytest tests"
+loop_edit_file = "patterns/other/hsm/hsm.py"
+
+[pytation-marshmallow]
+url = "https://github.com/marshmallow-code/marshmallow.git"
+ref = "aaecd5b02dc46b068e30964edbfb8d91d1eab3db"
+python = "3.11"
+exclude_newer = "2024-07-06"
+src_path = "src/marshmallow"
+test_path = "tests"
+install_cmd = "uv pip install -e '.[tests]' 'setuptools<81' pytest pytest-cov"
+test_cmd = "pytest tests"
+loop_edit_file = "src/marshmallow/fields.py"
+
+[pytation-structlog]
+url = "https://github.com/hynek/structlog.git"
+ref = "812149f505d5658f14013fa5516fed8b9d201625"
+python = "3.11"
+exclude_newer = "2024-07-06"
+src_path = "src/structlog"
+test_path = "tests"
+install_cmd = "uv pip install -e '.[tests]' 'setuptools<81' pytest pytest-cov"
+test_cmd = "pytest tests"
+loop_edit_file = "src/structlog/stdlib.py"
+
+[pytation-flask]
+url = "https://github.com/pallets/flask.git"
+ref = "d2030595dcdc8ca5701504f00255360fb12a3a2b"
+python = "3.11"
+exclude_newer = "2024-07-06"
+src_path = "src/flask"
+test_path = "tests"
+install_cmd = "uv pip install -e . -r requirements/tests.txt 'setuptools<81' pytest pytest-cov"
+test_cmd = "pytest tests"
+loop_edit_file = "src/flask/app.py"
+
+[pytation-graphene]
+url = "https://github.com/graphql-python/graphene.git"
+ref = "221afaf4c441a5e88e039440808d4810d5f040e7"
+python = "3.11"
+exclude_newer = "2024-07-06"
+src_path = "graphene"
+test_path = "graphene"
+install_cmd = "uv pip install -e '.[test]' 'setuptools<81' pytest pytest-cov"
+test_cmd = "pytest graphene"
+fermut_exclude = ["**/tests/**"]
+loop_edit_file = "graphene/types/schema.py"
+
+[pytation-django-rest-framework]
+url = "https://github.com/encode/django-rest-framework.git"
+ref = "328591693d7a3e734ca5a740dddf85e11ccd208f"
+python = "3.11"
+exclude_newer = "2024-07-06"
+src_path = "rest_framework"
+test_path = "tests"
+install_cmd = "uv pip install -e . -r requirements.txt coreapi 'setuptools<81' pytest pytest-cov"
+test_cmd = "pytest tests"
+loop_edit_file = "rest_framework/fields.py"
+
+[pytation-praw]
+url = "https://github.com/praw-dev/praw.git"
+ref = "987e45b284760738b0b8027153148945f9761b7d"
+python = "3.11"
+exclude_newer = "2024-07-06"
+src_path = "praw"
+test_path = "tests"
+install_cmd = "uv pip install -e '.[test]' 'setuptools<81' pytest pytest-cov"
+test_cmd = "pytest tests"
+loop_edit_file = "praw/models/reddit/subreddit.py"
+
+[dypybench-arrow]
+# The repo's addopts fail any partial run (--cov-fail-under=99).
+url = "https://github.com/arrow-py/arrow.git"
+ref = "74a759b88447b6ecd9fd5de610f272c8fb6130a2"
+python = "3.11"
+exclude_newer = "2023-01-19"
+src_path = "arrow"
+test_path = "tests"
+install_cmd = "uv pip install -e . -r requirements/requirements-tests.txt 'setuptools<81' pytest pytest-cov"
+test_cmd = "pytest tests -o addopts="
+pytest_extra_args = [
+  "-o",
+  "addopts=",
+]
+loop_edit_file = "arrow/locales.py"
+
+[dypybench-black]
+# fermut's mirror gets `__pycache__` dirs under tests/data, which these tests list
+# as test cases; the deselects are for that, not for upstream failures.
+url = "https://github.com/psf/black.git"
+ref = "7e6d3fac197395b0a2b380cc60811536fe23626b"
+python = "3.11"
+exclude_newer = "2023-01-19"
+src_path = "src/black"
+test_path = "tests"
+install_cmd = "uv pip install -e . -r test_requirements.txt aiohttp 'setuptools<81' pytest pytest-cov"
+test_cmd = "pytest tests"
+pytest_extra_args = [
+  "-k",
+  "not __pycache__",
+  "--deselect=tests/test_black.py::TestFileCollection::test_include_exclude",
+  "--deselect=tests/test_black.py::TestFileCollection::test_gitignore_exclude",
+  "--deselect=tests/test_black.py::TestFileCollection::test_empty_include",
+  "--deselect=tests/test_black.py::TestFileCollection::test_extend_exclude",
+]
+loop_edit_file = "src/black/trans.py"
+
+[dypybench-cerberus]
+url = "https://github.com/pyeve/cerberus.git"
+ref = "a70b404e5bf164bb6eaf1d7f264957db4ab7d55c"
+python = "3.11"
+exclude_newer = "2023-01-19"
+src_path = "cerberus"
+test_path = "cerberus/tests"
+install_cmd = "uv pip install -e . 'setuptools<81' pytest pytest-cov"
+test_cmd = "pytest cerberus/tests"
+fermut_exclude = ["**/tests/**"]
+loop_edit_file = "cerberus/validator.py"
+
+[dypybench-elasticsearch-dsl-py]
+url = "https://github.com/elastic/elasticsearch-dsl-py.git"
+ref = "5874ff6bd5a7a77086539159f041eb979b5235cc"
+python = "3.11"
+exclude_newer = "2023-01-19"
+src_path = "elasticsearch_dsl"
+test_path = "tests"
+install_cmd = "uv pip install -e . pytz 'setuptools<81' pytest pytest-cov"
+test_cmd = "pytest tests"
+loop_edit_file = "elasticsearch_dsl/search.py"
+
+[dypybench-pdoc]
+url = "https://github.com/mitmproxy/pdoc.git"
+ref = "0550275026e2cf998545cdf472555a85e5909466"
+python = "3.11"
+exclude_newer = "2023-01-19"
+src_path = "pdoc"
+test_path = "test"
+install_cmd = "uv pip install -e . -r requirements-dev.txt 'setuptools<81' pytest pytest-cov"
+test_cmd = "pytest test '--deselect=test/test_snapshot.py::test_snapshots[html-demopackage_dir]'"
+pytest_extra_args = [
+  "--deselect=test/test_snapshot.py::test_snapshots[html-demopackage_dir]",
+]
+loop_edit_file = "pdoc/markdown2/__init__.py"
+
+[dypybench-requests]
+url = "https://github.com/psf/requests.git"
+ref = "61c324da43dd8b775d3930d76265538b3ca27bc1"
+python = "3.11"
+exclude_newer = "2023-01-19"
+src_path = "requests"
+test_path = "tests"
+install_cmd = "uv pip install -e . -r requirements-dev.txt 'setuptools<81' pytest pytest-cov"
+test_cmd = "pytest tests '--deselect=tests/test_requests.py::TestTimeout::test_connect_timeout[timeout0]' '--deselect=tests/test_requests.py::TestTimeout::test_connect_timeout[timeout1]' '--deselect=tests/test_requests.py::TestTimeout::test_total_timeout_connect[timeout0]' '--deselect=tests/test_requests.py::TestTimeout::test_total_timeout_connect[timeout1]'"
+pytest_extra_args = [
+  "--deselect=tests/test_requests.py::TestTimeout::test_connect_timeout[timeout0]",
+  "--deselect=tests/test_requests.py::TestTimeout::test_connect_timeout[timeout1]",
+  "--deselect=tests/test_requests.py::TestTimeout::test_total_timeout_connect[timeout0]",
+  "--deselect=tests/test_requests.py::TestTimeout::test_total_timeout_connect[timeout1]",
+]
+loop_edit_file = "requests/models.py"
+
+[dypybench-supervisor]
+url = "https://github.com/Supervisor/supervisor.git"
+ref = "a7cb60d58b5eb610feb76c675208f87501d4bc4b"
+python = "3.11"
+exclude_newer = "2023-01-19"
+src_path = "supervisor"
+test_path = "supervisor/tests"
+install_cmd = "uv pip install -e . 'setuptools<81' pytest pytest-cov"
+test_cmd = "pytest supervisor/tests"
+fermut_exclude = ["**/tests/**"]
+loop_edit_file = "supervisor/options.py"
+
+[dypybench-thefuck]
+# The deselected tests write to the real ~/.config/thefuck.
+url = "https://github.com/nvbn/thefuck.git"
+ref = "ceeaeab94b5df5a4fe9d94d61e4f6b0bbea96378"
+python = "3.11"
+exclude_newer = "2023-01-19"
+src_path = "thefuck"
+test_path = "tests"
+install_cmd = "uv pip install -e . -r requirements.txt 'setuptools<81' pytest pytest-cov"
+test_cmd = "pytest tests --deselect=tests/test_conf.py::test_settings_defaults --deselect=tests/test_conf.py::TestSettingsFromFile::test_from_file --deselect=tests/test_conf.py::TestSettingsFromFile::test_from_file_with_DEFAULT --deselect=tests/test_conf.py::TestSettingsFromEnv::test_from_env --deselect=tests/test_conf.py::TestSettingsFromEnv::test_from_env_with_DEFAULT --deselect=tests/test_conf.py::test_settings_from_args --deselect=tests/entrypoints/test_not_configured.py::test_for_generic_shell --deselect=tests/entrypoints/test_not_configured.py::test_on_first_run --deselect=tests/entrypoints/test_not_configured.py::test_on_run_after_other_commands --deselect=tests/entrypoints/test_not_configured.py::test_on_first_run_from_current_shell --deselect=tests/entrypoints/test_not_configured.py::test_when_cant_configure_automatically --deselect=tests/entrypoints/test_not_configured.py::test_when_already_configured --deselect=tests/entrypoints/test_not_configured.py::test_when_successfully_configured --deselect=tests/test_utils.py::test_get_all_executables_exclude_paths"
+pytest_extra_args = [
+  "--deselect=tests/test_conf.py::test_settings_defaults",
+  "--deselect=tests/test_conf.py::TestSettingsFromFile::test_from_file",
+  "--deselect=tests/test_conf.py::TestSettingsFromFile::test_from_file_with_DEFAULT",
+  "--deselect=tests/test_conf.py::TestSettingsFromEnv::test_from_env",
+  "--deselect=tests/test_conf.py::TestSettingsFromEnv::test_from_env_with_DEFAULT",
+  "--deselect=tests/test_conf.py::test_settings_from_args",
+  "--deselect=tests/entrypoints/test_not_configured.py::test_for_generic_shell",
+  "--deselect=tests/entrypoints/test_not_configured.py::test_on_first_run",
+  "--deselect=tests/entrypoints/test_not_configured.py::test_on_run_after_other_commands",
+  "--deselect=tests/entrypoints/test_not_configured.py::test_on_first_run_from_current_shell",
+  "--deselect=tests/entrypoints/test_not_configured.py::test_when_cant_configure_automatically",
+  "--deselect=tests/entrypoints/test_not_configured.py::test_when_already_configured",
+  "--deselect=tests/entrypoints/test_not_configured.py::test_when_successfully_configured",
+  "--deselect=tests/test_utils.py::test_get_all_executables_exclude_paths",
+]
+loop_edit_file = "thefuck/utils.py"

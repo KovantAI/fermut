@@ -24,7 +24,9 @@ def cold(repo: RepoCfg, tool: ToolCfg, *, timeout: int | None = None) -> dict:
         worktree = repos_mod.clone(tool.name, repo)
 
     # Phase 2: tool venv + install (always fresh — that's what makes it cold).
-    venv = venv_mod.ensure(tool.name, repo.name, fresh=True, python=tool.python)
+    venv = venv_mod.ensure(
+        tool.name, repo.name, fresh=True, python=tool.python or repo.python
+    )
     adapter = build_adapter(tool.name, tool, venv)
     with timed("tool_install", timings):
         adapter.install()

@@ -33,15 +33,18 @@ def clean(tool: str, repo: RepoCfg) -> None:
 def clone(tool: str, repo: RepoCfg) -> Path:
     """Clone repo@ref into fixtures/<tool>-<name>. Returns the worktree path.
 
-    Uses `--depth 1` with `--branch` to keep cold-clone time honest — full
-    history would skew metric 1 for big repos like httpx/flask.
+    Fetches only the pinned ref (tag or full SHA; `clone --branch` can't take a
+    SHA) at depth 1 to keep cold-clone time honest — full history would skew
+    metric 1 for big repos like httpx/flask.
     """
     target = worktree_for(tool, repo)
     FIXTURES.mkdir(parents=True, exist_ok=True)
-    subprocess.run(
-        ["git", "clone", "--depth", "1", "--branch", repo.ref, repo.url, str(target)],
-        check=True,
-    )
+    for args in (
+        ["init", "-q", str(target)],
+        ["-C", str(target), "fetch", "-q", "--depth", "1", repo.url, repo.ref],
+        ["-C", str(target), "checkout", "-q", "--detach", "FETCH_HEAD"],
+    ):
+        subprocess.run(["git", *args], check=True)
     return target
 
 
@@ -56,6 +59,10 @@ def install(repo: RepoCfg, worktree: Path, venv_python: str) -> None:
     # commands like `pip install -e . && pip install pytest` work.
     env = os.environ.copy()
     env["PATH"] = f"{Path(venv_python).parent}:{env.get('PATH', '')}"
+    # For `uv pip`: without it, uv would install into the harness's own venv.
+    env["VIRTUAL_ENV"] = str(Path(venv_python).parents[1])
+    if repo.exclude_newer:
+        env["UV_EXCLUDE_NEWER"] = repo.exclude_newer
     subprocess.run(
         ["/bin/sh", "-c", repo.install_cmd],
         cwd=worktree,

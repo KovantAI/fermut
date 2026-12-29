@@ -1,4 +1,4 @@
-"""Config loaders for repos.toml and tools.toml."""
+"""Config loaders for repos.toml, dataset.toml and tools.toml."""
 
 from __future__ import annotations
 
@@ -46,6 +46,11 @@ class RepoCfg:
     # export), on top of the adapter's. For settings a user would export
     # themselves, e.g. macOS's OBJC_DISABLE_INITIALIZE_FORK_SAFETY.
     mutmut_env: dict[str, str] = field(default_factory=dict)
+    # Python version for the venv when the tool doesn't set its own.
+    python: str | None = None
+    # Install packages as of this date (UV_EXCLUDE_NEWER), so an old commit
+    # gets the dependencies it was written against. Needs a uv install_cmd.
+    exclude_newer: str | None = None
 
 
 @dataclass
@@ -62,8 +67,8 @@ class ToolCfg:
     python: str | None = None
 
 
-def load_repos() -> dict[str, RepoCfg]:
-    raw = tomllib.loads((CONFIG_DIR / "repos.toml").read_text())
+def load_repos(file: str = "repos.toml") -> dict[str, RepoCfg]:
+    raw = tomllib.loads((CONFIG_DIR / file).read_text())
     return {name: RepoCfg(name=name, **body) for name, body in raw.items()}
 
 

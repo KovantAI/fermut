@@ -26,7 +26,7 @@ def warm(repo: RepoCfg, tool: ToolCfg, *, timeout: int | None = None) -> dict:
     if not worktree.exists() or not venv.exists():
         cold(repo, tool, timeout=timeout)
 
-    venv = venv_mod.ensure(tool.name, repo.name, python=tool.python)
+    venv = venv_mod.ensure(tool.name, repo.name, python=tool.python or repo.python)
     adapter = build_adapter(tool.name, tool, venv)
 
     # Priming pass (un-timed): guarantees the cache is populated for the exact

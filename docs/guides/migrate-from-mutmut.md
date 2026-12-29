@@ -1,12 +1,39 @@
 # Migrate from mutmut
 
 For projects already running [mutmut](https://github.com/boxed/mutmut)
-that want to move to fermut. Covers config, ignore markers, CLI
-flags, operator names, and what doesn't translate.
+that want to move to fermut. Starts with what you give up, then covers
+config, ignore markers, CLI flags and operator names, and ends with a
+[measured before and after](#worked-example-werkzeug).
 
 If you're still deciding whether to switch, start with the
 [landscape](../concepts/landscape.md) page — it's the honest
 side-by-side.
+
+## What you lose
+
+Check these before you spend time on the rest:
+
+- **Your results and score history.** mutmut's verdicts and mutant ids don't
+  carry over. The first fermut run is a full one, and its score counts
+  [different mutants](#why-the-scores-differ), so set any CI threshold again.
+- **`mutmut browse`.** There is no interactive terminal browser. `fermut show`
+  lists survivors and prints their diffs; `fermut dashboard` is the visual view.
+- **Time estimates.** Nothing matches `mutmut print-time-estimates`.
+- **Your choice of type checker (3.x).** `type_check_command` runs mypy, pyright
+  or pyrefly; fermut only has its built-in `ty` filter.
+- **Any test command (2.x).** fermut runs pytest, rstest or unittest, not an
+  arbitrary `runner`.
+- **`pre_mutation` / `post_mutation` hooks and `dict_synonyms` (2.x).** See
+  [What doesn't translate](#what-doesnt-translate).
+- **Working without a coverage step.** mutmut finds each function's tests by
+  itself. fermut needs `pytest-cov` and one `fermut coverage` run; without it,
+  every mutant runs the whole suite.
+- **First-run speed on small suites.** mutmut's first run was faster on
+  markupsafe (~9s against ~15s) and pyjwt (~46s against ~53s), and level on
+  more-itertools. fermut was faster on typer
+  ([benchmarks](../reference/benchmarks.md#cold-runs-pinned-oss-repos)).
+
+Ignore markers, skip patterns, file filters and test paths do carry over.
 
 ## TL;DR
 
@@ -67,7 +94,8 @@ works too:
   It becomes `tests`, a list when there are several. Pytest options in
   it (`-m unit`) and node ids (`test_x.py::test_y`) go under manual
   review: `tests` takes directories and files, options belong in
-  `pytest_args`.
+  `pytest_args`. A `tests` list needs a fermut release newer than 0.11.0,
+  as do a `source_root` list and `include`.
 - **`runner` disappears in 3.x.** mutmut 3 runs only pytest and
   exposes its CLI via `pytest_add_cli_args*`. The
   migrator only writes a `runner` key when it translates a 2.x
@@ -320,42 +348,83 @@ mutmut features without a fermut equivalent today:
   accidentally see a mutated tree from a peer worker. See `isolation`
   in **[Configuration](../reference/configuration.md)**.
 
-## Worked example
+## Worked example: werkzeug
 
-A small project currently running mutmut in CI:
+[werkzeug](https://github.com/pallets/werkzeug) 3.1.8 has 21.5k lines of source
+and 10.2k lines of tests. The project doesn't use mutmut itself: the "before"
+config is the one fermut's benchmark harness runs mutmut 3.8.1 with.
 
-```toml
-# pyproject.toml — before
-[tool.mutmut]
-paths_to_mutate = "src/"
-tests_dir = "tests/"
-runner = "python -m pytest -x -q"
-use_coverage = true
+**Before:**
+
+```ini
+# setup.cfg
+[mutmut]
+source_paths = src/werkzeug
+pytest_add_cli_args_test_selection = tests
+pytest_add_cli_args =
+    --deselect=tests/test_serving.py
+    --deselect
+    tests/test_debug.py::TestDebugHelpers::test_debug_dump
+    --deselect
+    tests/test_datastructures.py::TestFileStorage::test_bytes_proper_sentinel[data0]
+    --deselect
+    tests/test_datastructures.py::TestFileStorage::test_bytes_proper_sentinel[data1]
+    --deselect
+    tests/test_local.py::test_proxy_wrapped
 ```
 
+**After:** `fermut migrate mutmut --pyproject` translates every key and carries
+all five deselects into `pytest_args`. Four of them can then go. Those tests
+inspect frames and wrapped callables, which mutmut's trampolines change; they
+pass under fermut. `test_serving.py` stays out for both tools, because its live
+reloader servers hang.
+
+```toml
+# pyproject.toml, after removing the four
+[tool.fermut]
+source_root = "src/werkzeug"
+tests = "tests"
+pytest_args = ["--deselect=tests/test_serving.py"]
+```
+
+```sh
+fermut coverage --pytest-arg=--deselect=tests/test_serving.py
+fermut run
+```
+
+`fermut coverage` doesn't read `pytest_args` from the config, so pass it any
+option the suite can't run without.
+
+**Results** on one Apple M4 Max (14 cores), 2026-11-12, fermut 0.7.0:
+
+|                               | mutmut 3.8.1  | fermut                       |
+|-------------------------------|---------------|------------------------------|
+| First run (two runs)          | ~163s / ~161s | ~157s / ~161s, coverage included |
+| Re-run, nothing changed       | ~12s          | ~1.5s                        |
+| First run, 4 CI shards (wall) | no sharding   | ~55s                         |
+| Mutants scored                | 10511         | 7982                         |
+| Score                         | 68.0          | 71.2                         |
+
+- **The first run isn't faster.** The gain is in re-runs and sharding.
+- **The 3.2-point rise is not better testing.** The tests are the same; the two
+  tools score [different mutants](#why-the-scores-differ).
+
+Setup and more repos, including several where mutmut scores higher, are in
+[Benchmarks](../reference/benchmarks.md#a-mutmut-scale-repo-werkzeug).
+
+### The CI job
+
+For a project with `src/` and `tests/`:
+
 ```yaml
-# .github/workflows/mutation.yml — before
+# .github/workflows/mutation.yml, before
 - run: pip install mutmut
-- run: coverage run -m pytest
 - run: mutmut run
 - run: mutmut results
 ```
 
-After:
-
-```toml
-# pyproject.toml — after  (drop the [tool.mutmut] block; `fermut migrate
-# mutmut --pyproject` writes the [tool.fermut] block for you)
-[tool.fermut]
-source_root = "src/"
-tests = "tests/"
-runner = "pytest"
-pytest_args = ["-x", "-q"]
-coverage = ".coverage"
-```
-
 ```yaml
-# .github/workflows/fermut.yml — after
+# .github/workflows/fermut.yml, after
 - run: uv tool install fermut
 # `fermut coverage` writes the .coverage database fermut reads directly.
 # Or, manually: COVERAGE_CORE=ctrace pytest --cov=src --cov-context=test && coverage json -o

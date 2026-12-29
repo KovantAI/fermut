@@ -179,11 +179,9 @@ app excluded from mutation for both tools; the whole suite still runs.
   `OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES` is set. Both are mutmut
   settings a user would set, not changes to flaskbb.
 
-Only the healthchecks fermut cold run has a raw result file checked in
-(`benchmarks/results/runs/20261110-162628-cold-fermut-healthchecks.json`;
-its total also counts ~255 s of tool install, left out above). The other
-numbers in this section were recorded in the same session but their raw
-files weren't kept.
+The raw result files for this section aren't in the repo:
+`benchmarks/results/runs/` is gitignored, so re-run `benchmarks/corpus.sh`
+to check the numbers. Clone and tool install time is left out above.
 
 Fixture notes (`benchmarks/configs/repos.toml`): healthchecks runs under
 pytest-django with a `bench_settings.py` that re-applies its test-only
@@ -262,7 +260,7 @@ pay off.
 The `ty` filter runs after the coverage filter, so its share is measured
 against the mutants that would otherwise run: `ty` drops ÷ (`ty` drops +
 scored). From the default-config runs in the memory-cap A/B
-(2026-11-01, Linux, schemata on, `benchmarks/schemata/results/memcap/`).
+(2026-11-01, Linux, schemata on; raw results not in the repo).
 That's a different session from the cold table, so some `Scored` counts
 differ from it (click, werkzeug, jinja2, flask, trio, pyjwt); read the share,
 not the counts:
@@ -319,8 +317,9 @@ today: typer ~289s cold / ~64s warm, pyjwt ~46s / ~5s).
 
 The takeaway across all three tools: **the coverage filter is the
 thing that makes whole-repo mutation testing finish in seconds-to-
-minutes instead of hours.** Without it (mutmut, cosmic-ray) the cost
-is the full suite times every mutant.
+minutes instead of hours.** mutmut gets there with per-function test
+selection. Without any selection (cosmic-ray) the cost is the full suite
+times every mutant.
 
 ### Warm and loop runs — the incremental story
 

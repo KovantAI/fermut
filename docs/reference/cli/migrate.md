@@ -34,7 +34,7 @@ fermut migrate <FROM> [PATH] [--config PATH] [--pyproject] [--force]
 | `[tool.mutmut].mutate_only_covered_lines = true` (3.x)     | `coverage = ".coverage"`                    |
 | `[tool.mutmut].do_not_mutate` (3.x globs)                  | `exclude` (re-rooted under `source_root`)   |
 | `[tool.mutmut].do_not_mutate_patterns` (3.x regexes)       | `ignore_patterns`                           |
-| `# pragma: no mutate` in `.py` (not `# pragma: no cover, no mutate`: edit by hand) | `# fermut: ignore` |
+| `# pragma: no mutate` in `.py`, also inside a combined pragma (`# pragma: no cover, no mutate`), whose other items stay | `# fermut: ignore` |
 | `# pragma: no mutate block` / `start` / `end` (3.x)        | `# fermut: ignore-block` / `-start` / `-end` |
 | `[cosmic-ray].module-path`                                 | `source_root`                               |
 | `[cosmic-ray].timeout` (float)                             | `timeout` (rounded up to whole seconds)     |

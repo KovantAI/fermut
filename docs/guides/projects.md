@@ -44,11 +44,10 @@ A few things you might see:
   tests. Don't panic — mutation testing measures something stricter
   than line coverage, so the first number is almost always lower than
   expected.
-- **Lots of `errored` outcomes.** Likely means your test suite has
-  side-effects on the source tree (writes to files inside `src/`,
-  in-process patches that don't survive `fork`). See the
-  [`--isolation` modes](../reference/cli/run-isolation.md#isolation-modes); usually
-  switching to `copy` mode fixes it.
+- **Lots of `errored` outcomes.** Usually an order-dependent or flaky test, or
+  coverage naming tests pytest no longer collects. `fermut show <id>` prints
+  the reason. See
+  [errored outcomes](../reference/troubleshooting/errored-outcomes.md).
 - **Lots of timeouts.** Some test fixtures don't terminate well under
   arithmetic mutants. Each mutant gets `factor × baseline + 5 s`, capped at
   `--timeout` when you set one: raise `--timeout-factor`, or that cap; tune

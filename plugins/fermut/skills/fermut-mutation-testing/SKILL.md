@@ -227,16 +227,17 @@ up and are usually poor value:
 - Generated code (OpenAPI clients and similar): regeneration overwrites
   anything you'd tune.
 
-**A survivor no test can kill** (equivalent: `x * 1` → `x / 1`) goes in the
+**A survivor no test can kill** (equivalent: `len(xs) > 0` →
+`len(xs) != 0`, but not `x * 1` → `x / 1`, which turns `3` into `3.0`) goes in the
 ledger, which keeps the source untouched and records why:
 
 ```bash
-fermut ledger add '<id>' --kind equivalent --reason "x * 1 == x / 1 for all x"
+fermut ledger add '<id>' --kind equivalent --reason "a length is never negative"
 ```
 
 It drops out of the score from the next run on. `--kind accepted` is for a
 real gap the user chose not to test; that's their call, not yours. An inline
-`# fermut: ignore[arith-op-swap]` does the same from the source, but hides
+`# fermut: ignore[ror-equality]` does the same from the source, but hides
 every mutant of that operator on the line. Either way: only when no test
 could tell the versions apart, never to reach a target, and list every entry
 you added in your summary to the user.

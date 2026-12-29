@@ -58,6 +58,9 @@ src/
 └── util/              small shared helpers
 ```
 
+The full module list is in
+[Internals → Crate map](docs/reference/internals/index.md#crate-map).
+
 Every `mod.rs` opens with `//!` documenting what lives where. Start there
 when navigating an unfamiliar area.
 

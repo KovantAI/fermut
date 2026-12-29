@@ -31,19 +31,22 @@ both built from the same crate root. The module structure:
 
 | Module        | Responsibility                                                                      |
 |---------------|--------------------------------------------------------------------------------------|
-| `cli`         | clap parser, subcommand dispatch, build_config (CLI ⊕ file ⊕ defaults → runtime `Config`). |
+| `cli`         | clap parser, subcommand dispatch, `--watch` loop, build_config (CLI ⊕ file ⊕ defaults → runtime `Config`). |
 | `config`      | Runtime `Config` struct, TOML schema, walk-up file loader.                            |
 | `mutator`     | AST visitor + operator catalog → `Mutant` candidates.                                  |
 | `emit`        | Splice a `Mutant`'s replacement bytes into the source range.                           |
 | `filter`      | `Filter` trait + composable filter chain (experimental, migrations, parity, profile, operator, shard, sample, diff-only, since, coverage, selection, ruff, ty, tce). |
+| `coverage`    | Per-test coverage: reads `.coverage`, which tests ran each line, freshness.             |
 | `runner`      | `Runner` trait + pytest (also drives rstest) / unittest implementations. Worker mirror management. |
 | `engine`      | Top-level orchestration: parse → mutate → filter → run → report. Parallel via rayon. |
 | `cache`       | `(mutant.id, ast_hash(file), scope) → outcome` cache, plus killer-scoped lookup for kills. |
 | `ast_hash`    | Structural AST hash per file (and per top-level scope for `cache_scope = "scope"`).    |
 | `cov_identity` | `cache_scope = "coverage"`: per-test digest of the top-level scopes each test ran.    |
 | `history`     | `.fermut/history.jsonl` append + load, plus the `sparkline` helper shared with `trend`. |
-| `report`      | Outcome types + writers (json / junit / html / markdown). GHA annotation output.       |
-| `watch`       | File-system watch loop for `--watch` mode.                                              |
+| `outcome`     | One mutant's verdict, plus counts and scores.                                           |
+| `report`      | `Report` + writers. GHA annotation output.                                              |
+| `ledger`      | `.fermut/ledger.toml`: mutants marked equivalent or accepted, by key.                   |
+| `flaky`       | Tests seen to flake (`.fermut/flaky.json`), so their kills are re-checked.              |
 | `equiv`       | Post-run equivalent-mutant detection (AST patterns + CPython bytecode identity).        |
 | `kill_order`  | Smart test ordering: kill history (`.fermut/kill-order.json`) + coverage-breadth prior. |
 | `subsume`     | Dominator / subsumption analysis behind `fermut subsume` and `--only-dominators`.      |

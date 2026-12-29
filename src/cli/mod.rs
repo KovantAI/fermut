@@ -179,6 +179,12 @@ pub(crate) struct FilterArgs {
     #[arg(long, value_enum, value_name = "PROFILE")]
     pub operators: Option<OperatorProfileCli>,
 
+    /// Mutate only files matching these globs. Repeatable. Relative to the
+    /// source root or the project root; `--exclude` still applies. Example:
+    /// `--include 'src/api/**'`.
+    #[arg(long = "include", value_name = "GLOB")]
+    pub include: Vec<String>,
+
     /// Exclude paths from mutation collection. Repeatable. Patterns are
     /// globs matched against paths relative to the source root. Examples:
     /// `--exclude 'alembic/**' --exclude 'tests/integration/**'`.

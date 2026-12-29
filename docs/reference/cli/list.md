@@ -26,6 +26,7 @@ Accepts the full `FilterArgs` set from [`fermut run`](run.md), plus the
 | `--coverage [path]`  | Filter mutants down to lines covered by per-test contexts. Same default as `run`: `.coverage` is auto-discovered when the flag is absent; a bare `--coverage` means `coverage.json`. |
 | `--no-coverage`      | Override `coverage` from config — disable coverage filtering.                    |
 | `--select-tests <FILE>` | Drop mutants that only tests outside `FILE` cover, as `run --select-tests` would. Needs coverage. See [Test selection](run-test-selection.md). |
+| `--include <GLOB>`   | Repeatable glob (relative to source root or project root): list only matching files. Needs a fermut release newer than 0.11.0. |
 | `--exclude <GLOB>`   | Repeatable glob (relative to source root or project root) pruning files before collection.       |
 | `--mutate-migrations` | Include Django `migrations/0001_*.py` and Alembic `versions/*.py`, as `run --mutate-migrations`. Skipped by default. |
 

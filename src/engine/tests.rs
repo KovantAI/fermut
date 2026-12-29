@@ -266,6 +266,7 @@ pub(super) fn base_test_config() -> Config {
         equiv_detect: false,
         fail_under: None,
         stryker_thresholds: Default::default(),
+        include: Default::default(),
         exclude: Vec::new(),
         ignore_patterns: Vec::new(),
         record_kill_sets: None,

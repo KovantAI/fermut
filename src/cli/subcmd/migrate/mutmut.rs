@@ -280,10 +280,17 @@ pub(super) fn translate_mutmut_key(key: &str, raw: &str, out: &mut Translation) 
                 format!("expected a list of regexes, got `{raw}`. Move them to `ignore_patterns` by hand."),
             )),
         },
-        "only_mutate" => out.unmapped.push((
-            key.into(),
-            format!("fermut has no include list (value was `{raw}`); narrow `source_root` or list the rest in `exclude`."),
-        )),
+        // setup.cfg gives one glob or one per line, pyproject.toml a list.
+        "only_mutate" => match path_list(raw) {
+            globs if globs.is_empty() && raw.trim() != "[]" => out.unmapped.push((
+                key.into(),
+                format!("expected a list of globs, got `{raw}`. Move them to `include` by hand."),
+            )),
+            globs => out
+                .config
+                .include
+                .extend(globs.iter().map(|g| g.to_string_lossy().into_owned())),
+        },
         "backup" => out.unmapped.push((
             key.into(),
             "fermut writes per-worker mirrors; nothing to back up. Drop this key.".into(),

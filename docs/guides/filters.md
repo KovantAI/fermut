@@ -139,12 +139,34 @@ Setting both keys in the config is an error.
 A `--diff-only` or `--since` run also lists what the diff adds that can
 raise the score without a test: `# fermut: ignore` markers, entries in
 `.fermut/ledger.toml`, and changes to `ops`, `skip_ops`, `operators`,
-`exclude`, `ignore_patterns`, `fail_under` or `sample` (also inside
+`include`, `exclude`, `ignore_patterns`, `fail_under` or `sample` (also inside
 `[[overrides]]`) in `fermut.toml` or `[tool.fermut]`. The list goes to
 stderr, to `suppressions` in the JSON report and to a *Suppressions*
 section in the Markdown report, so `fermut pr-comment` shows it to the
 reviewer whoever made the change. That section also counts the mutants the
 ledger excludes. Files not yet committed or staged are not checked.
+
+## `--include`
+
+Mutate only the files matching a glob, to start with one part of a codebase
+or keep a run to the code that matters. Needs a fermut release newer than
+0.11.0.
+
+```sh
+fermut run src/ --include 'src/api/**' --include 'src/billing.py'
+```
+
+Config:
+
+```toml
+include = ["src/api/**", "src/billing.py"]
+```
+
+Globs are relative to a source root or to the project root, and a directory
+covers everything below it. `exclude` then removes files from what `include`
+keeps. The config list also limits files named on the command line:
+`fermut run src/db.py` mutates nothing here. CLI `--include` replaces the
+config list. fermut warns when `include` leaves no mutants.
 
 ## `--exclude`
 

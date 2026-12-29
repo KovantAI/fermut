@@ -133,8 +133,8 @@ count. The plugin's guard makes Claude Code ask you first when Claude:
 
 - adds a `# fermut: ignore` marker (any form) to a file,
 - edits `.fermut/ledger.toml` or runs `fermut ledger add`,
-- changes `ops`, `skip_ops`, `operators`, `exclude`, `ignore_patterns`,
-  `fail_under` or `sample` in `fermut.toml` or `[tool.fermut]`.
+- changes `ops`, `skip_ops`, `operators`, `include`, `exclude`,
+  `ignore_patterns`, `fail_under` or `sample` in `fermut.toml` or `[tool.fermut]`.
 
 Everything else goes through untouched. The guard is on by default; set
 `"FERMUT_GUARD": "0"` under `"env"` in `.claude/settings.json` to turn it

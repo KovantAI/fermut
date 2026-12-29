@@ -753,6 +753,7 @@ mod tests {
         ("shard", |c| c.shard = Some((1, 2))),
         ("mutants_from", |c| c.mutants_from = Some("r.json".into())),
         ("equiv_detect", |c| c.equiv_detect = false),
+        ("paths", |c| c.include.paths = vec!["a/**".into()]),
         ("exclude", |c| c.exclude = vec!["a/**".into()]),
         ("ignore_patterns", |c| c.ignore_patterns = vec!["x".into()]),
         ("only_dominators", |c| c.only_dominators = true),
@@ -781,6 +782,13 @@ mod tests {
         ("verify_baseline", |c| c.exec.verify_baseline = false),
         ("keep_output", |c| c.exec.keep_output = true),
         ("roots", |c| c.overrides.roots = vec!["/r".into()]),
+        ("roots", |c| c.include.roots = vec!["/r".into()]),
+        // Compiled from `paths`, which is hashed.
+        ("globs", |c| {
+            let mut b = globset::GlobSetBuilder::new();
+            b.add(globset::Glob::new("a").unwrap());
+            c.include.globs = b.build().unwrap()
+        }),
         ("unselected", |c| {
             c.coverage.unselected = Some(Arc::default())
         }),
@@ -857,7 +865,15 @@ mod tests {
 
         // Every setting is listed. `{:#?}` prints fields of `Config` indented
         // by 4 and those of the structs grouped in it by 8.
-        let groups = ["exec", "coverage", "sidecars", "overrides", "high", "low"];
+        let groups = [
+            "exec",
+            "coverage",
+            "sidecars",
+            "overrides",
+            "include",
+            "high",
+            "low",
+        ];
         let mut fields: Vec<String> = format!("{base:#?}")
             .lines()
             .filter_map(|l| {

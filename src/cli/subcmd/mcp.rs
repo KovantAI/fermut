@@ -478,6 +478,7 @@ fn tool_baseline(args: &Value) -> Result<Value> {
             mutate_migrations: false,
             parity: false,
             operators: None,
+            include: Vec::new(),
             exclude: Vec::new(),
         },
     };
@@ -599,6 +600,7 @@ fn tool_run(args: &Value) -> Result<Value> {
         mutate_migrations: false,
         parity: false,
         operators: None,
+        include: Vec::new(),
         exclude: Vec::new(),
     };
     // Build the runtime config the same way `fermut run` does, so a project's

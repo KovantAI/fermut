@@ -143,6 +143,10 @@ pub struct FileConfig {
     pub timeout_factor: Option<f64>,
     /// Per-mutant memory cap, e.g. `"4G"`; `"0"` = off. Unset = auto.
     pub max_memory: Option<String>,
+    /// Mutate only files matching one of these globs, relative to the config's
+    /// directory or `source_root`. `exclude` still applies. Empty = all files.
+    /// mutmut 3's `only_mutate`.
+    pub include: Option<Vec<String>>,
     /// Glob patterns matched against paths relative to `source_root`. Files
     /// (and directories) matching any pattern are pruned during mutation
     /// collection. Examples: `"alembic/**"`, `"tests/integration/**"`,

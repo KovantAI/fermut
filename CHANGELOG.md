@@ -9,6 +9,9 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
 ## [Unreleased]
 
 ### Added
+- `include` globs (config key and `--include`) limit a run to the matching
+  files; `exclude` still applies. `fermut migrate mutmut` writes mutmut's
+  `only_mutate` there instead of leaving it for manual review.
 - `source_root` takes a list (`source_root = ["src", "lib"]`), and `fermut run`,
   `list`, `hom` and `cache` take several `PATH`s: one run, score and cache over
   all of them. `fermut migrate mutmut` writes the list instead of keeping only

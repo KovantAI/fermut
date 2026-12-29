@@ -122,6 +122,7 @@ fn hash_settings(cfg: &Config, purpose: Purpose) -> String {
         equiv_detect,
         fail_under: _,         // a gate on the score, not part of it
         stryker_thresholds: _, // display only
+        include,
         exclude,
         ignore_patterns,
         record_kill_sets: _, // extra output, same verdicts
@@ -311,6 +312,9 @@ fn hash_settings(cfg: &Config, purpose: Purpose) -> String {
         }
         None => h.history("none", ""),
     }
+    if !include.paths.is_empty() {
+        h.history("|include=", list(&sorted(&include.paths)));
+    }
     let excluded = (!exclude.is_empty()).then(|| list(&sorted(exclude)));
     h.history("|exclude=", excluded.unwrap_or_else(none));
     if !ignore_patterns.is_empty() {
@@ -493,6 +497,7 @@ mod tests {
             equiv_detect: false,
             fail_under: None,
             stryker_thresholds: Default::default(),
+            include: Default::default(),
             exclude: Vec::new(),
             ignore_patterns: Vec::new(),
             record_kill_sets: None,

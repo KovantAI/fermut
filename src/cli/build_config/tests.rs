@@ -16,6 +16,7 @@ fn empty_filter() -> FilterArgs {
         mutate_migrations: false,
         parity: false,
         operators: None,
+        include: Vec::new(),
         exclude: Vec::new(),
     }
 }
@@ -1249,4 +1250,83 @@ fn source_roots_without_a_common_project_are_refused() {
     }
     let err = build_config(dirs, run_args(empty_filter())).unwrap_err();
     assert!(err.to_string().contains("no project in common"), "{err}");
+}
+
+/// Files with mutants, relative to `proj`, when `paths` are run with `include`.
+fn included(proj: &Path, paths: &[&str], include: &[&str]) -> Vec<String> {
+    let proj = proj.canonicalize().unwrap();
+    let mut filter = empty_filter();
+    filter.include = include.iter().map(|s| s.to_string()).collect();
+    let paths: Vec<PathBuf> = paths.iter().map(|p| proj.join(p)).collect();
+    let cfg = build_config(paths, run_args(filter)).unwrap();
+    let files: std::collections::BTreeSet<String> = cfg
+        .collect_mutants()
+        .unwrap()
+        .iter()
+        .map(|m| {
+            m.file
+                .strip_prefix(&proj)
+                .unwrap()
+                .to_string_lossy()
+                .replace('\\', "/")
+        })
+        .collect();
+    files.into_iter().collect()
+}
+
+#[test]
+fn include_limits_the_run_whatever_path_is_given() {
+    let tmp = tempfile::tempdir().unwrap();
+    let proj = tmp.path();
+    for f in [
+        "src/api/v1/a.py",
+        "src/api/gen.py",
+        "src/db/api/b.py",
+        "src/c.py",
+    ] {
+        std::fs::create_dir_all(proj.join(f).parent().unwrap()).unwrap();
+        std::fs::write(proj.join(f), "def f(x):\n    return x + 1\n").unwrap();
+    }
+    let config = |include: &str| {
+        let text =
+            format!("source_root = \"src\"\ninclude = [{include}]\nexclude = [\"api/gen.py\"]\n");
+        std::fs::write(proj.join("fermut.toml"), text).unwrap();
+    };
+    // Project-relative, source-relative and a bare directory; exclude applies.
+    for glob in ["'src/api/**'", "'api/**'", "'src/api'", "'src/api/'"] {
+        config(glob);
+        assert_eq!(included(proj, &["src"], &[]), ["src/api/v1/a.py"], "{glob}");
+        // Below, at and outside the included directory.
+        assert_eq!(
+            included(proj, &["src/api/v1"], &[]),
+            ["src/api/v1/a.py"],
+            "{glob}"
+        );
+        assert_eq!(
+            included(proj, &["src/api/v1/a.py"], &[]),
+            ["src/api/v1/a.py"],
+            "{glob}"
+        );
+        assert!(included(proj, &["src/c.py"], &[]).is_empty(), "{glob}");
+        // A config glob isn't relative to PATH: `src/db/api` isn't `api`.
+        assert!(included(proj, &["src/db"], &[]).is_empty(), "{glob}");
+    }
+    // The CLI replaces the list, and may be relative to PATH.
+    assert_eq!(included(proj, &["src"], &["src/c.py"]), ["src/c.py"]);
+    assert_eq!(
+        included(proj, &["src/db"], &["api/**"]),
+        ["src/db/api/b.py"]
+    );
+    // An empty list limits nothing.
+    config("");
+    assert_eq!(included(proj, &["src"], &[]).len(), 3);
+}
+
+#[test]
+fn invalid_include_glob_errors() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut filter = empty_filter();
+    filter.include = vec!["[unterminated".into()];
+    let err = build_config([tmp.path().to_path_buf()], run_args(filter)).unwrap_err();
+    assert!(err.to_string().contains("invalid include glob"), "{err}");
 }

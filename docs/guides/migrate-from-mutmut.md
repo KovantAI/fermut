@@ -113,7 +113,7 @@ silences only that operator on the line, where mutmut's pragma is
 all-or-nothing. See **[Inline ignore](../reference/operators/inline-ignore.md)**.
 
 `fermut migrate mutmut` does all of the above: it rewrites the pragmas
-in place (region forms included) and writes `exclude` /
+in place (region forms included) and writes `include` / `exclude` /
 `ignore_patterns` into the generated config. In a combined pragma
 (`# pragma: no cover, no mutate`) it keeps the other items. Review the diff before
 committing; mutmut pragmas occasionally land on lines where the fermut
@@ -164,7 +164,7 @@ Common-key mapping:
 | `dict_synonyms` (2.x)               | n/a — see *What doesn't translate*                                |
 | `do_not_mutate` (3.x)               | `exclude` (patterns re-rooted under a single `source_root`)               |
 | `do_not_mutate_patterns` (3.x)      | `ignore_patterns`                                                |
-| `only_mutate` (3.x)                 | n/a — narrow `source_root` or list the rest in `exclude`         |
+| `only_mutate` (3.x)                 | `include` (same globs)                                           |
 | `also_copy`                         | n/a — worker mirror copies the source tree by default            |
 | `pre_mutation` (2.x)                | n/a — see *What doesn't translate*                                |
 | `post_mutation` (2.x)               | n/a — see *What doesn't translate*                                |

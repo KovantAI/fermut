@@ -42,7 +42,7 @@ CLI args   >   env vars   >   config file   >   built-in defaults
 
 Each list (`ops`, `skip_ops`) merges independently — a CLI `--ops`
 overrides the file's `ops` but leaves the file's `skip_ops` intact,
-and vice versa. `pytest_args` and `exclude` don't merge: any CLI value
+and vice versa. `pytest_args`, `include` and `exclude` don't merge: any CLI value
 replaces the file's whole list.
 
 This makes the common CI pattern clean: keep `fermut.toml` tuned to

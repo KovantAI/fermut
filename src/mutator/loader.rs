@@ -17,11 +17,15 @@ use super::Mutant;
 /// pruned before descent) are skipped, so excluded subtrees never reach the
 /// parser.
 ///
+/// `include` says whether a file may be mutated at all; `exclude` still
+/// applies to the files it keeps.
+///
 /// `ignore_patterns` are regexes matched against each source line; mutants on
 /// a matching line are dropped, like a `# fermut: ignore` on that line.
 pub fn collect_from_roots(
     roots: &[PathBuf],
     base: &Path,
+    include: impl Fn(&Path) -> bool,
     exclude: &[String],
     ignore_patterns: &[String],
 ) -> Result<Vec<Mutant>> {
@@ -38,6 +42,7 @@ pub fn collect_from_roots(
             .filter_entry(|e| !is_excluded(e.path(), base, &excludes))
             .filter_map(|e| e.ok())
             .filter(move |e| is_python_source(e.path(), root))
+            .filter(|e| include(e.path()))
     });
     for entry in files {
         let path = entry.path();
@@ -73,7 +78,13 @@ pub(crate) fn collect_from_tree(
     exclude: &[String],
     ignore_patterns: &[String],
 ) -> Result<Vec<Mutant>> {
-    collect_from_roots(&[root.to_path_buf()], root, exclude, ignore_patterns)
+    collect_from_roots(
+        &[root.to_path_buf()],
+        root,
+        |_| true,
+        exclude,
+        ignore_patterns,
+    )
 }
 
 fn build_globset(patterns: &[String]) -> Result<Option<GlobSet>> {
@@ -168,7 +179,8 @@ mod tests {
             fs::write(base.join(f), "def f(x):\n    return x + 1\n").unwrap();
         }
         let roots = [base.join("lib"), base.join("src")];
-        let mutants = collect_from_roots(&roots, base, &["src/gen/**".into()], &[]).unwrap();
+        let mutants =
+            collect_from_roots(&roots, base, |_| true, &["src/gen/**".into()], &[]).unwrap();
         let files: std::collections::BTreeSet<_> = mutants
             .iter()
             .map(|m| m.file.strip_prefix(base).unwrap().to_path_buf())

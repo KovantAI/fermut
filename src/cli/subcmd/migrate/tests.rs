@@ -156,12 +156,14 @@ fn mutmut_3_skip_lists_translate_to_exclude_and_ignore_patterns() {
         tx.config.ignore_patterns,
         vec![r"log\.debug\(", r"^\s*assert "]
     );
-    assert_eq!(tx.unmapped.len(), 1);
-    assert_eq!(tx.unmapped[0].0, "only_mutate");
+    // Kept project-relative: `include` takes that form.
+    assert_eq!(tx.config.include, ["src/core/*"]);
+    assert!(tx.unmapped.is_empty(), "{:?}", tx.unmapped);
 
     // The rendered body must parse back to the same regexes.
     let body = render_fermut_body(&tx.config);
     let parsed: toml::Value = toml::from_str(&body).unwrap();
+    assert_eq!(parsed["include"][0].as_str(), Some("src/core/*"));
     let pats: Vec<&str> = parsed["ignore_patterns"]
         .as_array()
         .unwrap()
@@ -559,6 +561,7 @@ fn render_emits_only_set_keys() {
         timeout: Some(60),
         coverage: Some(PathBuf::from(".coverage")),
         isolation: Some("copy"),
+        include: Vec::new(),
         exclude: vec!["migrations/**".into(), "legacy/*.py".into()],
         ignore_patterns: Vec::new(),
     };
@@ -1068,11 +1071,18 @@ fn find_mutmut_table_reads_setup_cfg() {
 }
 
 #[test]
+fn mutmut_only_mutate_reads_the_setup_cfg_form() {
+    let mut tx = Translation::default();
+    translate_mutmut_key("only_mutate", "src/a/*\nsrc/b.py", &mut tx);
+    assert_eq!(tx.config.include, ["src/a/*", "src/b.py"]);
+}
+
+#[test]
 fn mutmut_remaining_keys_translate_or_surface() {
     let mut tx = Translation::default();
     translate_mutmut_key("do_not_mutate", "\"x\"", &mut tx);
     translate_mutmut_key("do_not_mutate_patterns", "\"y\"", &mut tx);
-    translate_mutmut_key("only_mutate", "[\"a\"]", &mut tx);
+    translate_mutmut_key("only_mutate", "[1]", &mut tx);
     translate_mutmut_key("also_copy", "[\"b\"]", &mut tx);
     translate_mutmut_key("simple_output", "true", &mut tx);
     translate_mutmut_key("runner", "\"make test\"", &mut tx);

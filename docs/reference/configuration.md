@@ -17,8 +17,8 @@ Each list (`ops`, `skip_ops`) merges independently — a CLI `--ops`
 overrides the file's `ops` but leaves the file's `skip_ops` intact,
 and vice versa. `pytest_args` does **not** merge: when CLI passes
 any `--pytest-arg`, the full CLI list replaces the file's list.
-`exclude` follows the same replace rule (CLI `--exclude` replaces
-file `exclude` when set).
+`include` and `exclude` follow the same replace rule (CLI `--include` /
+`--exclude` replaces the file's list when set).
 
 Paths in the config file resolve **relative to the config file's
 directory**, not the cwd. Unknown keys are rejected (typos surface
@@ -66,6 +66,7 @@ TOML primitives: `string`, `bool`, `int`, `float`, `array<string>`.
 | `sample_seed`      | `int`           | `0`                                             | Seed for `sample` selection.                                                                       |
 | `shard`            | `string`        | none                                            | `"i/n"` — process only the i-th of n disjoint slices. Both 1-based.                                |
 | `isolation`        | `string`        | `"auto"`                                        | `"auto" \| "copy" \| "hardlink" \| "reflink"`. See [Isolation modes](cli/run-isolation.md#isolation-modes).      |
+| `include`          | `array<string>` | `[]`                                            | Mutate only files matching one of these globs, written relative to `source_root` or to the project root. A directory covers everything below it. `exclude` still applies. Empty = all files. Also limits files named on the command line. Example: `["src/api/**"]`. CLI `--include` (when passed at least once) replaces this list. mutmut 3's `only_mutate`. Needs a fermut release newer than 0.11.0. |
 | `exclude`          | `array<string>` | `[]`                                            | Glob patterns excluding files/directories from mutation collection. Patterns may be written relative to `source_root` or to the project root (`src/...`); both match. Examples: `"tests/integration/**"`, `"vendor/**"`. CLI `--exclude` (when passed at least once) replaces this list. |
 | `ignore_patterns`  | `array<string>` | `[]`                                            | Regexes matched against each source line; every mutant on a matching line is dropped, as if the line carried `# fermut: ignore`. Keyed on line text, so it survives edits elsewhere in the file. Example: `["log\\.debug\\(", "^\\s*raise NotImplementedError"]`. mutmut 3's `do_not_mutate_patterns`. File only — no CLI flag. |
 | `equiv_detect`     | `bool`          | `true`                                          | Run the equivalent-mutant detector on survivors. When `true`, AST-pattern + CPython-bytecode checks promote provably-equivalent survivors to `equivalent` and drop them from the score denominator. Set `false` (or `--no-equiv-detect`) to see the raw `SURVIVED` set. |
@@ -146,7 +147,7 @@ command line, `fermut run src lib` does the same and replaces the config's
 list. Needs a fermut release newer than 0.11.0.
 
 - Each root must exist, and a root inside another one is dropped.
-- `exclude` and `[[overrides]]` globs match relative to any of the roots or
+- `include`, `exclude` and `[[overrides]]` globs match relative to any of the roots or
   to the project root.
 - Without `tests`, fermut looks for `tests/` in the nearest directory that
   holds all the roots, usually the project root.

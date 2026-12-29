@@ -105,6 +105,9 @@ struct FermutConfig {
     /// `excluded-modules` and mutmut `do_not_mutate` (normalized via
     /// [`normalize_excludes_against_source_root`]).
     exclude: Vec<String>,
+    /// Project-relative globs from mutmut `only_mutate`, which `include`
+    /// takes as they are.
+    include: Vec<String>,
     /// Line regexes. Populated from mutmut `do_not_mutate_patterns`.
     ignore_patterns: Vec<String>,
 }
@@ -222,6 +225,7 @@ impl FermutConfig {
             && self.coverage.is_none()
             && self.isolation.is_none()
             && self.exclude.is_empty()
+            && self.include.is_empty()
             && self.ignore_patterns.is_empty()
     }
 }
@@ -357,6 +361,10 @@ fn render_fermut_body(c: &FermutConfig) -> String {
     if let Some(iso) = c.isolation {
         out.push_str(&format!("isolation = \"{iso}\"\n"));
     }
+    if !c.include.is_empty() {
+        let quoted: Vec<String> = c.include.iter().map(|p| toml_quote(p)).collect();
+        out.push_str(&format!("include = [{}]\n", quoted.join(", ")));
+    }
     if !c.exclude.is_empty() {
         out.push_str("exclude = [");
         for (i, p) in c.exclude.iter().enumerate() {
@@ -370,15 +378,15 @@ fn render_fermut_body(c: &FermutConfig) -> String {
         out.push_str("]\n");
     }
     if !c.ignore_patterns.is_empty() {
-        // Regexes carry backslashes, so escape for a TOML basic string.
-        let quoted: Vec<String> = c
-            .ignore_patterns
-            .iter()
-            .map(|p| format!("\"{}\"", p.replace('\\', "\\\\").replace('"', "\\\"")))
-            .collect();
+        let quoted: Vec<String> = c.ignore_patterns.iter().map(|p| toml_quote(p)).collect();
         out.push_str(&format!("ignore_patterns = [{}]\n", quoted.join(", ")));
     }
     out
+}
+
+/// A TOML basic string; regexes carry backslashes.
+fn toml_quote(s: &str) -> String {
+    format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
 }
 
 /// Rewrite `# pragma: no mutate` → `# fermut: ignore` in every `.py` file

@@ -27,7 +27,7 @@ mod chain_order_tests {
         Config {
             source_root: PathBuf::from("."),
             source_roots: Vec::new(),
-            tests: None,
+            tests: Vec::new(),
             jobs: None,
             exec: ExecConfig {
                 timeout_secs: 30,
@@ -92,6 +92,7 @@ mod chain_order_tests {
             equiv_detect: false,
             fail_under: None,
             stryker_thresholds: Default::default(),
+            include: Default::default(),
             exclude: Vec::new(),
             ignore_patterns: Vec::new(),
             record_kill_sets: None,

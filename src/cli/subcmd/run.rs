@@ -948,7 +948,7 @@ mod tests {
         RunOpts {
             paths: vec![root.to_path_buf()],
             cfg_args: RunConfigArgs {
-                tests: Some(root.join("tests")),
+                tests: vec![root.join("tests")],
                 jobs: Some(1),
                 timeout: Some(30),
                 history_path: Some(root.join("history.jsonl")),

@@ -34,7 +34,7 @@ fn runner(smart_order: bool, coverage: Arc<CoverageContexts>) -> PytestRunner {
 
 fn test_config(smart_order: bool, coverage: Arc<CoverageContexts>) -> PytestConfig {
     PytestConfig {
-        tests: PathBuf::from("tests"),
+        tests: vec![PathBuf::from("tests")],
         timeout: Duration::from_secs(30),
         baseline_timeout: Duration::from_secs(300),
         timeout_ceiling: Duration::from_secs(300),
@@ -376,7 +376,7 @@ fn audit_reruns_only_the_killer_in_the_patched_mirror() {
     std::fs::write(&py, "#!/bin/sh\necho FAILED \"$PWD\"\nexit 1\n").unwrap();
     std::fs::set_permissions(&py, std::fs::Permissions::from_mode(0o755)).unwrap();
     let mut r = runner(false, breadth_ctx(&proj));
-    r.tests = proj.join("tests");
+    r.tests = vec![proj.join("tests")];
     r.python = Some(py);
     let m = Arc::new(mutant_in(&proj));
     let src = std::fs::read(&m.file).unwrap();
@@ -412,7 +412,7 @@ fn a_kill_the_tests_cause_without_the_mutant_is_an_error() {
         .unwrap();
         std::fs::set_permissions(&py, std::fs::Permissions::from_mode(0o755)).unwrap();
         let mut r = runner(false, breadth_ctx(&proj));
-        r.tests = proj.join("tests");
+        r.tests = vec![proj.join("tests")];
         r.python = Some(py);
         r.record_kill_sets = true;
         let ids = ["tests/t.py::a".to_string(), "tests/t.py::b".to_string()];
@@ -484,7 +484,7 @@ fn keep_output_attaches_an_errored_runs_output() {
         .unwrap();
         std::fs::set_permissions(&py, std::fs::Permissions::from_mode(0o755)).unwrap();
         let mut r = runner(false, breadth_ctx(&proj));
-        r.tests = proj.join("tests");
+        r.tests = vec![proj.join("tests")];
         r.python = Some(py);
         r.keep_output = keep;
         let ids = ["tests/t.py::a".to_string(), "tests/t.py::b".to_string()];
@@ -531,7 +531,7 @@ fn run_tests_passes_only_the_given_ids() {
     .unwrap();
     std::fs::set_permissions(&py, std::fs::Permissions::from_mode(0o755)).unwrap();
     let mut r = runner(false, breadth_ctx(&proj));
-    r.tests = proj.join("tests");
+    r.tests = vec![proj.join("tests")];
     r.python = Some(py);
     let m = Arc::new(mutant_in(&proj));
     let o = r
@@ -564,7 +564,7 @@ fn limits_timeout_shortens_the_per_mutant_cap() {
     std::fs::write(&py, "#!/bin/sh\nsleep 3\nexit 1\n").unwrap();
     std::fs::set_permissions(&py, std::fs::Permissions::from_mode(0o755)).unwrap();
     let mut r = runner(false, breadth_ctx(&proj));
-    r.tests = proj.join("tests");
+    r.tests = vec![proj.join("tests")];
     r.python = Some(py);
     r.limits.timeout = Duration::from_millis(300);
     let m = Arc::new(mutant_in(&proj));
@@ -594,7 +594,7 @@ fn progress_runner(tmp: &Path, body: &str) -> (PytestRunner, Arc<Mutant>) {
         .unwrap();
     std::fs::set_permissions(&py, std::fs::Permissions::from_mode(0o755)).unwrap();
     let mut r = runner(false, breadth_ctx(&proj));
-    r.tests = proj.join("tests");
+    r.tests = vec![proj.join("tests")];
     r.python = Some(py);
     r.plugin = true;
     r.limits.timeout = Duration::from_secs(1);
@@ -678,7 +678,7 @@ fn memory_cap_kills_a_runaway_allocation() {
     std::fs::write(&py, "#!/bin/sh\nexec python3 -c 'bytearray(1 << 30)'\n").unwrap();
     std::fs::set_permissions(&py, std::fs::Permissions::from_mode(0o755)).unwrap();
     let mut r = runner(false, breadth_ctx(&proj));
-    r.tests = proj.join("tests");
+    r.tests = vec![proj.join("tests")];
     r.python = Some(py);
     let m = Arc::new(mutant_in(&proj));
     let o = r.audit(&m, "tests/t.py::k").unwrap().unwrap();
@@ -697,7 +697,7 @@ fn sole_killer_only_for_a_single_uncaptured_id() {
     std::fs::create_dir_all(proj.join("tests")).unwrap();
     std::fs::write(proj.join("pyproject.toml"), "").unwrap();
     let mut r = runner(false, breadth_ctx(&proj));
-    r.tests = proj.join("tests");
+    r.tests = vec![proj.join("tests")];
     let mirror = crate::runner::build_mirror(&r.tests, IsolationMode::Copy).unwrap();
     // Line 2: covered by two tests.
     let m = Mutant {
@@ -741,7 +741,7 @@ fn baseline_passes_selected_ids_in_mirror_form() {
     .unwrap();
     std::fs::set_permissions(&py, std::fs::Permissions::from_mode(0o755)).unwrap();
     let mut r = runner(false, breadth_ctx(&proj));
-    r.tests = proj.join("tests");
+    r.tests = vec![proj.join("tests")];
     r.python = Some(py);
     let id = |root: &Path| format!("tests/t.py::k[{}/x]", root.display());
     r.limits.baseline_ids = Some(vec![id(&proj)]);
@@ -775,7 +775,7 @@ fn baseline_uses_the_mirror_pytest_temp_root() {
     .unwrap();
     std::fs::set_permissions(&py, std::fs::Permissions::from_mode(0o755)).unwrap();
     let mut r = runner(false, breadth_ctx(&proj));
-    r.tests = proj.join("tests");
+    r.tests = vec![proj.join("tests")];
     r.python = Some(py);
     r.baseline().unwrap();
     let root = std::fs::read_to_string(&seen).unwrap();
@@ -819,7 +819,8 @@ fn plugin_pythonpath_appends_plugin_dir_after_mirror() {
     let tests = tmp.path().join("tests");
     std::fs::create_dir_all(&tests).unwrap();
     std::fs::write(tmp.path().join("pyproject.toml"), "").unwrap();
-    let mirror = crate::runner::build_mirror(&tests, IsolationMode::Copy).unwrap();
+    let mirror =
+        crate::runner::build_mirror(std::slice::from_ref(&tests), IsolationMode::Copy).unwrap();
     assert!(
         mirror.plugin_dir.join("_fermut_reporter.py").is_file(),
         "the mirror ships the reporter module"
@@ -887,7 +888,7 @@ fn sweep_with_recording_and_seed_builds_the_full_command() {
     std::fs::create_dir_all(proj.join("tests")).unwrap();
     std::fs::write(proj.join("pyproject.toml"), "").unwrap();
     let mut r = runner(false, Arc::new(CoverageContexts::default()));
-    r.tests = proj.join("tests");
+    r.tests = vec![proj.join("tests")];
     r.hypothesis_seed = Some(9);
     r.record_kill_sets = true;
     let mirror = crate::runner::build_mirror(&r.tests, IsolationMode::Copy).unwrap();
@@ -898,7 +899,7 @@ fn sweep_with_recording_and_seed_builds_the_full_command() {
     assert!(args.contains(&std::ffi::OsStr::new("--hypothesis-seed=9")));
     assert!(args.contains(&std::ffi::OsStr::new("-rfE")));
     assert!(!args.contains(&std::ffi::OsStr::new("-x")));
-    assert!(args.contains(&mirror.tests.as_os_str()));
+    assert!(args.contains(&mirror.tests[0].as_os_str()));
     assert_eq!(mc.sole, None);
 }
 
@@ -924,7 +925,7 @@ fn baseline_falls_back_to_the_suite_when_ids_overflow_argv() {
     .unwrap();
     std::fs::set_permissions(&py, std::fs::Permissions::from_mode(0o755)).unwrap();
     let mut r = runner(false, breadth_ctx(&proj));
-    r.tests = proj.join("tests");
+    r.tests = vec![proj.join("tests")];
     r.python = Some(py);
     r.hypothesis_seed = Some(9);
     let id = "tests/test_x.py::test_case".to_string();
@@ -964,7 +965,7 @@ fn a_selection_too_long_for_the_command_line_still_runs() {
     .unwrap();
     std::fs::set_permissions(&py, std::fs::Permissions::from_mode(0o755)).unwrap();
     let mut r = runner(false, breadth_ctx(&proj));
-    r.tests = proj.join("tests");
+    r.tests = vec![proj.join("tests")];
     r.python = Some(py);
     let pad = "x".repeat(1000);
     let n = select::argv_room() / pad.len() + 100;

@@ -50,8 +50,16 @@ pub enum ConfigSource {
 impl LoadedConfig {
     /// The configured `source_root` paths, resolved. Empty when unset.
     pub fn source_roots(&self) -> Vec<PathBuf> {
-        let roots = self.file.source_root.iter();
-        roots.map(|p| self.resolve_path(p.clone())).collect()
+        self.resolve_paths(&self.file.source_root)
+    }
+
+    /// The configured `tests` paths, resolved. Empty when unset.
+    pub fn tests(&self) -> Vec<PathBuf> {
+        self.resolve_paths(&self.file.tests)
+    }
+
+    fn resolve_paths(&self, paths: &[PathBuf]) -> Vec<PathBuf> {
+        paths.iter().map(|p| self.resolve_path(p.clone())).collect()
     }
 
     /// Walk `start` and its ancestors looking for `fermut.toml`, then any

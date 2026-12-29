@@ -19,7 +19,7 @@ pub(super) struct Session {
     pub(super) base_dir: PathBuf,
     /// The source tree to measure.
     pub(super) source: PathBuf,
-    pub(super) tests: PathBuf,
+    pub(super) tests: Vec<PathBuf>,
     pub(super) db_path: PathBuf,
     /// `None`: whatever is on PATH.
     pub(super) python: Option<PathBuf>,
@@ -61,7 +61,7 @@ impl Session {
         cmd.args(&self.extra);
         cmd.args(["--collect-only", "--no-cov", "-p", "no:cacheprovider"]);
         self.serial(&mut cmd);
-        cmd.arg(self.relative(&self.tests));
+        cmd.args(self.tests.iter().map(|t| self.relative(t)));
         // Can't spawn is no worse than a failed collection: a refresh with nothing
         // to re-run needs no pytest at all.
         let ok = cmd

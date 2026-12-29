@@ -9,6 +9,17 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
 ## [Unreleased]
 
 ### Added
+- `fermut list --estimate` prints about how much test time the listed mutants
+  need, from the timings earlier runs left in the cache. `--jobs` sets the
+  worker count to estimate for.
+- `include` globs (config key and `--include`) limit a run to the matching
+  files; `exclude` still applies. `fermut migrate mutmut` writes mutmut's
+  `only_mutate` there instead of leaving it for manual review.
+- `tests` takes a list (`tests = ["tests", "integration"]`), and `--tests` on
+  `fermut run` and `fermut coverage` can be repeated, for the pytest and rstest
+  runners. `fermut migrate mutmut` writes the list instead of keeping only the
+  first path, and merges `tests_dir` with
+  `pytest_add_cli_args_test_selection`, as mutmut 3 does.
 - `source_root` takes a list (`source_root = ["src", "lib"]`), and `fermut run`,
   `list`, `hom` and `cache` take several `PATH`s: one run, score and cache over
   all of them. `fermut migrate mutmut` writes the list instead of keeping only
@@ -44,6 +55,23 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
   can't read that and start their history over.
 
 ### Fixed
+- `fermut coverage`, and the refresh inside `fermut run`, apply the config's
+  `pytest_args`. They ignored the key, so tests left out with `--ignore` or
+  `--deselect` still ran while measuring. `--no-cov` is dropped there, and
+  changing `pytest_args` rebuilds the database.
+- A coverage refresh no longer re-runs an edited test file that `--ignore`
+  leaves out. Its tests were recorded and then selected for mutants.
+- `fermut migrate mutmut` reads `do_not_mutate`, `do_not_mutate_patterns` and
+  `pytest_add_cli_args` from `setup.cfg`, where a list is one item per line.
+  They went to manual review. Quotes in a migrated value are escaped.
+- `fermut migrate mutmut` points CI lines that call `mutmut apply` to
+  `fermut show <id> --apply`. It said there was no equivalent.
+- `fermut migrate mutmut` lists `paths_to_mutate` under manual review when
+  `source_paths` overrides it and a path is lost. `tests_dir` written as a list
+  is read as paths; it used to end up in the config as the list's text. In
+  `pytest_add_cli_args_test_selection`, `--opt=value` items such as
+  `--ignore=tests/slow` move to `pytest_args`; other options and node ids go
+  under manual review. An option could end up as the tests path.
 - `fermut coverage` no longer prints `CoverageWarning: Couldn't use data file
   '.coverage.fermut-fingerprints.json': file is not a database` when it
   refreshes an existing `.coverage`. The refresh itself was right.

@@ -8,21 +8,22 @@ use std::path::{Path, PathBuf};
 use anyhow::{anyhow, Context, Result};
 
 use super::{
-    apply_runner_command, as_bool, normalize_excludes_against_source_root, parse_ini_section,
-    parse_string_list, path_list, take_single_path, toml_table_to_strings, unquote, Translation,
+    apply_runner_command, as_bool, list_value, normalize_excludes_against_source_root,
+    parse_ini_section, path_list, toml_table_to_strings, unquote, Translation,
 };
 
 pub(super) fn translate_mutmut(
     project_root: &Path,
     explicit: Option<&Path>,
 ) -> Result<Translation> {
-    let (path, table) = match explicit {
+    let (path, mut table) = match explicit {
         Some(p) => load_table_at(p)?,
         None => find_mutmut_table(project_root)?,
     };
     println!("  source config: {}", path.display());
 
     let mut out = Translation::default();
+    resolve_renamed_keys(&mut table, &mut out);
     for (key, value) in &table {
         translate_mutmut_key(key, value, &mut out);
     }
@@ -32,6 +33,29 @@ pub(super) fn translate_mutmut(
     );
     scan_mutmut_ci(project_root, &mut out.notes);
     Ok(out)
+}
+
+/// When both spellings of the source key are set, keep `source_paths` (mutmut 3
+/// reads only that one) unless it is empty, and drop the other from `table`,
+/// reporting any path that is lost. `tests_dir` and the test selection don't
+/// conflict: mutmut 3 runs both, so both end up in `tests`.
+fn resolve_renamed_keys(table: &mut BTreeMap<String, String>, out: &mut Translation) {
+    let find = |name: &str| table.keys().find(|k| k.replace('-', "_") == name).cloned();
+    let (Some(old), Some(new)) = (find("paths_to_mutate"), find("source_paths")) else {
+        return;
+    };
+    let new_paths = path_list(&table[&new]);
+    if new_paths.is_empty() {
+        table.remove(&new);
+        return;
+    }
+    let raw = table.remove(&old).unwrap_or_default();
+    if path_list(&raw).iter().any(|p| !new_paths.contains(p)) {
+        out.unmapped.push((
+            old,
+            format!("conflicts with `{new}`, which was used instead (dropped value was `{raw}`; mutmut 3 reads only `source_paths`). Check the result."),
+        ));
+    }
 }
 
 /// mutmut CLI invocations → fermut. First match wins, so subcommands
@@ -49,7 +73,7 @@ const MUTMUT_CI_TRANSLATIONS: &[(&str, &str)] = &[
     ("tests-for-mutant", "`fermut explain <id>`"),
     ("results", "`fermut results`"),
     ("browse", "`fermut show` or `fermut dashboard`"),
-    ("apply", "no equivalent: `fermut show <id>` prints the diff"),
+    ("apply", "`fermut show <id> --apply`"),
     ("show", "`fermut show <id>`"),
     ("badge", "`fermut badge`"),
     ("html", "`fermut run --html out.html`"),
@@ -191,20 +215,52 @@ pub(super) fn translate_mutmut_key(key: &str, raw: &str, out: &mut Translation) 
                 out.config.source_root = roots;
             }
         }
-        "tests_dir" => {
-            out.config.tests = Some(PathBuf::from(unquote(raw)));
-        }
-        "pytest_add_cli_args_test_selection" => {
-            if let Some(p) = take_single_path(
-                raw,
-                key,
-                "fermut takes one tests path — append the rest to `pytest_args` if you need them on the pytest command line.",
-                out,
-            ) {
-                out.config.tests = Some(p);
+        // `tests_dir` is a string in 2.x and a list in 3.x.
+        "tests_dir" | "pytest_add_cli_args_test_selection" => {
+            // The selection is one item per line in `setup.cfg`, so a comma
+            // belongs to its item; only `tests_dir` can be `a, b`.
+            let entries = match list_value(raw) {
+                Some(items) if norm != "tests_dir" => {
+                    items.into_iter().map(PathBuf::from).collect()
+                }
+                _ => path_list(raw),
+            };
+            // `--ignore=dir` holds its own value: a pytest arg wherever it is.
+            let (whole, entries): (Vec<_>, Vec<_>) = entries.into_iter().partition(|p| {
+                let s = p.to_string_lossy();
+                s.starts_with("--") && s.contains('=')
+            });
+            let whole = whole.iter().map(|p| p.display().to_string());
+            out.config.pytest_args.extend(whole);
+            // Other options may follow the paths (`-m unit`); their values
+            // can't be told from paths, so everything from the first one on is
+            // left to the user. So are node ids: `tests` takes files.
+            let is_option = |p: &PathBuf| p.to_string_lossy().starts_with('-');
+            let end = entries.iter().position(is_option).unwrap_or(entries.len());
+            let (paths, options) = entries.split_at(end);
+            let is_node_id = |p: &&PathBuf| p.to_string_lossy().contains("::");
+            let (ids, paths): (Vec<_>, Vec<_>) = paths.iter().partition(is_node_id);
+            for p in paths {
+                if !out.config.tests.contains(p) {
+                    out.config.tests.push(p.clone());
+                }
+            }
+            let rest: Vec<String> = ids
+                .into_iter()
+                .chain(options)
+                .map(|p| p.display().to_string())
+                .collect();
+            if !rest.is_empty() {
+                out.unmapped.push((
+                    key.into(),
+                    format!(
+                        "`{}` left out: `tests` takes directories and files. Put pytest options in `pytest_args`.",
+                        rest.join(" ")
+                    ),
+                ));
             }
         }
-        "pytest_add_cli_args" => match parse_string_list(raw) {
+        "pytest_add_cli_args" => match list_value(raw) {
             Some(args) => out.config.pytest_args.extend(args),
             None => out.unmapped.push((
                 key.into(),
@@ -224,24 +280,27 @@ pub(super) fn translate_mutmut_key(key: &str, raw: &str, out: &mut Translation) 
         // Known mutmut keys without an equivalent — surface them so the
         // user knows what we dropped, with the *original* hyphen/underscore
         // spelling preserved.
-        "do_not_mutate" => match parse_string_list(raw) {
+        "do_not_mutate" => match list_value(raw) {
             Some(globs) => out.config.exclude.extend(globs),
             None => out.unmapped.push((
                 key.into(),
                 format!("expected a list of globs, got `{raw}`. Move them to `exclude` by hand."),
             )),
         },
-        "do_not_mutate_patterns" => match parse_string_list(raw) {
+        "do_not_mutate_patterns" => match list_value(raw) {
             Some(pats) => out.config.ignore_patterns.extend(pats),
             None => out.unmapped.push((
                 key.into(),
                 format!("expected a list of regexes, got `{raw}`. Move them to `ignore_patterns` by hand."),
             )),
         },
-        "only_mutate" => out.unmapped.push((
-            key.into(),
-            format!("fermut has no include list (value was `{raw}`); narrow `source_root` or list the rest in `exclude`."),
-        )),
+        "only_mutate" => match list_value(raw) {
+            Some(globs) => out.config.include.extend(globs),
+            None => out.unmapped.push((
+                key.into(),
+                format!("expected a list of globs, got `{raw}`. Move them to `include` by hand."),
+            )),
+        },
         "backup" => out.unmapped.push((
             key.into(),
             "fermut writes per-worker mirrors; nothing to back up. Drop this key.".into(),

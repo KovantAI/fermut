@@ -26,12 +26,13 @@ fermut migrate <FROM> [PATH] [--config PATH] [--pyproject] [--force]
 |------------------------------------------------------------|---------------------------------------------|
 | `[tool.mutmut].paths_to_mutate` (2.x, earlier 3.x)          | `source_root` (a list when there are several) |
 | `[tool.mutmut].source_paths` (current)                       | `source_root` (a list when there are several) |
-| `[tool.mutmut].tests_dir` (2.x, earlier 3.x)                | `tests`                                     |
-| `[tool.mutmut].pytest_add_cli_args_test_selection` (current) | `tests`                                     |
+| `[tool.mutmut].tests_dir` (2.x, earlier 3.x)                | `tests` (a list when there are several)     |
+| `[tool.mutmut].pytest_add_cli_args_test_selection` (current) | `tests`, together with `tests_dir`; `--opt=value` items go to `pytest_args` |
 | `[tool.mutmut].runner` (2.x)                               | `runner` + `pytest_args`                    |
 | `[tool.mutmut].pytest_add_cli_args` (3.x)                  | `pytest_args`                               |
 | `[tool.mutmut].use_coverage = true` (2.x)                  | `coverage = ".coverage"`                    |
 | `[tool.mutmut].mutate_only_covered_lines = true` (3.x)     | `coverage = ".coverage"`                    |
+| `[tool.mutmut].only_mutate` (3.x globs)                    | `include`                                   |
 | `[tool.mutmut].do_not_mutate` (3.x globs)                  | `exclude` (re-rooted under a single `source_root`)   |
 | `[tool.mutmut].do_not_mutate_patterns` (3.x regexes)       | `ignore_patterns`                           |
 | `# pragma: no mutate` in `.py`, also inside a combined pragma (`# pragma: no cover, no mutate`), whose other items stay | `# fermut: ignore` |
@@ -47,9 +48,12 @@ The migrator prints a "manual review" report listing every key it
 couldn't map, with a short reason. Common cases:
 
 - mutmut: `backup`, `dict_synonyms`, `also_copy`, `pre_mutation`,
-  `post_mutation`, `simple_output`, `only_mutate` (fermut has no include
-  list; narrow `source_root` or use `exclude`), `timeout_multiplier`,
+  `post_mutation`, `simple_output`, `timeout_multiplier`,
   `timeout_constant`, `max_stack_depth`, `debug`, `use_setproctitle`.
+- mutmut: `paths_to_mutate` beside `source_paths`, when they name different
+  paths. `source_paths` is used.
+- mutmut: pytest options without `=` (`-m unit`) and node ids in
+  `pytest_add_cli_args_test_selection`. `tests` takes directories and files.
 - mutmut: lines in CI files (`.github/workflows/*.yml`, `tox.ini`,
   `noxfile.py`, `Makefile`, `.pre-commit-config.yaml`, `.gitlab-ci.yml`,
   `.gitignore`) that call mutmut or ignore `mutants/`, each with its

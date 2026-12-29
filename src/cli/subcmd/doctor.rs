@@ -673,18 +673,13 @@ fn check_gotchas(loaded: Option<&LoadedConfig>) -> Vec<Check> {
         ));
     }
 
-    // Tests directory sanity.
-    let tests_rel = loaded
-        .file
-        .tests
-        .as_deref()
-        .map(|p| loaded.base_dir.join(p));
-    if let Some(t) = tests_rel {
-        if !t.is_dir() {
+    // Tests paths sanity.
+    for t in loaded.tests() {
+        if !t.exists() {
             out.push(Check::fail(
                 "tests",
                 format!("{} does not exist", t.display()),
-                "create the directory or fix `tests = ...` in the config",
+                "create it or fix `tests = ...` in the config",
             ));
         }
     }

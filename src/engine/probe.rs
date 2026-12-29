@@ -126,7 +126,7 @@ pub fn probe(cfg: &Config, select: Option<&Selection>) -> Result<CacheProbe> {
     if let (CacheScope::Coverage, Some(ctx)) = (cfg.sidecars.cache_scope, &cfg.coverage.contexts) {
         files.cov = Some(CovIdentity::build(
             ctx,
-            &cfg.tests_path(),
+            &cfg.tests_paths(),
             files.hashes.keys().map(std::path::PathBuf::as_path),
         ));
     }
@@ -135,7 +135,7 @@ pub fn probe(cfg: &Config, select: Option<&Selection>) -> Result<CacheProbe> {
         mutants.retain(|m| ids.contains(&m.id));
     }
     let prefix = compute_scope_prefix(cfg);
-    let tree = TestTree::walk(&cfg.tests_path());
+    let tree = TestTree::walk(&cfg.tests_paths());
     // The narrowing the last baseline's deselection gives a run, as `prepare`.
     let narrowed = cache
         .deselection(&deselection_key(cfg, &prefix, &tree))
@@ -410,7 +410,7 @@ mod tests {
         let mut files = analyze_unique_files(&all, false, false);
         files.root = crate::util::root::resolve_root(&cfg.source_root);
         let prefix = compute_scope_prefix(&cfg);
-        let tree = TestTree::walk(&cfg.tests_path());
+        let tree = TestTree::walk(&cfg.tests_paths());
         let m = all.iter().find(|m| m.line == 1).unwrap();
         let key = m.relative_key(&files.root);
         let hash = mutant_identity_hash(&cfg, m, &files.hashes, &files.scope_maps, None).unwrap();
@@ -525,7 +525,7 @@ mod tests {
         let root = crate::util::root::resolve_root(&cfg.source_root);
         let files = analyze_unique_files(&all, false, false);
         let prefix = compute_scope_prefix(&cfg);
-        let tree = TestTree::walk(&cfg.tests_path());
+        let tree = TestTree::walk(&cfg.tests_paths());
         let on = |line: u32| all.iter().filter(move |m| m.line == line);
         let (l1, l2): (Vec<_>, Vec<_>) = (on(1).collect(), on(2).collect());
         assert!(l1.len() >= 8 && l2.len() >= 2 && on(3).count() > 0);

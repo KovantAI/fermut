@@ -69,6 +69,7 @@ pub struct Discovery {
 }
 
 pub struct UnittestRunner {
+    /// One: `discover -s` takes a single directory (`build_config` checks).
     pub(super) tests: PathBuf,
     pub(super) limits: RunLimits,
     pub(super) isolation: IsolationMode,
@@ -158,7 +159,7 @@ impl UnittestRunner {
             .arg("unittest")
             .arg("discover")
             .arg("-s")
-            .arg(&mirror.tests)
+            .args(&mirror.tests)
             .arg("-p")
             .arg(&self.pattern);
         if let Some(top) = top {
@@ -186,7 +187,7 @@ impl UnittestRunner {
         let mut cmd = Command::new(super::python::absolute_program(&self.python));
         cmd.arg("-c")
             .arg(script)
-            .arg(&mirror.tests)
+            .args(&mirror.tests)
             .arg(&self.pattern)
             .arg(top.unwrap_or_default())
             .current_dir(cwd)
@@ -209,7 +210,7 @@ impl Runner for UnittestRunner {
 
     fn run(&self, mutant: &Arc<Mutant>) -> Result<MutantOutcome> {
         run_patched(
-            &self.tests,
+            std::slice::from_ref(&self.tests),
             self.isolation,
             Some(&self.python),
             mutant,
@@ -260,7 +261,11 @@ impl Runner for UnittestRunner {
     fn baseline(&self) -> Result<BaselineStatus> {
         // Run the unmutated suite once via `unittest discover`, capped at
         // `--baseline-timeout` so a hanging suite can't stall the run forever.
-        let mirror = build_baseline_mirror(&self.tests, self.isolation, Some(&self.python))?;
+        let mirror = build_baseline_mirror(
+            std::slice::from_ref(&self.tests),
+            self.isolation,
+            Some(&self.python),
+        )?;
 
         // Zero-collection guard: `unittest discover` with no matching tests
         // exits 0, so the baseline would vacuously "pass" and then EVERY mutant
@@ -437,7 +442,7 @@ mod schemata {
     impl SchemaInner for UnittestRunner {
         fn schema_env(&self) -> SchemaEnv {
             SchemaEnv {
-                tests: self.tests.clone(),
+                tests: vec![self.tests.clone()],
                 isolation: self.isolation,
                 python: self.python.clone(),
                 private_home: self.private_home,
@@ -461,7 +466,7 @@ mod schemata {
                 "serve-unittest".into(),
                 mirror.root.clone().into(),
                 schema_json.into(),
-                mirror.tests.clone().into(),
+                mirror.tests[0].clone().into(),
                 self.pattern.clone().into(),
                 top.unwrap_or_default().into(),
                 cwd.into(),
@@ -753,7 +758,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         project_with_test(tmp.path(), "widget_test.py");
         let mirror =
-            crate::runner::build_mirror(&tmp.path().join("tests"), IsolationMode::Auto).unwrap();
+            crate::runner::build_mirror(&[tmp.path().join("tests")], IsolationMode::Auto).unwrap();
         // Default pattern misses `*_test.py` → 0; the convention pattern finds 1.
         let r_default = runner(tmp.path().join("tests"), py.clone(), None);
         assert_eq!(r_default.count_tests(&mirror), Some(0));
@@ -975,7 +980,8 @@ mod tests {
         let (dir, _calc) = project();
         let py = exiting_python(dir.path(), 1);
         let tests = dir.path().join("tests");
-        let mirror = crate::runner::build_mirror(&tests, IsolationMode::Copy).unwrap();
+        let mirror =
+            crate::runner::build_mirror(std::slice::from_ref(&tests), IsolationMode::Copy).unwrap();
         assert_eq!(runner(tests, py, None).count_tests(&mirror), None);
     }
 }

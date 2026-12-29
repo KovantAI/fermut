@@ -95,7 +95,7 @@ struct Translation {
 #[derive(Debug, Default)]
 struct FermutConfig {
     source_root: Vec<PathBuf>,
-    tests: Option<PathBuf>,
+    tests: Vec<PathBuf>,
     runner: Option<&'static str>,
     pytest_args: Vec<String>,
     timeout: Option<u64>,
@@ -105,6 +105,9 @@ struct FermutConfig {
     /// `excluded-modules` and mutmut `do_not_mutate` (normalized via
     /// [`normalize_excludes_against_source_root`]).
     exclude: Vec<String>,
+    /// Project-relative globs from mutmut `only_mutate`, which `include`
+    /// takes as they are.
+    include: Vec<String>,
     /// Line regexes. Populated from mutmut `do_not_mutate_patterns`.
     ignore_patterns: Vec<String>,
 }
@@ -215,13 +218,14 @@ pub fn migrate(opts: MigrateOpts) -> Result<()> {
 impl FermutConfig {
     fn is_empty(&self) -> bool {
         self.source_root.is_empty()
-            && self.tests.is_none()
+            && self.tests.is_empty()
             && self.runner.is_none()
             && self.pytest_args.is_empty()
             && self.timeout.is_none()
             && self.coverage.is_none()
             && self.isolation.is_none()
             && self.exclude.is_empty()
+            && self.include.is_empty()
             && self.ignore_patterns.is_empty()
     }
 }
@@ -265,25 +269,6 @@ fn normalize_excludes_against_source_root(out: &mut Translation) {
     out.notes.extend(warnings);
 }
 
-/// Parse a config value that fermut treats as a *single* path but the source
-/// tool may express as several ("src/, lib/" or a TOML list). Returns the
-/// first path, and when extra entries were present pushes a note joining
-/// `key`/`raw` with `on_extra` (the tool-specific fallback advice) so nothing
-/// is silently dropped.
-fn take_single_path(
-    raw: &str,
-    key: &str,
-    on_extra: &str,
-    out: &mut Translation,
-) -> Option<PathBuf> {
-    let paths = path_list(raw);
-    if paths.len() > 1 {
-        out.notes
-            .push(format!("`{key}` had multiple entries ({raw}); {on_extra}"));
-    }
-    paths.into_iter().next()
-}
-
 /// Parse a shell-style runner command (`"python -m pytest -x -q"`) into
 /// `runner` + `pytest_args`. When neither pytest nor unittest is recognized,
 /// push an unmapped entry under `source_key` so the command surfaces under
@@ -319,34 +304,19 @@ fn apply_runner_command(cmd: &str, source_key: &str, out: &mut Translation) {
 
 fn render_fermut_body(c: &FermutConfig) -> String {
     let mut out = String::new();
-    match c.source_root.as_slice() {
-        [] => {}
-        [p] => out.push_str(&format!("source_root = \"{}\"\n", p.display())),
-        many => {
-            let quoted: Vec<String> = many
-                .iter()
-                .map(|p| format!("\"{}\"", p.display()))
-                .collect();
-            out.push_str(&format!("source_root = [{}]\n", quoted.join(", ")));
+    for (key, paths) in [("source_root", &c.source_root), ("tests", &c.tests)] {
+        let shown: Vec<String> = paths.iter().map(|p| p.display().to_string()).collect();
+        match shown.as_slice() {
+            [] => {}
+            [p] => out.push_str(&format!("{key} = \"{p}\"\n")),
+            many => out.push_str(&format!("{key} = {}\n", toml_list(many))),
         }
-    }
-    if let Some(p) = &c.tests {
-        out.push_str(&format!("tests = \"{}\"\n", p.display()));
     }
     if let Some(r) = c.runner {
         out.push_str(&format!("runner = \"{r}\"\n"));
     }
     if !c.pytest_args.is_empty() {
-        out.push_str("pytest_args = [");
-        for (i, a) in c.pytest_args.iter().enumerate() {
-            if i > 0 {
-                out.push_str(", ");
-            }
-            out.push('"');
-            out.push_str(a);
-            out.push('"');
-        }
-        out.push_str("]\n");
+        out.push_str(&format!("pytest_args = {}\n", toml_list(&c.pytest_args)));
     }
     if let Some(t) = c.timeout {
         out.push_str(&format!("timeout = {t}\n"));
@@ -357,28 +327,28 @@ fn render_fermut_body(c: &FermutConfig) -> String {
     if let Some(iso) = c.isolation {
         out.push_str(&format!("isolation = \"{iso}\"\n"));
     }
+    if !c.include.is_empty() {
+        out.push_str(&format!("include = {}\n", toml_list(&c.include)));
+    }
     if !c.exclude.is_empty() {
-        out.push_str("exclude = [");
-        for (i, p) in c.exclude.iter().enumerate() {
-            if i > 0 {
-                out.push_str(", ");
-            }
-            out.push('"');
-            out.push_str(p);
-            out.push('"');
-        }
-        out.push_str("]\n");
+        out.push_str(&format!("exclude = {}\n", toml_list(&c.exclude)));
     }
     if !c.ignore_patterns.is_empty() {
-        // Regexes carry backslashes, so escape for a TOML basic string.
-        let quoted: Vec<String> = c
-            .ignore_patterns
-            .iter()
-            .map(|p| format!("\"{}\"", p.replace('\\', "\\\\").replace('"', "\\\"")))
-            .collect();
-        out.push_str(&format!("ignore_patterns = [{}]\n", quoted.join(", ")));
+        out.push_str(&format!(
+            "ignore_patterns = {}\n",
+            toml_list(&c.ignore_patterns)
+        ));
     }
     out
+}
+
+/// A TOML array of basic strings; regexes carry backslashes.
+fn toml_list(items: &[String]) -> String {
+    let quoted: Vec<String> = items
+        .iter()
+        .map(|s| format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\"")))
+        .collect();
+    format!("[{}]", quoted.join(", "))
 }
 
 /// Rewrite `# pragma: no mutate` → `# fermut: ignore` in every `.py` file
@@ -539,6 +509,24 @@ fn path_list(raw: &str) -> Vec<PathBuf> {
         .filter(|p| !p.is_empty())
         .map(PathBuf::from)
         .collect()
+}
+
+/// A list-valued mutmut 3 key: a TOML list, or `setup.cfg`'s one item per line,
+/// taken literally as mutmut does. A quoted scalar comes from pyproject.toml,
+/// where mutmut wants a list too, and gives `None`.
+fn list_value(raw: &str) -> Option<Vec<String>> {
+    let v = raw.trim();
+    let toml_list = || toml::from_str::<toml::Table>(&format!("v = {v}")).is_ok();
+    if v.starts_with(['"', '\'']) || (v.starts_with('[') && toml_list()) {
+        return parse_string_list(v);
+    }
+    Some(
+        v.lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty())
+            .map(String::from)
+            .collect(),
+    )
 }
 
 /// Parse a TOML list of strings (`["-x", "-q"]`) into `Vec<String>`.

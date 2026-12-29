@@ -30,7 +30,9 @@ pub struct Config {
     /// The trees to mutate below `source_root` when several were given. Empty:
     /// all of `source_root`. Read it through [`Config::roots`].
     pub source_roots: Vec<PathBuf>,
-    pub tests: Option<PathBuf>,
+    /// The test trees or files; empty: the default. Read them through
+    /// [`Config::tests_paths`].
+    pub tests: Vec<PathBuf>,
     pub jobs: Option<usize>,
     /// How mutants execute: runner, interpreter, isolation, timeouts, memory;
     /// see [`ExecConfig`].
@@ -112,6 +114,8 @@ pub struct Config {
     pub fail_under: Option<f64>,
     /// `stryker_thresholds`: score colour bands in the `--stryker` report.
     pub stryker_thresholds: StrykerThresholds,
+    /// The only files to mutate, before `exclude`. Empty = every file.
+    pub include: IncludePaths,
     /// Glob patterns matched against paths relative to `source_root` during
     /// mutation collection. `build_config` has already added each glob
     /// rebased from the project root and the configured `source_root`. Matching files and directories are pruned before
@@ -490,6 +494,29 @@ impl PathOverrides {
     }
 }
 
+/// The resolved `include` globs and the roots they are relative to, as in
+/// [`PathOverrides`].
+#[derive(Debug, Clone, Default)]
+pub struct IncludePaths {
+    pub roots: Vec<PathBuf>,
+    pub paths: Vec<String>,
+    pub globs: globset::GlobSet,
+}
+
+impl IncludePaths {
+    /// Whether `file` (absolute) may be mutated. A glob naming a directory
+    /// covers everything below it, as in `exclude`.
+    pub fn allows(&self, file: &Path) -> bool {
+        self.paths.is_empty()
+            || self.roots.iter().any(|r| {
+                file.strip_prefix(r).is_ok_and(|rel| {
+                    rel.ancestors()
+                        .any(|p| !p.as_os_str().is_empty() && self.globs.is_match(p))
+                })
+            })
+    }
+}
+
 impl Config {
     /// The trees to mutate.
     pub fn roots(&self) -> &[PathBuf] {
@@ -502,18 +529,26 @@ impl Config {
 
     /// Every mutation candidate under [`Config::roots`].
     pub fn collect_mutants(&self) -> anyhow::Result<Vec<crate::mutator::Mutant>> {
-        crate::mutator::collect_from_roots(
+        let mutants = crate::mutator::collect_from_roots(
             self.roots(),
             &self.source_root,
+            |f| self.include.allows(f),
             &self.exclude,
             &self.ignore_patterns,
-        )
+        )?;
+        // A typo here would otherwise look like a clean run.
+        if mutants.is_empty() && !self.include.paths.is_empty() {
+            eprintln!(
+                "warning: no mutants in the files `include` allows ({})",
+                self.include.paths.join(", ")
+            );
+        }
+        Ok(mutants)
     }
 
-    pub fn tests_path(&self) -> PathBuf {
-        self.tests
-            .clone()
-            .unwrap_or_else(|| crate::util::root::default_tests_dir(&self.source_root))
+    /// The test trees or files the runner gets; never empty.
+    pub fn tests_paths(&self) -> Vec<PathBuf> {
+        crate::util::root::tests_or_default(&self.tests, &self.source_root)
     }
 
     /// The most a mutant run may take, extension included: an explicit

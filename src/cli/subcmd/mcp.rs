@@ -478,6 +478,7 @@ fn tool_baseline(args: &Value) -> Result<Value> {
             mutate_migrations: false,
             parity: false,
             operators: None,
+            include: Vec::new(),
             exclude: Vec::new(),
         },
     };
@@ -517,7 +518,7 @@ fn tool_coverage(args: &Value) -> Result<Value> {
     let refreshed = super::coverage::coverage(super::coverage::CoverageArgs {
         path: PathBuf::from(str_arg(args, "path").unwrap_or(".")),
         source: None,
-        tests: None,
+        tests: Vec::new(),
         full: args.get("full").and_then(Value::as_bool).unwrap_or(false),
         output: None,
         python: str_arg(args, "python").map(PathBuf::from),
@@ -599,6 +600,7 @@ fn tool_run(args: &Value) -> Result<Value> {
         mutate_migrations: false,
         parity: false,
         operators: None,
+        include: Vec::new(),
         exclude: Vec::new(),
     };
     // Build the runtime config the same way `fermut run` does, so a project's
@@ -606,7 +608,7 @@ fn tool_run(args: &Value) -> Result<Value> {
     let mut cfg = crate::cli::build_config::build_config(
         str_arg(args, "path").map(PathBuf::from),
         crate::cli::RunConfigArgs {
-            tests,
+            tests: tests.into_iter().collect(),
             jobs,
             timeout,
             python,

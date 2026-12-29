@@ -16,6 +16,7 @@ fn empty_filter() -> FilterArgs {
         mutate_migrations: false,
         parity: false,
         operators: None,
+        include: Vec::new(),
         exclude: Vec::new(),
     }
 }
@@ -24,7 +25,7 @@ fn empty_filter() -> FilterArgs {
 /// given `filter`. Tests tweak individual fields before calling.
 fn run_args(filter: FilterArgs) -> RunConfigArgs {
     RunConfigArgs {
-        tests: None,
+        tests: Vec::new(),
         jobs: None,
         timeout: None,
         no_ty_filter: false,
@@ -995,7 +996,7 @@ fn sidecar_stale_project(schema: &str) -> (tempfile::TempDir, PathBuf) {
     let conn = rusqlite::Connection::open(&db).unwrap();
     conn.execute_batch(schema).unwrap();
     drop(conn);
-    crate::coverage::fingerprints::seed_fingerprints(&db, &root.join("tests"), &root, &root);
+    crate::coverage::fingerprints::seed_fingerprints(&db, &[root.join("tests")], &root, &root);
     std::fs::write(&src, "x = 2\n").unwrap();
     set_mtime(&src, 1000);
     set_mtime(&db, 2000);
@@ -1017,7 +1018,7 @@ fn content_stale_auto_coverage_is_refreshed_and_kept() {
     );
     let mut out = None;
     let log = logged(|| out = Some(call(root.clone(), None).unwrap()));
-    assert!(log.contains("refreshing it incrementally"), "{log}");
+    assert!(log.contains("changed); refreshing it"), "{log}");
     assert!(!log.contains("ignoring auto-discovered coverage"), "{log}");
     let cfg = out.unwrap();
     assert_eq!(cfg.coverage.path, Some(root.join(".coverage")));
@@ -1064,7 +1065,7 @@ fn config_default_coverage_db_is_refreshed_like_auto() {
     std::fs::write(root.join("fermut.toml"), "coverage = \".coverage\"\n").unwrap();
     let mut out = None;
     let log = logged(|| out = Some(call(root.clone(), None).unwrap()));
-    assert!(log.contains("refreshing it incrementally"), "{log}");
+    assert!(log.contains("changed); refreshing it"), "{log}");
     let cfg = out.unwrap();
     assert_eq!(cfg.coverage.path, Some(root.join(".coverage")));
     assert!(cfg.coverage.note.is_none());
@@ -1219,7 +1220,7 @@ fn several_source_roots_from_the_cli() {
     let cfg = build(vec![root.join("src"), root.join("lib")]).unwrap();
     assert_eq!(cfg.source_root, root);
     assert_eq!(cfg.roots(), [root.join("lib"), root.join("src")]);
-    assert_eq!(cfg.tests_path(), root.join("tests"));
+    assert_eq!(cfg.tests_paths(), [root.join("tests")]);
     assert_eq!(files(&cfg), ["src/a.py".to_string()].into());
 
     // `PATH`s replace the config's roots, and find its file above them.
@@ -1249,4 +1250,128 @@ fn source_roots_without_a_common_project_are_refused() {
     }
     let err = build_config(dirs, run_args(empty_filter())).unwrap_err();
     assert!(err.to_string().contains("no project in common"), "{err}");
+}
+
+/// Files with mutants, relative to `proj`, when `paths` are run with `include`.
+fn included(proj: &Path, paths: &[&str], include: &[&str]) -> Vec<String> {
+    let proj = proj.canonicalize().unwrap();
+    let mut filter = empty_filter();
+    filter.include = include.iter().map(|s| s.to_string()).collect();
+    let paths: Vec<PathBuf> = paths.iter().map(|p| proj.join(p)).collect();
+    let cfg = build_config(paths, run_args(filter)).unwrap();
+    let files: std::collections::BTreeSet<String> = cfg
+        .collect_mutants()
+        .unwrap()
+        .iter()
+        .map(|m| {
+            m.file
+                .strip_prefix(&proj)
+                .unwrap()
+                .to_string_lossy()
+                .replace('\\', "/")
+        })
+        .collect();
+    files.into_iter().collect()
+}
+
+#[test]
+fn include_limits_the_run_whatever_path_is_given() {
+    let tmp = tempfile::tempdir().unwrap();
+    let proj = tmp.path();
+    for f in [
+        "src/api/v1/a.py",
+        "src/api/gen.py",
+        "src/db/api/b.py",
+        "src/c.py",
+    ] {
+        std::fs::create_dir_all(proj.join(f).parent().unwrap()).unwrap();
+        std::fs::write(proj.join(f), "def f(x):\n    return x + 1\n").unwrap();
+    }
+    let config = |include: &str| {
+        let text =
+            format!("source_root = \"src\"\ninclude = [{include}]\nexclude = [\"api/gen.py\"]\n");
+        std::fs::write(proj.join("fermut.toml"), text).unwrap();
+    };
+    // Project-relative, source-relative and a bare directory; exclude applies.
+    for glob in ["'src/api/**'", "'api/**'", "'src/api'", "'src/api/'"] {
+        config(glob);
+        assert_eq!(included(proj, &["src"], &[]), ["src/api/v1/a.py"], "{glob}");
+        // Below, at and outside the included directory.
+        assert_eq!(
+            included(proj, &["src/api/v1"], &[]),
+            ["src/api/v1/a.py"],
+            "{glob}"
+        );
+        assert_eq!(
+            included(proj, &["src/api/v1/a.py"], &[]),
+            ["src/api/v1/a.py"],
+            "{glob}"
+        );
+        assert!(included(proj, &["src/c.py"], &[]).is_empty(), "{glob}");
+        // A config glob isn't relative to PATH: `src/db/api` isn't `api`.
+        assert!(included(proj, &["src/db"], &[]).is_empty(), "{glob}");
+    }
+    // The CLI replaces the list, and may be relative to PATH.
+    assert_eq!(included(proj, &["src"], &["src/c.py"]), ["src/c.py"]);
+    assert_eq!(
+        included(proj, &["src/db"], &["api/**"]),
+        ["src/db/api/b.py"]
+    );
+    // An empty list limits nothing.
+    config("");
+    assert_eq!(included(proj, &["src"], &[]).len(), 3);
+}
+
+#[test]
+fn invalid_include_glob_errors() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut filter = empty_filter();
+    filter.include = vec!["[unterminated".into()];
+    let err = build_config([tmp.path().to_path_buf()], run_args(filter)).unwrap_err();
+    assert!(err.to_string().contains("invalid include glob"), "{err}");
+}
+
+#[test]
+fn several_tests_paths_from_config_or_repeated_flag() {
+    use clap::Parser;
+    #[derive(Parser)]
+    struct Run {
+        #[command(flatten)]
+        args: RunConfigArgs,
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    for d in ["src", "tests", "integration", "e2e"] {
+        std::fs::create_dir(root.join(d)).unwrap();
+    }
+    std::fs::write(root.join("pyproject.toml"), "").unwrap();
+    let toml = |s: &str| std::fs::write(root.join("fermut.toml"), s).unwrap();
+    let build = |argv: &[String]| {
+        let argv = std::iter::once("fermut".to_string()).chain(argv.iter().cloned());
+        build_config([root.join("src")], Run::parse_from(argv).args)
+    };
+    let two = "tests = [\"tests\", \"integration\"]\n";
+
+    toml(two);
+    let cfg = build(&[]).unwrap();
+    assert_eq!(
+        cfg.tests_paths(),
+        [root.join("tests"), root.join("integration")]
+    );
+    let hash = crate::history::config_hash(&cfg);
+    // The same suite in another order keeps its trend.
+    toml("tests = [\"integration\", \"tests\"]\n");
+    assert_eq!(crate::history::config_hash(&build(&[]).unwrap()), hash);
+    toml("tests = \"tests\"\n");
+    assert_ne!(crate::history::config_hash(&build(&[]).unwrap()), hash);
+
+    // `--tests` replaces the config's list.
+    let flags = ["e2e", "tests"].map(|d| format!("--tests={}", root.join(d).display()));
+    let cfg = build(&flags).unwrap();
+    assert_eq!(cfg.tests_paths(), [root.join("e2e"), root.join("tests")]);
+
+    // `unittest discover -s` takes one directory.
+    toml(&format!("{two}runner = \"unittest\"\n"));
+    let err = build(&[]).unwrap_err().to_string();
+    assert!(err.contains("takes one `tests` path"), "{err}");
 }

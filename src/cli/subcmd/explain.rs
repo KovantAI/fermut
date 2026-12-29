@@ -302,6 +302,7 @@ fn resolve_coverage(
     if let Some(p) = explicit {
         return build_coverage_signal(p, m).map(Some);
     }
+    let tests: Vec<PathBuf> = tests.map(Path::to_path_buf).into_iter().collect();
     let start = m.file.parent().map(Path::to_path_buf);
     let root = match start.as_deref().and_then(crate::util::project_root) {
         Some(r) => r,
@@ -310,7 +311,7 @@ fn resolve_coverage(
     let Some(db) = crate::coverage::discover_coverage_db(&root) else {
         return Ok(None);
     };
-    if crate::coverage::stale_coverage_witness(&db, &root, tests, &root, &root).is_some() {
+    if crate::coverage::stale_coverage_witness(&db, &root, &tests, &root, &root).is_some() {
         return Ok(None);
     }
     let sig = build_coverage_signal(&db, m)?;

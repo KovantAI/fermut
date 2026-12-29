@@ -18,15 +18,20 @@ fn a_mirror_that_cant_be_restored_is_rebuilt() {
     // A fresh thread: the mirror is thread-local.
     std::thread::spawn(move || {
         let run = |edit: bool| {
-            super::with_worker_mirror(&tests, IsolationMode::Copy, Some(py), |m| {
-                if edit {
-                    // Changed in the mirror, gone from the source: restore
-                    // has nothing to copy back and fails.
-                    std::fs::write(m.root.join("mod.py"), "x = 2").unwrap();
-                    std::fs::remove_file(dir.join("mod.py")).unwrap();
-                }
-                Ok(m.root.clone())
-            })
+            super::with_worker_mirror(
+                std::slice::from_ref(&tests),
+                IsolationMode::Copy,
+                Some(py),
+                |m| {
+                    if edit {
+                        // Changed in the mirror, gone from the source: restore
+                        // has nothing to copy back and fails.
+                        std::fs::write(m.root.join("mod.py"), "x = 2").unwrap();
+                        std::fs::remove_file(dir.join("mod.py")).unwrap();
+                    }
+                    Ok(m.root.clone())
+                },
+            )
             .unwrap()
         };
         let first = run(true);
@@ -182,7 +187,7 @@ pub(crate) fn fake_project() -> (
 #[test]
 fn hardlink_mode_preserves_source_when_patched() {
     let (_tmp, root, tests, src) = fake_project();
-    let mirror = Mirror::build(&tests, IsolationMode::Hardlink).unwrap();
+    let mirror = Mirror::build(std::slice::from_ref(&tests), IsolationMode::Hardlink).unwrap();
     let mirrored_src = mirror.root.join("app.py");
     // Hardlink should share inode with the source.
     assert!(mirrored_src.exists());
@@ -214,7 +219,7 @@ fn patch_through_symlinked_path_lands_in_mirror_not_source() {
     // project root name the same tree through different prefixes. The
     // patch must still hit the mirror, never the real source.
     let (_tmp, _root, tests, src) = fake_project();
-    let mirror = Mirror::build(&tests, IsolationMode::Copy).unwrap();
+    let mirror = Mirror::build(std::slice::from_ref(&tests), IsolationMode::Copy).unwrap();
     let alias_dir = tempfile::tempdir().unwrap();
     let alias = alias_dir.path().join("alias");
     std::os::unix::fs::symlink(&mirror.project_root, &alias).unwrap();
@@ -235,7 +240,7 @@ fn patch_through_symlinked_path_lands_in_mirror_not_source() {
 #[test]
 fn patch_outside_project_root_is_refused() {
     let (_tmp, _root, tests, _src) = fake_project();
-    let mirror = Mirror::build(&tests, IsolationMode::Copy).unwrap();
+    let mirror = Mirror::build(std::slice::from_ref(&tests), IsolationMode::Copy).unwrap();
     let other = tempfile::tempdir().unwrap();
     let outside = other.path().join("elsewhere.py");
     fs::write(&outside, b"x = 1\n").unwrap();
@@ -249,7 +254,7 @@ fn patch_outside_project_root_is_refused() {
 #[test]
 fn auto_mode_mirror_contents_match_source() {
     let (_tmp, _root, tests, src) = fake_project();
-    let mirror = Mirror::build(&tests, IsolationMode::Auto).unwrap();
+    let mirror = Mirror::build(std::slice::from_ref(&tests), IsolationMode::Auto).unwrap();
     let mirrored = mirror.root.join("app.py");
     assert_eq!(fs::read(&mirrored).unwrap(), fs::read(&src).unwrap());
 }
@@ -260,7 +265,7 @@ fn auto_mode_mirror_contents_match_source() {
 #[test]
 fn node_ids_with_an_embedded_project_path_round_trip_through_the_mirror() {
     let (_tmp, root, tests, _src) = fake_project();
-    let mirror = Mirror::build(&tests, IsolationMode::Auto).unwrap();
+    let mirror = Mirror::build(std::slice::from_ref(&tests), IsolationMode::Auto).unwrap();
     let real = root.canonicalize().unwrap();
     let recorded = format!(
         "tests/test_f.py::test_dir[{}/tests/res-a.txt]",
@@ -337,9 +342,9 @@ fn id_paths_are_escaped_like_pytest_ids() {
 #[test]
 fn mirror_paths_are_resolved() {
     let (_tmp, _root, tests, _src) = fake_project();
-    let mirror = Mirror::build(&tests, IsolationMode::Auto).unwrap();
+    let mirror = Mirror::build(std::slice::from_ref(&tests), IsolationMode::Auto).unwrap();
     assert_eq!(mirror.root, mirror.root.canonicalize().unwrap());
-    assert!(mirror.tests.starts_with(&mirror.root));
+    assert!(mirror.tests[0].starts_with(&mirror.root));
 }
 
 #[test]
@@ -398,7 +403,9 @@ fn baseline_mirror_is_precompiled_like_worker_mirrors() {
     }
     let (_tmp, root, tests, _src) = fake_project();
     fs::write(root.join("m.py"), "X = 1\n").unwrap();
-    let mirror = super::build_baseline_mirror(&tests, IsolationMode::Copy, Some(&py)).unwrap();
+    let mirror =
+        super::build_baseline_mirror(std::slice::from_ref(&tests), IsolationMode::Copy, Some(&py))
+            .unwrap();
     assert!(mirror.root.join("__pycache__").is_dir());
 }
 
@@ -419,7 +426,7 @@ fn precompiled_mirror_still_applies_same_size_same_mtime_mutation() {
     let (_tmp, root, tests, _src) = fake_project();
     let module = root.join("m.py");
     fs::write(&module, "def f(a, b):\n    return a < b\n").unwrap();
-    let mirror = Mirror::build(&tests, IsolationMode::Copy).unwrap();
+    let mirror = Mirror::build(std::slice::from_ref(&tests), IsolationMode::Copy).unwrap();
     super::precompile(&mirror.root, &py);
 
     let pyc = fs::read_dir(mirror.root.join("__pycache__"))
@@ -469,9 +476,9 @@ fn mirror_without_project_marker_roots_at_the_tests_parent() {
     if crate::util::project_root(&root).is_some() {
         return; // a marker above the temp dir; nothing to test here
     }
-    let mirror = Mirror::build(&root.join("tests"), IsolationMode::Copy).unwrap();
+    let mirror = Mirror::build(&[root.join("tests")], IsolationMode::Copy).unwrap();
     assert_eq!(fs::read(mirror.root.join("app.py")).unwrap(), b"x = 1\n");
-    assert!(mirror.tests.ends_with("tests"));
+    assert!(mirror.tests[0].ends_with("tests"));
 }
 
 #[test]
@@ -514,7 +521,7 @@ fn precompile_is_best_effort() {
 #[test]
 fn patch_of_a_missing_or_non_utf8_mirror_file_errors() {
     let (_tmp, root, tests, src) = fake_project();
-    let mirror = Mirror::build(&tests, IsolationMode::Copy).unwrap();
+    let mirror = Mirror::build(std::slice::from_ref(&tests), IsolationMode::Copy).unwrap();
     let rel = src.strip_prefix(&root).unwrap();
     let in_mirror = mirror.root.join(rel);
 
@@ -558,7 +565,7 @@ fn mirror_without_project_root_uses_the_tests_parent() {
     if crate::util::project_root(&tests).is_some() {
         return; // a project marker above the temp dir; can't test here
     }
-    let mirror = Mirror::build(&tests, IsolationMode::Copy).unwrap();
+    let mirror = Mirror::build(std::slice::from_ref(&tests), IsolationMode::Copy).unwrap();
     assert!(mirror.root.join("app.py").is_file());
     assert!(super::time_mirror_build(&tests, IsolationMode::Copy).is_ok());
 }

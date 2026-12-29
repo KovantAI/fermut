@@ -24,6 +24,7 @@ pub const GUARDED_KEYS: &[&str] = &[
     "ops",
     "skip_ops",
     "operators",
+    "include",
     "exclude",
     "ignore_patterns",
     "fail_under",

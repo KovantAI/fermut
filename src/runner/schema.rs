@@ -86,7 +86,7 @@ pub(crate) trait SchemaInner: Runner {
 
 /// How the template runs, fixed when the schema is built.
 pub(crate) struct SchemaEnv {
-    pub(crate) tests: PathBuf,
+    pub(crate) tests: Vec<PathBuf>,
     pub(crate) isolation: IsolationMode,
     pub(crate) python: PathBuf,
     pub(crate) private_home: bool,

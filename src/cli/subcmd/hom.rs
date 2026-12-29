@@ -251,7 +251,7 @@ pub(crate) fn run(args: HomArgs) -> Result<()> {
     //    Results stream to the output file as they complete (locked writer) so a
     //    long run is watchable and survives an interrupt with partial data; a
     //    progress counter logs every 1000 pairs.
-    let tests = cfg.tests_path();
+    let tests = cfg.tests_paths();
     let timeout = Duration::from_secs(cfg.exec.timeout_secs);
     let python = cfg.exec.python.as_deref();
     let source_root = &cfg.source_root;
@@ -755,7 +755,7 @@ def outer():
         let src = "def f(a, b):\n    return a + b * 2\n";
         std::fs::write(dir.join("m.py"), src).unwrap();
         let mirror =
-            crate::runner::build_mirror(&dir.join("tests"), crate::config::IsolationMode::Copy)
+            crate::runner::build_mirror(&[dir.join("tests")], crate::config::IsolationMode::Copy)
                 .unwrap();
         let edit = |needle: &str, replacement: &str| {
             let start = src.find(needle).unwrap() as u32;
@@ -792,7 +792,7 @@ def outer():
         std::fs::create_dir_all(dir.join("tests")).unwrap();
         std::fs::write(dir.join("pyproject.toml"), "").unwrap();
         let mirror =
-            crate::runner::build_mirror(&dir.join("tests"), crate::config::IsolationMode::Copy)
+            crate::runner::build_mirror(&[dir.join("tests")], crate::config::IsolationMode::Copy)
                 .unwrap();
         // A fake interpreter exiting with the code its "test id" names; an id
         // `N:broken` also reports a broken import under `--collect-only`, and

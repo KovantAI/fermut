@@ -165,9 +165,12 @@ pub(crate) fn build_config(
     // (and the `actions/cache` CI key) actually points at where the cache
     // lands instead of `src/.fermut/`.
     let artifact_root = crate::util::root::resolve_root(&source_root);
-    let tests = cli_tests
-        .or_else(|| file.tests.clone().map(|p| loaded.resolve_path(p)))
-        .map(|p| absolutize(&p));
+    let tests = if cli_tests.is_empty() {
+        loaded.tests()
+    } else {
+        cli_tests
+    };
+    let tests = crate::util::root::resolve_tests(&tests, &source_root)?;
 
     let jobs = cli_jobs.or(file.jobs);
 
@@ -237,7 +240,7 @@ pub(crate) fn build_config(
         },
         &loaded,
         &source_root,
-        tests.as_deref(),
+        &tests,
     )?;
 
     let hypothesis_seed = cli_hypothesis_seed.or(file.hypothesis_seed);
@@ -321,6 +324,16 @@ pub(crate) fn build_config(
         .chain(source_roots.iter().map(PathBuf::as_path))
         .collect();
     let exclude = rebase_excludes(exclude, &source_root, &exclude_anchors);
+    // CLI `--include` replaces the file's list. Only it is also relative to a
+    // `PATH`: config globs must select the same files whatever `PATH` is run.
+    let include = if f.include.is_empty() {
+        resolve_include(file.include.clone().unwrap_or_default(), &anchors)?
+    } else {
+        let mut anchors = exclude_anchors;
+        // One `PATH`: it is `source_root`, and `source_roots` is empty.
+        anchors.push(&source_root);
+        resolve_include(f.include, &anchors)?
+    };
     let overrides = resolve_overrides(
         file.overrides.as_deref().unwrap_or_default(),
         &anchors,
@@ -359,6 +372,12 @@ pub(crate) fn build_config(
         &loaded,
         &source_root,
     )?;
+    anyhow::ensure!(
+        tests.len() < 2 || exec.runner != RunnerKind::Unittest,
+        "the unittest runner takes one `tests` path (`unittest discover -s`), got {}; \
+         point it at a directory above them, or use `runner = \"pytest\"`",
+        tests.len()
+    );
 
     Ok(Config {
         source_root,
@@ -398,6 +417,7 @@ pub(crate) fn build_config(
         equiv_detect,
         fail_under,
         stryker_thresholds: file.stryker_thresholds.unwrap_or_default().validated()?,
+        include,
         exclude,
         ignore_patterns,
         record_kill_sets: cli_record_kill_sets.map(|p| absolutize(&p)),
@@ -723,6 +743,29 @@ fn parse_isolation_env(s: String) -> Option<IsolationMode> {
     }
 }
 
+fn canonical_roots(anchors: &[&Path]) -> Vec<PathBuf> {
+    let mut roots: Vec<PathBuf> = anchors
+        .iter()
+        .map(|a| a.canonicalize().unwrap_or_else(|_| a.to_path_buf()))
+        .collect();
+    roots.dedup();
+    roots
+}
+
+fn resolve_include(paths: Vec<String>, anchors: &[&Path]) -> Result<crate::config::IncludePaths> {
+    let mut b = globset::GlobSetBuilder::new();
+    for p in &paths {
+        // `src/api/` means the directory; no path ends in a slash.
+        let glob = p.trim_end_matches('/');
+        b.add(globset::Glob::new(glob).with_context(|| format!("invalid include glob: {p:?}"))?);
+    }
+    Ok(crate::config::IncludePaths {
+        roots: canonical_roots(anchors),
+        globs: b.build().context("compiling include globs")?,
+        paths,
+    })
+}
+
 /// Resolve `[[overrides]]`: validate globs and fill each entry's unset keys
 /// (and keys a CLI flag set, `cli_sets` = operators/ops/skip_ops) from the
 /// global values, so the first match decides alone.
@@ -737,13 +780,9 @@ fn resolve_overrides(
     ),
 ) -> Result<crate::config::PathOverrides> {
     let mut out = crate::config::PathOverrides {
-        roots: anchors
-            .iter()
-            .map(|a| a.canonicalize().unwrap_or_else(|_| a.to_path_buf()))
-            .collect(),
+        roots: canonical_roots(anchors),
         entries: Vec::new(),
     };
-    out.roots.dedup();
     for (i, o) in entries.iter().enumerate() {
         anyhow::ensure!(
             !o.paths.is_empty(),

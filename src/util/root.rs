@@ -90,6 +90,71 @@ pub(crate) fn resolve_source_roots(paths: Vec<PathBuf>) -> Result<(PathBuf, Vec<
     Ok((common, roots))
 }
 
+/// Check the test paths a user gave and make them absolute. One is passed
+/// through as given. Several come back spelled below the project root of
+/// `source_root`, in the given order (pytest's), without those inside another
+/// one, so no test runs twice.
+///
+/// # Errors
+/// With several paths, when one doesn't exist (the run would silently test
+/// less), or when they don't share the source's project: workers copy the
+/// project around the tests, and node ids are relative to it.
+pub(crate) fn resolve_tests(paths: &[PathBuf], source_root: &Path) -> Result<Vec<PathBuf>> {
+    if paths.len() < 2 {
+        return Ok(paths.iter().map(|p| super::absolutize(p)).collect());
+    }
+    let project = super::project_root(source_root).context(
+        "several `tests` paths need a project root to run from; \
+         add a pyproject.toml (or pytest.ini) at the top of the project",
+    )?;
+    let real_project = project.canonicalize().unwrap_or_else(|_| project.clone());
+    let inside = paths
+        .iter()
+        .map(|p| {
+            let real = p
+                .canonicalize()
+                .with_context(|| format!("tests path {}", p.display()))?;
+            let rel = real.strip_prefix(&real_project).with_context(|| {
+                format!(
+                    "tests path {} is outside the project {}",
+                    p.display(),
+                    project.display()
+                )
+            })?;
+            // Joining "" would add a trailing slash.
+            Ok(if rel.as_os_str().is_empty() {
+                project.clone()
+            } else {
+                project.join(rel)
+            })
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let mut tests: Vec<PathBuf> = Vec::new();
+    for p in &inside {
+        let held = inside.iter().any(|q| q != p && p.starts_with(q));
+        if !held && !tests.contains(p) {
+            tests.push(p.clone());
+        }
+    }
+    let nearest = common_ancestor(&tests).and_then(|c| super::project_root(&c));
+    anyhow::ensure!(
+        nearest.as_ref() == Some(&project),
+        "the `tests` paths are in another project ({}) than the source ({})",
+        nearest.unwrap_or_default().display(),
+        project.display()
+    );
+    Ok(tests)
+}
+
+/// `tests`, or the default tests dir of `source_root` when there are none.
+pub(crate) fn tests_or_default(tests: &[PathBuf], source_root: &Path) -> Vec<PathBuf> {
+    if tests.is_empty() {
+        vec![default_tests_dir(source_root)]
+    } else {
+        tests.to_vec()
+    }
+}
+
 /// Tests dir when none is configured: `tests/` next to the mutation target
 /// (beside a file target, inside a dir target), else the project root's
 /// `tests/`. Falls back to the first candidate so error messages name it.
@@ -196,6 +261,38 @@ mod tests {
         assert_eq!(ok(&["nope"]), (root.join("nope"), vec![]));
         let err = format!("{:#}", split(&["src", "nope"]).unwrap_err());
         assert!(err.contains("nope"), "{err}");
+    }
+
+    #[test]
+    fn several_tests_paths_stay_in_order_without_nested_ones() {
+        let tmp = tempdir().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        for d in ["src", "tests/unit", "integration", "sub/tests"] {
+            std::fs::create_dir_all(root.join(d)).unwrap();
+        }
+        let split = |dirs: &[&str]| {
+            let paths: Vec<_> = dirs.iter().map(|d| root.join(d)).collect();
+            resolve_tests(&paths, &root.join("src")).map_err(|e| format!("{e:#}"))
+        };
+        // The mirror would have to guess what to copy.
+        assert!(split(&["tests", "integration"])
+            .unwrap_err()
+            .contains("need a project root"));
+        std::fs::write(root.join("pyproject.toml"), "").unwrap();
+        assert_eq!(
+            split(&["tests/unit", "src/../integration", "tests", "integration"]).unwrap(),
+            [root.join("integration"), root.join("tests")]
+        );
+        // One path is passed through, missing or not.
+        assert_eq!(split(&["nope"]).unwrap(), [root.join("nope")]);
+        assert_eq!(split(&[]).unwrap(), Vec::<PathBuf>::new());
+        assert!(split(&["tests", "nope"]).unwrap_err().contains("nope"));
+        assert!(split(&["tests", ".."]).unwrap_err().contains("outside"));
+        std::fs::write(root.join("sub/pytest.ini"), "").unwrap();
+        std::fs::create_dir(root.join("sub/more")).unwrap();
+        assert!(split(&["sub/tests", "sub/more"])
+            .unwrap_err()
+            .contains("another project"));
     }
 
     #[test]

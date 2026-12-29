@@ -400,7 +400,7 @@ impl<R: SchemaInner> SchemaRunner<R> {
             serde_json::from_slice(&out).context("parsing the schematize output")?;
         // After the rewrite: every Python subprocess a test spawns then skips
         // recompiling the (much larger) schema source.
-        precompile(&mirror.root, &python);
+        precompile(&mirror, &python);
 
         let mut index = HashMap::new();
         let mut fallbacks: HashMap<String, usize> = HashMap::new();

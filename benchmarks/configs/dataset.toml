@@ -186,8 +186,8 @@ pytest_extra_args = [
 loop_edit_file = "arrow/locales.py"
 
 [dypybench-black]
-# fermut's mirror gets `__pycache__` dirs under tests/data, which these tests list
-# as test cases; the deselects are for that, not for upstream failures.
+# fermut's mirror leaves out tests/data/include_exclude_tests/b/dont_exclude: git
+# tracks it, but a nested .gitignore matches it. These tests need it.
 url = "https://github.com/psf/black.git"
 ref = "7e6d3fac197395b0a2b380cc60811536fe23626b"
 python = "3.11"
@@ -197,8 +197,6 @@ test_path = "tests"
 install_cmd = "uv pip install -e . -r test_requirements.txt aiohttp 'setuptools<81' pytest pytest-cov"
 test_cmd = "pytest tests"
 pytest_extra_args = [
-  "-k",
-  "not __pycache__",
   "--deselect=tests/test_black.py::TestFileCollection::test_include_exclude",
   "--deselect=tests/test_black.py::TestFileCollection::test_gitignore_exclude",
   "--deselect=tests/test_black.py::TestFileCollection::test_empty_include",

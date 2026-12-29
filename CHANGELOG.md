@@ -26,6 +26,9 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
   above it moves.
 
 ### Fixed
+- fermut's copy of the project no longer gets `__pycache__` folders in test data
+  directories. A suite that lists such a directory (black's `tests/data`) saw an
+  extra entry, and the run stopped on a failing baseline.
 - The PR gate action, and `sweep` without `shard`, save their verdict cache on
   every run. They saved only when the gate passed and a source or config file
   had changed, so a push after a failed gate re-tested the whole diff, and a

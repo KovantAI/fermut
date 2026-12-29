@@ -3,6 +3,7 @@
 use std::path::PathBuf;
 
 use assert_cmd::Command;
+use predicates::prelude::PredicateBooleanExt;
 use predicates::str::contains;
 
 use crate::common::*;
@@ -37,6 +38,69 @@ fn no_config_env_skips_broken_fermut_toml() {
         .assert()
         .success()
         .stdout(contains("arith-op-swap"));
+}
+
+// `--config` replaces the search: it beats a nearer fermut.toml and
+// FERMUT_NO_CONFIG, and its paths are relative to its own directory.
+#[test]
+fn config_flag_names_the_config_file() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    for dir in ["src", "ci"] {
+        std::fs::create_dir(root.join(dir)).unwrap();
+    }
+    let write = |f: &str, body: &str| std::fs::write(root.join(f), body).unwrap();
+    write("pyproject.toml", "[project]\nname = \"x\"\n");
+    write("fermut.toml", "not = [valid toml");
+    write("src/m.py", "def f(a):\n    return a + 1 > 2\n");
+    write(
+        "ci/pr.toml",
+        "source_root = \"../src\"\nops = [\"arith-op-swap\"]\n",
+    );
+    let fermut = |args: &[&str]| {
+        let mut c = Command::cargo_bin("fermut").unwrap();
+        c.current_dir(root)
+            .env_remove("FERMUT_NO_CONFIG")
+            .args(args);
+        c
+    };
+    let only_arith = |mut c: Command| {
+        c.assert()
+            .success()
+            .stdout(contains("arith-op-swap"))
+            .stdout(contains("boundary-shift").not());
+    };
+    only_arith(fermut(&["list", "--config", "ci/pr.toml"]));
+    only_arith(fermut(&["--config", "ci/pr.toml", "list"]));
+
+    // Globs still match from the project root, not only from `ci/`.
+    write("src/skipped.py", "def g(a):\n    return a - 1\n");
+    for (key, name) in [("exclude", "src/skipped.py"), ("include", "src/m.py")] {
+        let body = format!("source_root = \"../src\"\n{key} = [\"{name}\"]\n");
+        write("ci/globs.toml", &body);
+        fermut(&["list", "--config", "ci/globs.toml"])
+            .assert()
+            .success()
+            .stdout(contains("m.py"))
+            .stdout(contains("skipped.py").not());
+    }
+    std::fs::remove_file(root.join("src/skipped.py")).unwrap();
+
+    let mut no_config = fermut(&["list", "--config", "ci/pr.toml"]);
+    no_config.env("FERMUT_NO_CONFIG", "1");
+    only_arith(no_config);
+
+    // A typo stops commands that never look at the config, too.
+    fermut(&["score", "--config", "ci/typo.toml"])
+        .assert()
+        .code(3)
+        .stderr(contains("ci/typo.toml"));
+
+    // `migrate --config` still names the file to translate.
+    write("mut.cfg", "[mutmut]\npaths_to_mutate = src\n");
+    fermut(&["migrate", "mutmut", "--dry-run", "--config", "mut.cfg"])
+        .assert()
+        .success();
 }
 
 // `fermut hom` refuses up front without coverage or with the unittest runner.

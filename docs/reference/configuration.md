@@ -264,5 +264,21 @@ directory it checks `fermut.toml` first, then a `pyproject.toml` that has a
 
 Set `FERMUT_NO_CONFIG=1` to skip discovery entirely.
 
-To force a specific config file when both exist, pass `path` to point at
-the directory containing the file you want. There is no `--config` flag.
+`--config <file>` names the config file outright and skips discovery, also
+when `FERMUT_NO_CONFIG` is set:
+
+```sh
+fermut run --config ci/fermut-nightly.toml
+```
+
+- The file can have any name and uses the same keys as `fermut.toml`. A file
+  called `pyproject.toml` must have a `[tool.fermut]` table.
+- It replaces the discovered config; the two aren't merged.
+- Paths in it are relative to the file's own directory, so
+  `ci/fermut-nightly.toml` writes `source_root = "../src"`. Globs (`include`,
+  `exclude`, `[[overrides]]`) also match from the project root, as usual.
+- Every command takes it. A missing or invalid file exits `3`. Only
+  [`migrate`](cli/migrate.md) differs: there `--config` is the mutmut or
+  cosmic-ray file to translate.
+- Pass the same file to `fermut coverage`, `list` and `run`, or they work from
+  different settings.

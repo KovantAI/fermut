@@ -6,13 +6,14 @@ flags, update both the clap defs and these pages.
 ## Top-level
 
 ```sh
-fermut [-v|-vv|-q] <subcommand> [flags...]
+fermut [-v|-vv|-q] [--config <file>] <subcommand> [flags...]
 ```
 
 | Flag             | Effect                                                              |
 |------------------|---------------------------------------------------------------------|
 | `-v` / `-vv`     | Increase tracing verbosity (DEBUG / TRACE).                         |
 | `-q` / `--quiet` | Suppress all non-error logs. Wins over `-v`.                        |
+| `--config <file>` | Read this config file instead of [searching for one](../configuration.md#discovery). |
 
 `RUST_LOG` env var, when set, takes precedence over `-v` / `-q`.
 

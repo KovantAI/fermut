@@ -226,10 +226,10 @@ per-rule precision/recall — read `src/equiv/` directly. Each
 detector lives in its own file (`patterns.rs`, `bytecode.rs`) with
 rationale in the module-level doc comment.
 
-The detector catches the most common families automatically; inline
-markers are still the right tool for domain-restricted equivalence
-(things only equal because of an upstream invariant the detector
-can't see).
+The detector only promotes bytecode-identical mutants. Use inline
+markers for the rest: identities like `x + 0` → `x - 0`, and
+domain-restricted equivalence (things only equal because of an upstream
+invariant the detector can't see).
 
 ## Where next
 

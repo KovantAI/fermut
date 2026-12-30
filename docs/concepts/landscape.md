@@ -79,7 +79,7 @@ Use **mutmut** when:
 - Your test suite is small enough that startup costs don't dominate, and
   raw mutation speed isn't your bottleneck.
 - You need the tool to "just work" with minimal configuration and no
-  Rust toolchain in scope.
+  separate coverage step.
 - You don't run mutation testing in CI as a gate; you run it occasionally
   during local development.
 
@@ -113,8 +113,15 @@ fermut today does **not**:
 
 - **Have a VS Code extension or LSP integration.** mutmut has the
   community `mutmut-mode` for emacs; nothing for fermut. Roadmap.
+- **Have an interactive terminal browser** like `mutmut browse`.
+- **Run any test command or type checker.** Tests run under pytest, rstest or
+  unittest, and the type filter is `ty` only.
+- **Win every first run.** mutmut is faster on small suites such as markupsafe.
 - **Have a `fermut bisect`** for finding the commit that introduced a
   surviving mutant.
+
+For someone coming from mutmut, the full list is in
+[What you lose](../guides/migrate-from-mutmut.md#what-you-lose).
 
 If any of those is a hard requirement, mutmut or cosmic-ray may be a
 better fit today.

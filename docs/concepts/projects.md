@@ -80,11 +80,15 @@ ordering), `ty-cache.json` (ty pre-filter), and, when you use those
 features, `dominators.json` (`fermut subsume`) and `llm-cache.json`
 (LLM-backed `explain`/`suggest`/`autofix`).
 
-`cache.json` and `history.jsonl` are safe to commit if you want CI to inherit local state; both
-are also safe to gitignore if you want each environment to maintain
-its own. The common pattern is **gitignore `cache.json`, commit
-`history.jsonl`** so the trend log persists across machines without
-the cache fighting CI's `actions/cache`.
+The common pattern is **gitignore `cache.json`, commit `history.jsonl`**: the
+trend log persists across machines, and the cache doesn't fight CI's
+`actions/cache`. Gitignoring both also works, if each environment should keep
+its own.
+
+Don't commit `cache.json` where CI gates on the score: anyone who can open a PR
+could edit it and mark a survivor as killed. To share verdicts, let CI publish
+the cache from `main` and sign it with `FERMUT_CACHE_KEY`; see
+[Sharing the cache](../guides/shared-cache.md#security).
 
 ## Project layout assumptions
 

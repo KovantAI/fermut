@@ -22,6 +22,8 @@ well.
   testing after a green suite, survivors in pytest's summary.
 - **[Jupyter notebooks](notebooks.md)** — mutation-testing code that
   lives in `.ipynb` files.
+- **[Framework compatibility](frameworks.md)** — what to know for your
+  framework.
 
 ## CI and teams
 
@@ -31,8 +33,11 @@ well.
   PR gate, sharded sweeps, score trend and cache warming.
 - **[CI recipes](integrations.md)** — hand-written workflows: caching,
   PR gate + nightly, history persistence, pre-commit, other CI systems.
+- **[GitLab CI and Jenkins](ci-gitlab-jenkins.md)** — recipes for both.
 - **[Coverage in CI](ci-coverage.md)** — cache `.coverage` across runs,
   scope it to the diff, or build it once on `main` for PRs to reuse.
+- **[Sharing the cache](shared-cache.md)** — start PR runs from `main`'s
+  verdicts.
 - **[Rolling out to a team](projects.md)** — baseline → measure-only →
   gate → tighten.
 - **[Trends](trends.md)** — recording score history, showing it on

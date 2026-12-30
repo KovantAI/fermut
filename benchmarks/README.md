@@ -5,6 +5,10 @@ of pinned real-world Python projects (more-itertools, click, typer, starlette,
 pyjwt, trio, markupsafe, jinja2, werkzeug, flask) on four timing scenarios.
 See `configs/repos.toml` for the authoritative list and pins.
 
+`configs/dataset.toml` pins 21 more projects from two published datasets: all 13
+subjects of PyTation (`--repo pytation`) and 8 from DyPyBench (`--repo dypybench`).
+`--repo all` leaves them out.
+
 ## Scenarios
 
 | ID            | What it measures                                                            |
@@ -32,6 +36,7 @@ attrs versions, etc.) don't bleed across runs.
 benchmarks/
 ├── configs/
 │   ├── repos.toml      # repo url, ref, src/test paths, install/test cmds
+│   ├── dataset.toml    # same, for the PyTation and DyPyBench projects
 │   └── tools.toml      # install cmd, version cmd, cache dirs, score regex
 ├── src/bench/
 │   ├── main.py         # CLI: `fermut-bench run|report`

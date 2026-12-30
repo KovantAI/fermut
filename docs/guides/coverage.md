@@ -27,7 +27,7 @@ adding one test costs that file's runtime, not a full-suite sweep:
 ```sh
 # edit tests/test_orders.py, add a case…
 fermut coverage            # re-runs only test_orders.py, updates .coverage
-fermut run --coverage .coverage
+fermut run                 # finds .coverage and keeps it fresh
 ```
 
 This solves the "coverage goes stale the moment I add a test" problem:
@@ -102,17 +102,18 @@ restores identical bytes isn't a change. Otherwise (a bare pytest-cov
 `.coverage`) it compares the file's mtime against every `.py` under your
 source root and tests directory.
 
-- **Auto-discovered `.coverage` written by `fermut coverage` is refreshed.**
+- **The project root's `.coverage`, written by `fermut coverage`, is refreshed**,
+  whether auto-discovered or named in the config (`coverage = ".coverage"`).
   `fermut run` re-runs only the test files the change invalidated, then
   uses it (on pyjwt, one edited function: 6 test files, a few seconds,
   instead of a 311 s run without selection).
-- **Any other stale auto-discovered `.coverage` is ignored**, and so is one
-  whose refresh failed. Since you didn't opt into it, fermut declines to
+- **A stale one that `fermut coverage` didn't write is ignored**, and so is one
+  whose refresh failed. fermut declines to
   narrow test sets with data it can't trust and runs *without* coverage
   selection (correct, just slower). It logs a warning with the refresh
   command and repeats it under the summary line.
-- **An explicitly wired coverage file (`--coverage` or `coverage = "…"`)
-  that is stale is still used, with a warning.** You named the file, so
+- **A stale file passed with `--coverage`, or a config key naming any other
+  file, is still used, with a warning.** You named the file, so
   fermut obeys, but flags that survivors on changed lines may be false
   and tells you to regenerate. It is never refreshed for you.
 
@@ -161,8 +162,7 @@ COVERAGE_CORE=ctrace pytest --cov=src --cov-context=test
 ```
 
 That writes a `.coverage` database at the project root. fermut
-auto-discovers it there — no export step, no flag on the common path (or
-pass `--coverage .coverage` to be explicit). Or, manually, add a
+auto-discovers it there — no export step, no flag. Or, manually, add a
 `coverage json -o coverage.json --show-contexts` export and point fermut
 at `--coverage coverage.json` (the legacy JSON path).
 
@@ -213,10 +213,11 @@ Point at a specific file when it lives elsewhere or you're using the
 legacy JSON export:
 
 ```sh
-fermut run src/ --tests tests/ --coverage .coverage
+fermut run src/ --tests tests/ --coverage build/coverage.json
 ```
 
-Or set it persistently in `fermut.toml`:
+fermut never refreshes a file passed by flag, so don't use it for the project
+root's `.coverage`. To name that one, set it persistently in `fermut.toml`:
 
 ```toml
 coverage = ".coverage"

@@ -12,7 +12,7 @@ Filter stage that drops mutants on lines no test executes. Requires a
 per-test-context coverage database — run `fermut coverage` (or
 `COVERAGE_CORE=ctrace pytest --cov=src --cov-context=test`), which writes coverage.py's native `.coverage`
 SQLite DB. fermut reads that DB directly (auto-discovering `.coverage`
-at the project root, or via `--coverage .coverage`), so it knows
+at the project root, or via `--coverage <path>`), so it knows
 **which** tests reach each line. Without per-test
 contexts, the filter still drops uncovered mutants but cannot pick a
 narrow test subset for the survivors. See [coverage
@@ -52,7 +52,8 @@ need a manual `# fermut: ignore` marker. See
 ## Errored
 
 Outcome for a mutant where pytest crashed before producing a pass/fail
-verdict (collection error, import error, fixture exploded). Not
+verdict (internal error, a test id it can't collect). A mutant that
+breaks an import is `killed`, not errored. Not
 counted toward the score. Usually signals test-suite side effects on
 the source tree — see
 [errored outcomes troubleshooting](../reference/troubleshooting/errored-outcomes.md).
@@ -197,8 +198,9 @@ tests at the deadline gets more time first.
 Usually means the mutant introduced an infinite loop (a boundary
 shift flipped a `<` to `<=` and broke loop termination). Counted as
 killed for scoring — the mutant changed behavior enough to wedge the
-test. On legitimately slow tests, raise `--timeout-factor` when the
-baseline budget is the smaller limit, or `--timeout` when the 30 s cap is.
+test. On legitimately slow tests, raise `--timeout-factor`, or
+`--timeout` if you set one: an explicit timeout caps the budget, the default
+30 s doesn't.
 
 ## ty
 

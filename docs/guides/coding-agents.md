@@ -18,7 +18,7 @@ specifically to make those loops fast and reliable.
 | Deterministic results across runs                                          | Pinnable Hypothesis seed, deterministic `--sample`, content-hash cache keys. Two runs of the same commit produce the same survivor list.            |
 | Knowing *which test to write next*                                          | `fermut next` ranks survivors by cluster leverage + kill-ease and names the single best target; survivor JSON lines carry file:line, operator, original → replacement for the concrete assertion. |
 | Knowing *if my work is helping*                                             | `.fermut/history.jsonl` + `fermut trend`. Score delta vs the previous iteration is the agent's reward signal.                                       |
-| Targeting only the code the agent just touched                              | `--diff-only` for branch-relative diffs (merge base → working tree), `--since <SPEC>` for "since I last ran" (fixed point → working tree). Both **include uncommitted** edits, but neither sees **untracked** files: `git add` a new file first. |
+| Targeting only the code the agent just touched                              | `--diff-only` for branch-relative diffs (merge base → working tree), `--since <SPEC>` for "since I last ran" (fixed point → working tree). Both **include uncommitted** edits, and an **untracked** file (not gitignored) counts as changed throughout. |
 | Narrowing tests per mutant so each iteration runs in seconds, not minutes  | Coverage-driven test selection from `.coverage` (per-test contexts). fermut reads coverage.py's native `.coverage` SQLite DB directly and auto-discovers it at the project root. `fermut coverage` builds it; re-run it after you edit tests. |
 | Failing loud when the environment is broken                                 | `fermut doctor` returns exit code 1 with a remediation hint per failed check.                                                                       |
 
@@ -143,10 +143,11 @@ Key invariants:
    every mutant runs the whole suite and uncovered lines count as
    survivors: on pyjwt, one edited function turned a 38 s run into 311 s
    and nearly doubled the survivors. Never commit the coverage file.
-   Both behaviours apply only to the auto-discovered `.coverage` at the
-   project root: a path passed with `--coverage` (or the `coverage`
-   config key) is used as-is, with only a `looks stale` warning. Leave
-   it unset in the agent loop.
+   Both behaviours apply to the `.coverage` at the project root, whether
+   auto-discovered or named by the `coverage` config key. A path passed
+   with `--coverage`, or a config key naming any other file, is used
+   as-is, with only a `looks stale` warning: don't pass `--coverage` in
+   the agent loop.
 
 ## Cache strategy
 
@@ -434,17 +435,15 @@ ops = ["arith-op-swap", "compare-op-swap", "boundary-shift", "ror-equality", "ro
 # ty filter drops type-invalid mutants before they cost a pytest run.
 ty_filter = true
 
-# Per-mutant test selection: no `coverage` key. fermut auto-discovers the
-# .coverage at the project root and refreshes it when sources or tests
-# change; a pinned path is used as-is, with only a staleness warning.
+# Per-mutant test selection needs no `coverage` key: fermut finds the
+# .coverage at the project root and refreshes it when sources or tests change.
 
 # Keep timeouts tight in the inner loop — slow mutants slow the agent.
 timeout = 15
 ```
 
-Use `fermut init --profile pr-gate` to get a config close to this — then
-hand-edit: delete the `coverage = ".coverage"` line it writes, so the
-loop keeps auto-refresh. Note `pr-gate` also writes `diff_only = "main"`: pass
+Use `fermut init --profile pr-gate` to get a config close to this. Its
+`coverage = ".coverage"` line is refreshed the same way. Note `pr-gate` also writes `diff_only = "main"`: pass
 `--diff-only <ref>` or `--since <ref>` to re-scope a run (either CLI flag
 replaces the key), `--no-diff-only` for a full sweep. Passing both flags
 together, or setting both `diff_only` and `since` in config, is rejected.

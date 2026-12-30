@@ -772,11 +772,11 @@ impl PytestRunner {
     /// whose tests fail anyway says nothing about the mutant: the baseline
     /// only proved the whole suite passes in its own order, and a test that
     /// needs an earlier test's setup fails in a narrower selection
-    /// (agent-library: 3 of 386 kills). Schemata confirms its kills the same
+    /// (3 of 386 kills on one application). Schemata confirms its kills the same
     /// way (`Schema::confirm`). Cached per id list; most kills share a few.
     /// A re-check that doesn't run the tests (spawn error, timeout, any exit
     /// but 1) keeps the kill, and so does one that fails only once: a flaky
-    /// test can fail it under load (apb, `--jobs 14`), so a second failure is
+    /// test can fail it under load (seen at `--jobs 14`), so a second failure is
     /// needed before the kill becomes an error.
     fn confirms(&self, ids: &[String]) -> bool {
         if let Some(&ok) = lock_recover(&self.confirmed).get(ids) {

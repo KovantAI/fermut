@@ -499,6 +499,21 @@ fn check_pytest_cov(venv_bin: Option<&Path>) -> Check {
     }
 }
 
+/// `fermut coverage` writes only the SQLite DB; an export takes a second step.
+const JSON_RECIPE: &str = "`fermut coverage`, then `coverage json --show-contexts` \
+     (or drop the `coverage` key: fermut reads `.coverage` directly)";
+
+/// The command that writes the coverage file at `path`.
+fn coverage_recipe(base: &Path, path: &Path) -> String {
+    if path.extension().is_some_and(|e| e == "json") {
+        JSON_RECIPE.to_owned()
+    } else if path == base.join(".coverage") {
+        "`fermut coverage`".to_owned()
+    } else {
+        format!("`fermut coverage --output {}`", path.display())
+    }
+}
+
 fn check_coverage_file(base: &Path, rel: &Path) -> Check {
     let path = if rel.is_absolute() {
         rel.to_path_buf()
@@ -509,7 +524,7 @@ fn check_coverage_file(base: &Path, rel: &Path) -> Check {
         return Check::warn(
             "coverage-data",
             format!("{} not found", path.display()),
-            "produce it before each run:  COVERAGE_CORE=ctrace pytest --cov=src --cov-context=test  (fermut reads the `.coverage` SQLite DB directly, or a `coverage json --show-contexts` export)",
+            format!("create it with {}", coverage_recipe(base, &path)),
         );
     }
     // fermut ingests either format: coverage.py's native `.coverage` SQLite DB
@@ -517,7 +532,7 @@ fn check_coverage_file(base: &Path, rel: &Path) -> Check {
     // contexts accordingly — the old JSON-only text scan false-failed on a
     // SQLite DB, which fermut now reads directly.
     match crate::coverage::db::is_sqlite(&path) {
-        Ok(true) => check_coverage_sqlite(&path),
+        Ok(true) => check_coverage_sqlite(&path, &coverage_recipe(base, &path)),
         Ok(false) => check_coverage_json(&path),
         Err(e) => Check::fail(
             "coverage-data",
@@ -540,7 +555,7 @@ fn check_coverage_json(path: &Path) -> Check {
                 Check::fail(
                     "coverage-data",
                     format!("{} (JSON export) has no per-test contexts", path.display()),
-                    "regenerate with `COVERAGE_CORE=ctrace pytest --cov=src --cov-context=test` and `coverage json --show-contexts` (requires pytest-cov)",
+                    format!("regenerate it with {JSON_RECIPE}"),
                 )
             }
         }
@@ -555,7 +570,7 @@ fn check_coverage_json(path: &Path) -> Check {
 /// Validate a coverage.py `.coverage` SQLite DB has recorded per-test contexts
 /// (a `context` table with pytest-nodeid rows, not just the empty default or a
 /// single static label).
-fn check_coverage_sqlite(path: &Path) -> Check {
+fn check_coverage_sqlite(path: &Path, recipe: &str) -> Check {
     let conn = match crate::coverage::db::open_read_only(path) {
         Ok(c) => c,
         Err(e) => {
@@ -581,7 +596,7 @@ fn check_coverage_sqlite(path: &Path) -> Check {
         Ok(_) => Check::fail(
             "coverage-data",
             format!("{} (SQLite DB) has no per-test contexts", path.display()),
-            "regenerate with `COVERAGE_CORE=ctrace pytest --cov=src --cov-context=test` (requires pytest-cov; a bare `coverage run --context=LABEL` is not per-test)",
+            format!("regenerate it with {recipe} (a bare `coverage run --context=LABEL` is not per-test)"),
         ),
         Err(e) => Check::fail(
             "coverage-data",
@@ -861,6 +876,21 @@ mod tests {
         assert_eq!(t.fail, 0);
         assert_eq!(t.warn, 0);
         assert_eq!(t.skip, 1);
+    }
+
+    #[test]
+    fn a_missing_coverage_file_hints_the_command_that_writes_it() {
+        let base = Path::new("/no/such/project");
+        let hint = |rel: &str| check_coverage_file(base, Path::new(rel)).hint.unwrap();
+        assert_eq!(hint(".coverage"), "create it with `fermut coverage`");
+        assert_eq!(
+            hint("build/cov.db"),
+            format!(
+                "create it with `fermut coverage --output {}`",
+                base.join("build/cov.db").display()
+            )
+        );
+        assert!(hint("coverage.json").contains("coverage json --show-contexts"));
     }
 
     #[test]

@@ -195,7 +195,7 @@ impl TestTree {
     ///
     /// Walks each tree the same way the worker mirror does — `.gitignore`
     /// honored, junk directories (`util::is_pruned_dir_name`) pruned, compiled bytecode
-    /// skipped. A missing or empty tree hashes to a constant (the empty
+    /// skipped, gitignored files that git tracks included. A missing or empty tree hashes to a constant (the empty
     /// digest), which is fine: it still differs from any populated tree.
     pub(crate) fn walk(tests_paths: &[PathBuf]) -> Self {
         let trees: Vec<PathBuf> = tests_paths
@@ -224,11 +224,18 @@ impl TestTree {
                 !(is_dir && name.is_some_and(crate::util::is_pruned_dir_name))
             })
             .build();
-        for entry in walker.flatten() {
-            let path = entry.path();
-            if !entry.file_type().is_some_and(|t| t.is_file()) {
-                continue;
-            }
+        let walked = walker
+            .flatten()
+            .filter(|e| e.file_type().is_some_and(|t| t.is_file()))
+            .map(ignore::DirEntry::into_path);
+        // Per tree, not from `root`: that can hold the source tree too.
+        let tracked = trees.iter().flat_map(|t| {
+            crate::util::tracked_but_ignored(t)
+                .into_iter()
+                .map(move |rel| t.join(rel))
+        });
+        for path in walked.chain(tracked) {
+            let path = path.as_path();
             // Stale compiled bytecode outside `__pycache__` never affects the run.
             if path.extension().is_some_and(|e| e == "pyc" || e == "pyo") {
                 continue;

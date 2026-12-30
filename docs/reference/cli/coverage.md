@@ -22,7 +22,7 @@ rebuild. fermut reads the
 | Flag                 | Default                                  | Effect                                                                                          |
 |----------------------|------------------------------------------|-------------------------------------------------------------------------------------------------|
 | `PATH`               | `.`                                      | Where to start project-root discovery (same walk as `run`).                                     |
-| `--source <dir>`     | configured `source_root`, else project root | Measured source root (`--cov=<this>`). With [several](../configuration.md#several-source-roots) configured, the directory that holds them all.                                                     |
+| `--source <dir>`     | configured `source_root`, else project root | Measured source root (`--cov=<this>`). For a `.py` file, the directory that holds it. With [several](../configuration.md#several-source-roots) configured, the directory that holds them all.                                                     |
 | `--tests <dir>`      | configured `tests`, else `<source>/tests` | Tests location. Repeat for [several](../configuration.md#several-tests-paths).                  |
 | `--full`             | off                                      | Re-run the full suite even when an up-to-date `.coverage` exists.                               |
 | `--output <path>`    | `<project>/.coverage`                    | Database output path.                                                                            |
@@ -91,19 +91,15 @@ refresh warns and goes on without the check.
 `fermut coverage` writes `.coverage` at the project root, where
 `fermut run` **auto-discovers it** — so with the default output path you
 can just run `fermut run` and it picks the database up, no flag or config
-needed. To be explicit, either pass the path:
-
-```sh
-fermut run --coverage .coverage
-```
-
-or set it once in your config:
+needed, and refreshes it when code or tests change. To be explicit, set it
+in your config, which keeps that refresh:
 
 ```toml
 coverage = ".coverage"
 ```
 
-An explicit `--coverage` wins over the config key, which wins over the
+Passing `--coverage <path>` uses the file as it is: fermut warns when it is
+stale instead of refreshing it. `--coverage` wins over the config key, which wins over the
 auto-discovered `.coverage`. Use one of these if you write the database
 somewhere other than the project root (via `--output`).
 

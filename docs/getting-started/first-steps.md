@@ -70,6 +70,18 @@ the key (and `fermut doctor` would surface a `[fail]` for the missing
 `init` is non-interactive and idempotent. Re-run with `--force` to
 overwrite, `--dry-run` to preview without touching disk.
 
+fermut keeps its files in `.fermut/` and coverage data in `.coverage`. Add
+them to `.gitignore`, except the two worth committing, the score history and
+the [mutant ledger](../reference/cli/ledger.md):
+
+```gitignore
+.coverage
+.coverage.fermut-fingerprints.json
+.fermut/*
+!.fermut/history.jsonl
+!.fermut/ledger.toml
+```
+
 For the solo loop, the auto-detected defaults are fine. Profile choice
 (`pr-gate`, `nightly`, `local`, `library`) matters once you're wiring CI
 — covered in **[Rolling out to a team](../guides/projects.md#step-2-pick-a-profile)**.
@@ -118,14 +130,14 @@ skipped it). Quick sanity check: `coverage --version`.
 Generate per-test coverage:
 
 ```sh
-COVERAGE_CORE=ctrace pytest --cov=src --cov-context=test
+fermut coverage
 ```
 
-This writes coverage.py's `.coverage` database, which fermut reads
-directly and finds at the project root by itself. `fermut coverage` does
-the same and refreshes it incrementally as you add tests.
+This writes coverage.py's `.coverage` database, which `fermut run` finds at
+the project root by itself. Run it again after you add tests: it refreshes
+incrementally.
 
-`--cov-context=test` is what tags each covered line with the pytest
+It runs pytest with `--cov-context=test`, which is what tags each covered line with the pytest
 nodeID of the test that touched it. Without it, fermut knows the line
 is covered but not by *which* test, so it falls back to running every
 test against every mutant. See
@@ -137,7 +149,7 @@ Then baseline. No `--diff-only`, no CI — just an absolute number to
 anchor everything else.
 
 ```sh
-fermut run src/ --tests tests/ --coverage .coverage --json baseline.json
+fermut run src/ --tests tests/ --json baseline.json
 ```
 
 `fermut run` streams progress logs (the `INFO fermut::…` lines) to

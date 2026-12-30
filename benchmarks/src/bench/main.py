@@ -6,6 +6,7 @@ Usage:
   fermut-bench report results/runs/
 
 `--tool all` / `--repo all` expand against configs/{tools,repos}.toml.
+`--repo pytation` / `--repo dypybench` expand against configs/dataset.toml.
 Each (scenario, tool, repo) run writes a JSON file under
 results/runs/<timestamp>-<scenario>-<tool>-<repo>.json. `report` aggregates
 those JSON files into a single markdown table.
@@ -35,11 +36,16 @@ def _expand(value: str, choices: list[str]) -> list[str]:
 
 
 def cmd_run(args: argparse.Namespace) -> int:
-    repos = load_repos()
+    own = load_repos()
+    dataset = load_repos("dataset.toml")
+    repos = own | dataset
     tools = load_tools()
     scenarios = _expand(args.scenario, list(SCENARIOS))
     tool_names = _expand(args.tool, list(tools))
-    repo_names = _expand(args.repo, list(repos))
+    if args.repo in ("pytation", "dypybench"):
+        repo_names = [n for n in dataset if n.startswith(f"{args.repo}-")]
+    else:
+        repo_names = _expand(args.repo, list(own))
 
     RESULTS_DIR.mkdir(parents=True, exist_ok=True)
     stamp = time.strftime("%Y%m%d-%H%M%S")

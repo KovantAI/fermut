@@ -90,7 +90,8 @@ optimize for different starting points:
     ```
 
     Defaults: every operator (including experimental), `--timeout 60`,
-    no diff filter, no coverage filter.
+    no diff filter, no `coverage` key. A `.coverage` at the project root is
+    still used; pass `--no-coverage` to run every test on every mutant.
 
     Pair with `pr-gate` — the typical setup is *both*: PRs use pr-gate,
     the cron pipeline runs nightly. See
@@ -107,7 +108,8 @@ optimize for different starting points:
     ```
 
     Defaults: 25% mutant sample (seed pinned for reproducibility), no
-    coverage filter, `--timeout 15`, all stable ops.
+    `coverage` key (a `.coverage` at the project root is still used),
+    `--timeout 15`, all stable ops.
 
 === "Library"
 

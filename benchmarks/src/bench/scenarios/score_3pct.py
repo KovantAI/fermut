@@ -162,7 +162,7 @@ def score_3pct(
     if not worktree.exists() or not venv.exists():
         cold(repo, tool, timeout=timeout)
 
-    venv = venv_mod.ensure(tool.name, repo.name, python=tool.python)
+    venv = venv_mod.ensure(tool.name, repo.name, python=tool.python or repo.python)
     adapter = build_adapter(tool.name, tool, venv)
 
     try:

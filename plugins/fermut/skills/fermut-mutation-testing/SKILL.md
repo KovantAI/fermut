@@ -86,18 +86,16 @@ coverage core, records import-time lines, and refreshes incrementally.
   line, so mutants survive tests that would kill them. fermut sets `ctrace`
   when unset.
 - **Tests that drive code through a subprocess** (CLI tests): add
-  `--subprocess` once, or those tests never get selected. It slows the
-  rebuild a lot (typer 55 → 236 min); only when survivors point there.
-- **Check `.coverage` exists after `fermut coverage`.** A pytest-cov
-  `INTERNALERROR` at the end (all tests passed) means coverage's combine
-  step failed on the project's own coverage config, often a wildcard first
-  entry in `[tool.coverage.paths]` (`"*/site-packages"`), which coverage
-  7.18+ rejects. fermut may still say `Wrote .coverage.` while only
-  `.coverage.<host>.pid…` fragments exist; every mutant then runs the whole
-  suite (3× slower, different counts). Don't edit the project's config:
-  delete the fragments, write a scratch rc without `[paths]` (keep `[run]`
-  settings such as `branch`, `relative_files`), and prefix both `coverage`
-  and `run` with `COVERAGE_RCFILE=.fermut/coveragerc`. Tell the user.
+  `--subprocess` once, or those tests never get selected. Each
+  mutant then runs many more tests (typer: 8× the run time), so only when
+  survivors point there.
+- **A warning that pytest-cov failed to combine its data** (`INTERNALERROR`
+  after all tests passed) points at the project's own coverage config, often a
+  wildcard first entry in `[tool.coverage.paths]` (`"*/site-packages"`).
+  `fermut coverage` combines the files itself, so the database is good. If that
+  fails too, it exits 3 and names the files: stop and fix it, or every mutant
+  runs the whole suite. Don't edit the project's config; pass one without
+  `[paths]` with `--pytest-arg=--cov-config=<file>`, and tell the user.
 - **`--cov` in `addopts`** is harmless to fermut, but under rstest put it on
   the command line for your own runs: from `addopts` a parallel rstest run
   never combines the data.
@@ -119,16 +117,16 @@ Then the full run whose survivors you'll work through:
 fermut run . --json .fermut/last.json --history-path .fermut/agent-history.jsonl -q
 ```
 
-- `run` takes one path: a file, a package dir, or `.`. For a few files, run
-  each one with its own `--json`, or run their package and break the
-  survivors down by file (jq below).
+- `run` takes one or more paths: files, package dirs, or `.`. Break the
+  survivors down by file with the jq below.
 - `--history-path` keeps your iterations out of the project's shared trend
   log while still letting `fermut score` compare them.
 - On a large repo this takes a while: run it in the background and wait for
   the completion notice instead of polling.
 - **PR cadence:** add `--diff-only` (lines changed vs `main`) or
-  `--diff-only <ref>` to mutate only the diff. `--since <ref|date>` also
-  covers uncommitted edits. Everything below works the same on the smaller
+  `--diff-only <ref>` to mutate only the diff. `--since <ref|date>`
+  compares with a fixed commit or date instead of the merge base. Both include
+  uncommitted edits and untracked files. Everything below works the same on the smaller
   set.
 - **CI gate:** check out with full history (`fetch-depth: 0` in
   `actions/checkout`); a shallow clone has no merge base, so the diff errors

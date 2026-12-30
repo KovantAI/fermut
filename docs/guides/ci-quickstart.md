@@ -166,13 +166,14 @@ Only do this when the coverage step and the fermut step run in the **same job**
 against the **same checkout** — otherwise keep the check on.
 
 The baseline also sizes each mutant's timeout (`3 ×` its wall time `+ 5 s`;
-see [timeout budgets](../reference/cli/run.md#timeout-budgets)). `--timeout`
-(30 s) stays the cap, so the budget only tightens for a suite under about
-8 s. There, on repos with hanging mutants, it pays for itself: more-itertools
+see [timeout budgets](../reference/cli/run.md#timeout-budgets)). A `timeout`
+you set caps it, and the `pr-gate` profile sets 15 s; the default 30 s
+doesn't. On short suites with hanging mutants it pays for itself: more-itertools
 took 93 s with it and 269 s without, markupsafe 12 s and 34 s, pyjwt 34 s and
 47 s, same scores (local, no cache). With `--no-verify-baseline` fermut still
-runs the suite for those 8 s to size the timeouts and stops it there, so a
-short suite keeps the gain and a long one costs at most 8 s. If you leave the
+runs the suite to size the timeouts, but stops it after `(timeout − 5) / 3`
+seconds: about 3 s with `pr-gate`'s 15 s, 8 s with the default 30 s. A short
+suite keeps the gain; a longer one falls back to the flat `--timeout`. If you leave the
 baseline check enabled (the safe default), size it for your suite with
 `--baseline-timeout <secs>` (default 300); a suite that exceeds it is killed
 and the run aborts with a clear message rather than hanging the job.

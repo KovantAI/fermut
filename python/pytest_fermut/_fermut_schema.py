@@ -662,7 +662,7 @@ class Template:
         self.saw(code)
         # Seen once is enough: the event goes off for this code object, so
         # the rest of import and collection runs untraced (a setprofile hook
-        # on every call doubled agent-library's ready time).
+        # on every call doubled a large suite's ready time).
         return sys.monitoring.DISABLE
 
     def trace(self):

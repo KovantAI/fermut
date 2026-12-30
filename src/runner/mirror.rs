@@ -41,7 +41,7 @@ pub(crate) fn build_baseline_mirror(
     python: Option<&Path>,
 ) -> Result<Mirror> {
     let mirror = Mirror::build(tests, mode)?;
-    precompile(&mirror.root, &python::pytest_interpreter(python));
+    precompile(&mirror, &python::pytest_interpreter(python));
     Ok(mirror)
 }
 
@@ -435,7 +435,10 @@ fn warn_dirtied(dirty: &[PathBuf]) {
 /// stops its bytecode being written back. Never use `unchecked-hash` here.
 /// Best effort: a failure (unparseable file, wrong interpreter) only costs
 /// the speedup.
-pub(super) fn precompile(root: &Path, python: &Path) {
+///
+/// Data directories of the tests get no `__pycache__` (see
+/// [`prune_test_data_pycache`]).
+pub(super) fn precompile(mirror: &Mirror, python: &Path) {
     let out = std::process::Command::new(python)
         .args([
             "-m",
@@ -446,7 +449,7 @@ pub(super) fn precompile(root: &Path, python: &Path) {
             "--invalidation-mode",
             "checked-hash",
         ])
-        .arg(root)
+        .arg(&mirror.root)
         .stdin(std::process::Stdio::null())
         .output();
     match out {
@@ -457,6 +460,36 @@ pub(super) fn precompile(root: &Path, python: &Path) {
             tail_lines(&String::from_utf8_lossy(&o.stdout), 5)
         ),
         Err(e) => tracing::debug!("precompiling mirror: can't run {}: {e}", python.display()),
+    }
+    for tests in &mirror.tests {
+        prune_test_data_pycache(tests);
+    }
+}
+
+/// Remove the `__pycache__` that [`precompile`] left in directories at or below
+/// a tests path that aren't packages. Suites keep `.py` files there as data
+/// and list the directory (black's `tests/data`), so an extra entry fails the
+/// baseline. Little speed is lost: pytest compiles test modules itself. The
+/// mirror is copied without `__pycache__`, so every one found is `precompile`'s.
+fn prune_test_data_pycache(tests: &Path) {
+    let dir = if tests.is_file() {
+        tests.parent().unwrap_or(tests)
+    } else {
+        tests
+    };
+    let mut walk = walkdir::WalkDir::new(dir).into_iter();
+    while let Some(entry) = walk.next() {
+        let Ok(entry) = entry else { continue };
+        if !entry.file_type().is_dir() || entry.file_name() != "__pycache__" {
+            continue;
+        }
+        walk.skip_current_dir();
+        if entry.path().with_file_name("__init__.py").is_file() {
+            continue;
+        }
+        if let Err(e) = std::fs::remove_dir_all(entry.path()) {
+            tracing::debug!("removing {}: {e}", entry.path().display());
+        }
     }
 }
 
@@ -484,6 +517,7 @@ pub(super) fn copy_dir_all(src: &Path, dst: &Path, mode: IsolationMode) -> Resul
     //     ...), and ignored files outside Python packages (`coverage.json`, logs).
     //     Ignored files inside a package are build output the package imports
     //     or reads (`*.so`, compiled `*.mo`), so `copy_ignored_files` keeps them.
+    //     Files git tracks anyway are in every checkout, so they are copied last.
     //
     // What we keep: hidden *files*. Dotfiles like `.env`, `.python-version`,
     // `.coveragerc`, `.flake8` are tiny but can change test behavior, so `hidden`
@@ -550,6 +584,17 @@ pub(super) fn copy_dir_all(src: &Path, dst: &Path, mode: IsolationMode) -> Resul
                 }
             }
         }
+    }
+    for rel in crate::util::tracked_but_ignored(src) {
+        let target = dst.join(&rel);
+        if target.exists() {
+            continue; // copied by `copy_ignored_files`
+        }
+        if let Some(parent) = target.parent() {
+            std::fs::create_dir_all(parent)
+                .with_context(|| format!("create mirror dir {}", parent.display()))?;
+        }
+        clone_file(&src.join(&rel), &target, mode)?;
     }
     Ok(())
 }

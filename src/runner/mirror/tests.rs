@@ -389,6 +389,76 @@ fn mirror_copies_gitignored_files_inside_packages_only() {
     assert!(!dst.join("tests/data.mo").exists(), "not inside a package");
 }
 
+/// black tracks `tests/data/.../dont_exclude/` although a nested `.gitignore`
+/// lists it, and its tests read it. The cache key must see such a file too, or
+/// an edit to it would serve stale verdicts.
+#[test]
+fn tracked_files_are_mirrored_and_hashed_even_when_gitignored() {
+    let tmp = tempfile::tempdir().unwrap();
+    let src = tmp.path().join("src");
+    for d in ["tests/data/kept", "tests/data/local", "tests/data/.venv"] {
+        fs::create_dir_all(src.join(d)).unwrap();
+        fs::write(src.join(d).join("a.py"), "x = 1\n").unwrap();
+    }
+    fs::write(src.join("tests/data/kept/a.pyc"), "pyc").unwrap();
+    fs::write(src.join("tests/data/.gitignore"), "kept/\nlocal/\n.venv/\n").unwrap();
+    let git = |args: &[&str]| {
+        let ok = std::process::Command::new("git")
+            .args(args)
+            .current_dir(&src)
+            .output()
+            .unwrap()
+            .status
+            .success();
+        assert!(ok, "git {args:?}");
+    };
+    let tree = || {
+        crate::test_tree::TestTree::walk(&[src.join("tests")])
+            .whole()
+            .to_string()
+    };
+    let sources = || crate::util::fingerprint_tree(&src, &src);
+    let before = tree();
+    git(&["init", "-q"]);
+    assert_eq!(tree(), before, "nothing tracked: the key stays the same");
+    git(&["add", "-f", "tests/data/kept", "tests/data/.venv"]);
+
+    let dst = tmp.path().join("dst");
+    copy_dir_all(&src, &dst, IsolationMode::Copy).unwrap();
+    assert!(dst.join("tests/data/kept/a.py").is_file());
+    assert!(!dst.join("tests/data/kept/a.pyc").exists(), "bytecode");
+    assert!(!dst.join("tests/data/local").exists(), "untracked");
+    assert!(!dst.join("tests/data/.venv").exists(), "junk directory");
+
+    let (tests, py) = (tree(), sources());
+    assert_ne!(tests, before);
+    assert!(py.contains_key("tests/data/kept/a.py"), "{py:?}");
+    assert!(!py.contains_key("tests/data/local/a.py"), "{py:?}");
+    fs::write(src.join("tests/data/kept/a.py"), "x = 2\n").unwrap();
+    assert_ne!(tree(), tests);
+    assert_ne!(sources(), py);
+
+    // Several tests paths: only files under them count, not the rest of the
+    // directory they share.
+    fs::create_dir_all(src.join("more_tests")).unwrap();
+    let both = || {
+        crate::test_tree::TestTree::walk(&[src.join("tests"), src.join("more_tests")])
+            .whole()
+            .to_string()
+    };
+    let before = both();
+    fs::write(src.join(".gitignore"), "gen.py\n").unwrap();
+    fs::write(src.join("gen.py"), "x = 1\n").unwrap();
+    git(&["add", "-f", "gen.py"]);
+    assert_eq!(both(), before, "outside the tests paths");
+    fs::write(src.join("tests/data/kept/a.py"), "x = 3\n").unwrap();
+    assert_ne!(both(), before);
+
+    // Tracked but deleted from the working tree.
+    fs::remove_file(src.join("tests/data/kept/a.py")).unwrap();
+    copy_dir_all(&src, &tmp.path().join("dst2"), IsolationMode::Copy).unwrap();
+}
+
 /// A baseline that ran without the `__pycache__` the mutant mirrors get
 /// would pass a package-listing test that every mutant run then fails.
 #[test]
@@ -409,6 +479,39 @@ fn baseline_mirror_is_precompiled_like_worker_mirrors() {
     assert!(mirror.root.join("__pycache__").is_dir());
 }
 
+/// black lists `tests/data` and treats every entry as a test case, so
+/// `precompile` must not add a `__pycache__` there. Packages keep theirs.
+#[test]
+fn precompile_leaves_no_pycache_in_test_data_dirs() {
+    let py = crate::runner::interpreter(None);
+    if std::process::Command::new(&py)
+        .arg("--version")
+        .output()
+        .is_err()
+    {
+        return; // no Python on this box
+    }
+    let (_tmp, root, tests, _src) = fake_project();
+    for dir in ["tests/data/cases", "tests/helpers", "app_pkg"] {
+        fs::create_dir_all(root.join(dir)).unwrap();
+        fs::write(root.join(dir).join("m.py"), "X = 1\n").unwrap();
+    }
+    fs::write(tests.join("test_app.py"), "def test_x(): pass\n").unwrap();
+    fs::write(root.join("tests/helpers/__init__.py"), "").unwrap();
+
+    // The tests path as a directory and as a single file.
+    for tests in [tests.clone(), tests.join("test_app.py")] {
+        let mirror =
+            super::build_baseline_mirror(&[tests], IsolationMode::Copy, Some(&py)).unwrap();
+        let cached = |dir: &str| mirror.root.join(dir).join("__pycache__").is_dir();
+        assert!(!cached("tests/data/cases"));
+        assert!(!cached("tests"));
+        assert!(cached("tests/helpers"), "a package under tests");
+        assert!(cached("app_pkg"), "source, even without __init__.py");
+        assert!(mirror.root.join("tests/data/cases/m.py").is_file());
+    }
+}
+
 /// The stale-`.pyc` false survivor, against a precompiled mirror: a
 /// same-size mutation with the original mtime would still validate a
 /// timestamp `.pyc`, so Python would run the original bytecode. The
@@ -427,7 +530,7 @@ fn precompiled_mirror_still_applies_same_size_same_mtime_mutation() {
     let module = root.join("m.py");
     fs::write(&module, "def f(a, b):\n    return a < b\n").unwrap();
     let mirror = Mirror::build(std::slice::from_ref(&tests), IsolationMode::Copy).unwrap();
-    super::precompile(&mirror.root, &py);
+    super::precompile(&mirror, &py);
 
     let pyc = fs::read_dir(mirror.root.join("__pycache__"))
         .unwrap()
@@ -507,13 +610,14 @@ fn patch_guard_restore_failure_does_not_panic() {
 
 #[test]
 fn precompile_is_best_effort() {
-    let (_tmp, root, _tests, _src) = fake_project();
+    let (_tmp, root, tests, _src) = fake_project();
+    let mirror = Mirror::build(std::slice::from_ref(&tests), IsolationMode::Copy).unwrap();
     // An interpreter that exits non-zero, and one that can't be spawned.
     let log = crate::util::logged(|| {
-        super::precompile(&root, std::path::Path::new("false"));
-        super::precompile(&root, &root.join("no-such-python"));
+        super::precompile(&mirror, std::path::Path::new("false"));
+        super::precompile(&mirror, &root.join("no-such-python"));
     });
-    assert!(!root.join("__pycache__").exists());
+    assert!(!mirror.root.join("__pycache__").exists());
     assert!(log.contains("compileall exited"), "{log}");
     assert!(log.contains("can't run"), "{log}");
 }

@@ -178,8 +178,9 @@ Three outcomes are excluded from both sides of the ratio:
   mutants and docstrings are never generated, so they aren't counted
   anywhere.)
   Not evidence for or against test quality.
-- **Errored** — pytest crashed in a non-test-failure way (collection
-  error, import error). Investigate the crash; don't count it.
+- **Errored** — pytest crashed in a non-test-failure way (internal
+  error, a test id it can't collect). Investigate the crash; don't count it. A
+  mutant that breaks an import is killed, not errored.
 - **Equivalent** — a survivor the equivalence detector proved
   behaviour-identical to the original (bytecode-identical). No test can
   kill it.
@@ -225,7 +226,7 @@ Quick-reference table. Full alphabetical lookup in
 | [Killed](glossary.md#killed)       | The mutant changed behavior, and the test suite caught it. **What you want more of.**                     |
 | [Timed out](glossary.md#timed-out)    | pytest ran past the per-mutant limit, `3 × baseline + 5 s` (capped at an explicit `--timeout`) by default. Usually means the mutant introduced an infinite loop. Counted as killed for scoring purposes. |
 | [Skipped](glossary.md#skipped)      | A filter (ty, ruff, coverage, diff-only, sample, ops allowlist) refused this mutant before pytest ran. Not counted toward the score. (Inline-ignored mutants are never generated.) |
-| [Errored](glossary.md#errored)      | pytest crashed in a non-test-failure way (collection error, import error). Investigated, but not counted toward the score. |
+| [Errored](glossary.md#errored)      | pytest crashed in a non-test-failure way (internal error, a test id it can't collect). Investigated, but not counted toward the score. |
 | [Equivalent](glossary.md#equivalent-mutant)   | A mutant that produces semantically identical code. A layered detector (AST patterns + CPython bytecode by default) auto-promotes provably-equivalent survivors to the `equivalent` outcome and drops them from the score; likely-equivalent ones stay plain survivors. |
 | [Filter chain](glossary.md#filter-chain) | The composable stack of pre-flight checks every mutant runs through before pytest sees it.                  |
 

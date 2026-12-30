@@ -400,7 +400,7 @@ impl<R: SchemaInner> SchemaRunner<R> {
             serde_json::from_slice(&out).context("parsing the schematize output")?;
         // After the rewrite: every Python subprocess a test spawns then skips
         // recompiling the (much larger) schema source.
-        precompile(&mirror.root, &python);
+        precompile(&mirror, &python);
 
         let mut index = HashMap::new();
         let mut fallbacks: HashMap<String, usize> = HashMap::new();
@@ -580,7 +580,7 @@ impl<R: SchemaInner> SchemaRunner<R> {
     /// imported and collected, so where it ran out of time a cold run, given
     /// the same budget, would too. A test can fail or hang in a fork alone, from
     /// state another test module left behind while the template collected the
-    /// suite (agent-library: a manifest scan at import emptied a registry that
+    /// suite (seen in the wild: a manifest scan at import emptied a registry that
     /// only a test's teardown restores) — a cold run never imports that
     /// module, so the kill would be false. Cached per test list: most kills
     /// come from the first selected test; [`put_back`] drops the failures,

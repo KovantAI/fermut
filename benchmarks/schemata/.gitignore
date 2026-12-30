@@ -1,2 +1,3 @@
 results/*
 !results/baseline.json
+runapps.local.sh

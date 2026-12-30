@@ -31,7 +31,7 @@ def sharded(repo: RepoCfg, tool: ToolCfg, *, timeout: int | None = None) -> dict
     venv = venv_mod.venv_for(tool.name, repo.name)
     if not worktree.exists() or not venv.exists():
         cold(repo, tool, timeout=timeout)
-    venv = venv_mod.ensure(tool.name, repo.name, python=tool.python)
+    venv = venv_mod.ensure(tool.name, repo.name, python=tool.python or repo.python)
     adapter = build_adapter(tool.name, tool, venv)
 
     timings: list[Timing] = []

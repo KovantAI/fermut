@@ -39,7 +39,7 @@ fermut run          # auto-discovers .coverage at the project root
 ```
 
 fermut picks up `.coverage` from the project root automatically; pass
-`--coverage .coverage` if it lives elsewhere.
+`--coverage <path>` if it lives elsewhere.
 
 Even simpler, [`fermut coverage`](../cli/coverage.md) always passes
 `--cov-context=test` for you (and refreshes incrementally when tests
@@ -47,7 +47,7 @@ change):
 
 ```sh
 fermut coverage
-fermut run --coverage .coverage
+fermut run
 ```
 
 Or, manually, produce a legacy JSON export instead:

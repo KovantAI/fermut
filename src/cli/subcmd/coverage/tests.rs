@@ -1293,3 +1293,63 @@ esac
         assert_eq!(append.contains("-n 0"), by_rstest, "{append}");
     }
 }
+
+#[test]
+fn the_use_hint_suggests_the_flag_only_when_run_would_not_find_the_database() {
+    let root = Path::new("/repo/pkg");
+    let config_dir = Path::new("/repo");
+    let default_db = root.join(".coverage");
+    let other = root.join("build/cov.db");
+    let found = "`fermut run` will use it.";
+    let hint = |db: &Path, wired| use_notice(db, wired, root, config_dir);
+
+    assert_eq!(hint(&default_db, None), found);
+    assert_eq!(hint(&default_db, Some(&default_db)), found);
+    assert_eq!(hint(&other, Some(&other)), found);
+
+    // Written somewhere `run` doesn't look, or the config names another file.
+    let flag = hint(&other, None);
+    assert!(flag.contains("fermut run --coverage "), "{flag}");
+    assert!(flag.contains("coverage = \"pkg/build/cov.db\""), "{flag}");
+    assert!(hint(&default_db, Some(&other)).contains("fermut run --coverage "));
+}
+
+/// What `coverage` would measure for a `--source` / `source_root` of `source`.
+fn session_for(root: &Path, source: Option<&str>) -> Result<Session> {
+    let opts = CoverageArgs {
+        path: root.to_path_buf(),
+        source: source.map(|s| root.join(s)),
+        tests: vec![],
+        full: false,
+        output: None,
+        python: None,
+        pytest_args: vec![],
+        runner: None,
+        subprocess: false,
+    };
+    session(&opts, &LoadedConfig::load(root)?)
+}
+
+#[test]
+fn a_single_file_source_measures_its_directory() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    std::fs::create_dir_all(root.join("src/tests")).unwrap();
+    std::fs::write(root.join("src/mod.py"), "").unwrap();
+    std::fs::write(root.join("pyproject.toml"), "").unwrap();
+    std::fs::write(root.join("fermut.toml"), "source_root = \"src/mod.py\"\n").unwrap();
+    for source in [None, Some("src/mod.py")] {
+        let s = session_for(&root, source).unwrap();
+        assert_eq!(s.source, root.join("src"));
+        assert_eq!(s.tests, [root.join("src/tests")]);
+        assert_eq!(s.db_path, root.join(".coverage"));
+    }
+}
+
+#[test]
+fn a_missing_source_is_an_error() {
+    let tmp = tempfile::tempdir().unwrap();
+    std::fs::write(tmp.path().join("fermut.toml"), "").unwrap();
+    let err = session_for(tmp.path(), Some("missing")).err().unwrap();
+    assert!(err.to_string().contains("doesn't exist"), "{err:#}");
+}

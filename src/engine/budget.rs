@@ -45,8 +45,8 @@ pub(super) fn preflight_baseline(
              If the same tests pass when you run them yourself, fermut's \
              copy of the project broke them: please report it at {}. The \
              copy leaves out gitignored directories and gitignored files \
-             outside Python packages, so a test that reads one of those \
-             fails only here.{}\n\n\
+             outside Python packages, unless git tracks them, so a test \
+             that reads one of those fails only here.{}\n\n\
              Common causes: {}\n\n\
              --- test output (tail) ---\n{output}",
                 crate::ISSUES_URL,

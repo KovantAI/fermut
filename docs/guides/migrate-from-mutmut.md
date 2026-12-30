@@ -244,8 +244,7 @@ A side-by-side example:
 | mutmut                              | fermut                                          |
 |-------------------------------------|-------------------------------------------------|
 | `mutmut run`                        | `fermut run src/ --tests tests/`                |
-| `mutmut run <names>`                | `fermut run src/billing.py` (a path), or `--diff-only main` |
-| `mutmut run <name\|glob>` (re-run chosen mutants) | `fermut run --mutant <id\|glob>`, or `--status survived` |
+| `mutmut run <name\|glob>`           | `fermut run --mutant <id\|glob>`; for a whole file, `fermut run src/billing.py` |
 | `mutmut results`                    | `fermut results` (reads `.fermut/last.json`, written by every `run`) |
 | `mutmut show <name>`                | `fermut show <id>`                              |
 | `mutmut browse` (3.x)               | `fermut show` (list, then `fermut show N`), or `fermut dashboard` |
@@ -258,7 +257,7 @@ A side-by-side example:
 | `mutmut html` (2.x)                 | `fermut run --html out.html`                    |
 | `mutmut junitxml` (2.x)             | `fermut run --junit out.xml`                    |
 | `mutmut run --paths-to-mutate src/` (2.x) | `fermut run src/`                         |
-| `mutmut run --use-coverage` (2.x)   | `fermut run --coverage .coverage` (or a manual `--coverage coverage.json`) |
+| `mutmut run --use-coverage` (2.x)   | `fermut coverage`, then `fermut run` |
 | (no equivalent)                     | `fermut run --diff-only main`                   |
 | (no equivalent)                     | `fermut run --shard 1/4` (CI matrix parallelism) |
 | (no equivalent)                     | `fermut pr-comment` (sticky PR comment)         |
@@ -266,7 +265,8 @@ A side-by-side example:
 ### CI stats
 
 mutmut 3 gates read `mutants/mutmut-cicd-stats.json`. fermut's
-`--json` report carries the same counts under `summary`:
+`--json` report has the counts under `summary`. Its `skipped` includes the
+mutants no test covers, which mutmut counts apart as `no_tests`:
 
 | `mutmut-cicd-stats.json` | fermut `summary`                                  |
 |--------------------------|---------------------------------------------------|
@@ -275,7 +275,7 @@ mutmut 3 gates read `mutants/mutmut-cicd-stats.json`. fermut's
 | `total`                  | `total`                                           |
 | `timeout`                | `timed_out`                                       |
 | `no_tests`               | `skipped_by_filter.coverage` (no test covers the line) |
-| `skipped`                | `skipped` (split by filter in `skipped_by_filter`) |
+| `skipped`                | `skipped` minus `skipped_by_filter.coverage`, plus `equivalent` |
 | `suspicious`, `segfault` | `errored`                                         |
 | `check_was_interrupted_by_user` | — (an interrupted run writes no report)    |
 
@@ -284,7 +284,8 @@ To keep an existing gate script unchanged, write a file in mutmut's shape:
 ```sh
 fermut run --json out.json
 jq '.summary | {killed, survived, total, timeout: .timed_out,
-  no_tests: (.skipped_by_filter.coverage // 0), skipped,
+  no_tests: (.skipped_by_filter.coverage // 0),
+  skipped: (.skipped - (.skipped_by_filter.coverage // 0) + .equivalent),
   suspicious: .errored, segfault: 0, check_was_interrupted_by_user: 0}' \
   out.json > mutmut-cicd-stats.json
 ```

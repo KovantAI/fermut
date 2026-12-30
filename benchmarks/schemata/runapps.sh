@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
-# ref vs --schemata parity on app suites copied to APPS (agent-library, apb-mutation),
+# ref vs --schemata parity on app suites copied to APPS,
 # each with its own venv at $VENVS/<app>/.venv (default ~/code). Usage: RUN=n runapps.sh [app...]
+# The apps live in runapps.local.sh (gitignored), which sets DEFAULT_APPS="app-a app-b" and
+# app_config() { case $1 in app-a) sample=0.04; extra=(--pytest-arg=...) ;; ... esac; }
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 OUT=${OUT:-$HERE/results/10repo}
@@ -8,17 +10,10 @@ VENVS=${VENVS:-$HOME/code}
 FERMUT=${FERMUT:-$HERE/../../target/release/fermut}
 APPS=${APPS:?set APPS to the directory holding the app copies}
 UNIT="not integration and not acceptance and not manual and not redteam and not agentdojo and not bdd and not azure"
+. "$HERE/runapps.local.sh" || exit 1
 mkdir -p "$OUT"
-for app in ${*:-apb-mutation agent-library}; do
-  case $app in
-    apb-mutation) sample=0.04; extra=() ;;
-    agent-library) sample=0.012; extra=(
-      --pytest-arg=--deselect=tests/component_registry_test.py::test_subagent_records_should_match_runtime_when_each_published_tool_is_requested
-      --pytest-arg=--deselect=tests/config_code_references_test.py::test_a_fresh_runtime_process_should_start_with_no_unit_roots
-      --pytest-arg=--deselect=tests/component_registry_test.py::test_committed_tree_is_not_stale
-      # reads .github/scripts/, which fermut's mirror doesn't copy (hidden dir)
-      --pytest-arg=--deselect=tests/red_team/collect_findings_test.py) ;;
-  esac
+for app in ${*:-$DEFAULT_APPS}; do
+  app_config "$app"
   for mode in ${MODES:-ref schemata}; do
     flag=(--no-schemata); [ "$mode" = schemata ] && flag=(--schemata)  # on by default
     t0=$(date +%s)

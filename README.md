@@ -13,7 +13,7 @@ _Line coverage tells you which lines run. fermut tells you which lines your test
 [![PyPI](https://img.shields.io/pypi/v/fermut.svg)](https://pypi.org/project/fermut/)
 [![Downloads](https://static.pepy.tech/badge/fermut/month)](https://pepy.tech/project/fermut)
 [![Python](https://img.shields.io/pypi/pyversions/fermut.svg)](https://pypi.org/project/fermut/)
-[![Docs](https://readthedocs.org/projects/fermut/badge/?version=latest)](https://fermut.readthedocs.io/)
+[![Docs](https://readthedocs.org/projects/fermut/badge/?version=stable)](https://fermut.readthedocs.io/)
 [![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](#license)
 [![Rust 1.83+](https://img.shields.io/badge/rustc-1.83+-orange.svg)](https://www.rust-lang.org/)
 
@@ -30,7 +30,7 @@ TIMEOUT   src/slow.py:88@2306 [arith-op-swap] `*` → `/`
 
 Each `SURVIVED` line is a likely gap: a change to your source that your tests
 didn't notice. (A few change nothing a test could see; those are
-[equivalent mutants](https://fermut.readthedocs.io/guides/equivalent-mutants/).) fermut makes thousands of these small edits (`<=` → `<`,
+[equivalent mutants](https://fermut.readthedocs.io/en/stable/guides/equivalent-mutants/).) fermut makes thousands of these small edits (`<=` → `<`,
 `+` → `-`), re-runs your suite against each, and reports the ones that
 slipped through. In short — it answers **"are my tests any good?"**
 
@@ -42,7 +42,7 @@ slipped through. In short — it answers **"are my tests any good?"**
   IDs, `next`/`explain`/`score` subcommands built for a coding agent in the loop.
 - 🔁 **Incremental** — an unchanged re-run is answered from the cache
   (pyjwt: ~38s cold, ~0.3s warm, measured together after the
-  [benchmark table](https://fermut.readthedocs.io/reference/benchmarks/#warm-and-loop-runs-the-incremental-story)), and `--diff-only` scopes mutation to
+  [benchmark table](https://fermut.readthedocs.io/en/stable/reference/benchmarks/#warm-and-loop-runs-the-incremental-story)), and `--diff-only` scopes mutation to
   lines changed vs `main`.
 - 🚦 **CI-ready** — non-zero exit when any mutant survives (or, with
   `--fail-under`, when the score drops below a threshold), wire it straight
@@ -82,14 +82,14 @@ fermut init --profile pr-gate   # writes a CI-shaped fermut.toml (needs git + .c
 
 It scopes mutation to lines changed vs `main`, so run it inside a git
 checkout with that base available — see
-**[CI quickstart](https://fermut.readthedocs.io/guides/ci-quickstart/)**.
+**[CI quickstart](https://fermut.readthedocs.io/en/stable/guides/ci-quickstart/)**.
 
 > **Install paths.** Prebuilt wheels ship to PyPI, so
 > `uv tool install fermut` (or `pipx`/`pip install fermut`) is the
 > no-Rust path. The `cargo install --git` path (Rust required) builds
 > from source — for hacking on fermut or platforms without a prebuilt
 > wheel. Full prerequisites in
-> **[Installation](https://fermut.readthedocs.io/getting-started/installation/)**.
+> **[Installation](https://fermut.readthedocs.io/en/stable/getting-started/installation/)**.
 
 ## Why fermut
 
@@ -108,7 +108,7 @@ suite-shaped: on more-itertools the two tie (~123s vs ~119s), on pyjwt mutmut
 is slightly ahead (~46s vs ~53s), and on a tiny suite like markupsafe mutmut's simpler
 model still wins (~9s vs ~15s including clone and install; ~4s vs ~10s without). On the larger suites fermut finishes
 werkzeug (41k generated mutants, 8k run) in under 3 minutes. Full numbers and methodology:
-**[benchmarks](https://fermut.readthedocs.io/reference/benchmarks/)**.
+**[benchmarks](https://fermut.readthedocs.io/en/stable/reference/benchmarks/)**.
 
 ## Documentation
 
@@ -117,29 +117,29 @@ from the [`docs/`](https://github.com/KovantAI/fermut/tree/main/docs) directory 
 
 Start here:
 
-- **[Coding agents](https://fermut.readthedocs.io/guides/coding-agents/)** — agent-driven inner
+- **[Coding agents](https://fermut.readthedocs.io/en/stable/guides/coding-agents/)** — agent-driven inner
   loop, cache strategy, JSON parsing recipes.
-- **[Agent skill](https://fermut.readthedocs.io/guides/claude-code-skill/#install-the-skill)** —
+- **[Agent skill](https://fermut.readthedocs.io/en/stable/guides/claude-code-skill/#install-the-skill)** —
   `fermut install-skills`, or the Claude Code plugin
   (`/plugin marketplace add KovantAI/fermut`).
-- **[First steps](https://fermut.readthedocs.io/getting-started/first-steps/)** — `fermut init`
+- **[First steps](https://fermut.readthedocs.io/en/stable/getting-started/first-steps/)** — `fermut init`
   then `fermut run`, first report in under five minutes.
-- **[Installation](https://fermut.readthedocs.io/getting-started/installation/)** — prerequisites
+- **[Installation](https://fermut.readthedocs.io/en/stable/getting-started/installation/)** — prerequisites
   and build paths.
-- **[Rolling out to a team](https://fermut.readthedocs.io/guides/projects/)** — gradual rollout,
+- **[Rolling out to a team](https://fermut.readthedocs.io/en/stable/guides/projects/)** — gradual rollout,
   profile choice, CI integration.
-- **[CLI reference](https://fermut.readthedocs.io/reference/cli/)** — every subcommand,
+- **[CLI reference](https://fermut.readthedocs.io/en/stable/reference/cli/)** — every subcommand,
   every flag.
-- **[Configuration reference](https://fermut.readthedocs.io/reference/configuration/)** — every
+- **[Configuration reference](https://fermut.readthedocs.io/en/stable/reference/configuration/)** — every
   `fermut.toml` key.
-- **[Operators](https://fermut.readthedocs.io/reference/operators/)** — the full mutation
+- **[Operators](https://fermut.readthedocs.io/en/stable/reference/operators/)** — the full mutation
   operator catalogue.
-- **[Landscape](https://fermut.readthedocs.io/concepts/landscape/)** — vs `mutmut` and `cosmic-ray`.
-- **Migrating?** [from mutmut](https://fermut.readthedocs.io/guides/migrate-from-mutmut/) /
-  [from cosmic-ray](https://fermut.readthedocs.io/guides/migrate-from-cosmic-ray/) — or run
+- **[Landscape](https://fermut.readthedocs.io/en/stable/concepts/landscape/)** — vs `mutmut` and `cosmic-ray`.
+- **Migrating?** [from mutmut](https://fermut.readthedocs.io/en/stable/guides/migrate-from-mutmut/) /
+  [from cosmic-ray](https://fermut.readthedocs.io/en/stable/guides/migrate-from-cosmic-ray/) — or run
   `fermut migrate {mutmut,cosmic-ray}` for one-shot translation.
-- **[Internals](https://fermut.readthedocs.io/reference/internals/)** + **[Adding an
-  operator](https://fermut.readthedocs.io/reference/internals/adding-operators/)** — contributor
+- **[Internals](https://fermut.readthedocs.io/en/stable/reference/internals/)** + **[Adding an
+  operator](https://fermut.readthedocs.io/en/stable/reference/internals/adding-operators/)** — contributor
   onboarding.
 
 ## Status

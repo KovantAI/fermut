@@ -8,10 +8,17 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
 
 ## [Unreleased]
 
+### Added
+- An [Upgrading](docs/guides/upgrading.md) guide: per minor release, what to
+  change and which scores or caches move.
+
 ### Fixed
 - The Markdown report and PR comment counted timeouts as survivors in the label
   of the mutant list ("5 survivor(s)" for 1 survivor and 4 timeouts). They are
   now counted apart, and every timed-out mutant in the list says so.
+- Documentation links in the README and on PyPI returned 404. They, and the
+  troubleshooting link in error messages, now open the docs of the latest
+  release instead of `main`.
 
 ## [0.12.0] - 2026-12-30
 

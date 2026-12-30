@@ -39,7 +39,7 @@ Standard SemVer:
 Stable:
 
 - Subcommand names: every subcommand in the
-  [CLI reference](https://fermut.readthedocs.io/reference/cli/) except
+  [CLI reference](https://fermut.readthedocs.io/en/stable/reference/cli/) except
   those marked *experimental* (today: `hom`, and `run --only-dominators` /
   `--record-kill-sets`), which can change in any release.
 - Existing flag names, short forms, value parsers, and defaults.

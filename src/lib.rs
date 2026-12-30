@@ -62,7 +62,7 @@ pub const ISSUES_URL: &str = concat!(env!("CARGO_PKG_REPOSITORY"), "/issues");
 /// is most likely to hit end with it.
 #[doc(hidden)]
 pub const TROUBLESHOOTING_URL: &str =
-    "https://fermut.readthedocs.io/en/latest/reference/troubleshooting/#by-error-message";
+    "https://fermut.readthedocs.io/en/stable/reference/troubleshooting/#by-error-message";
 
 /// The CLI entry point — the crate's only supported public API (`main.rs`).
 pub use cli::Cli;

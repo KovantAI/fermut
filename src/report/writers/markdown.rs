@@ -99,10 +99,17 @@ impl Report {
             // Survivors another survivor at the same site subsumes are listed
             // under it: one test kills the whole group.
             let folds = FoldIndex::new(&self.outcomes);
-            md.push_str(&format!(
-                "\n<details>\n<summary>{} survivor(s)</summary>\n\n",
-                survivors.len()
-            ));
+            // Timeouts count as detected, so label them apart from survivors.
+            let timeouts = survivors
+                .iter()
+                .filter(|o| matches!(o, MutantOutcome::TimedOut { .. }))
+                .count();
+            let label = match (survivors.len() - timeouts, timeouts) {
+                (s, 0) => format!("{s} survivor(s)"),
+                (0, t) => format!("{t} timeout(s)"),
+                (s, t) => format!("{s} survivor(s), {t} timeout(s)"),
+            };
+            md.push_str(&format!("\n<details>\n<summary>{label}</summary>\n\n"));
             for o in &survivors {
                 let m = o.mutant();
                 if folds.is_folded(&m.id) {
@@ -111,6 +118,8 @@ impl Report {
                 md.push_str(&format!("- {}", markdown_row(m)));
                 if let Some(t) = o.hung_in() {
                     md.push_str(&format!(" — timed out in `{}`", t.replace('`', "'")));
+                } else if matches!(o, MutantOutcome::TimedOut { .. }) {
+                    md.push_str(" — timed out");
                 }
                 md.push('\n');
                 let sub = folds.subsumed(&m.id);
@@ -251,6 +260,27 @@ mod tests {
         assert!(written.contains("fermut report"));
         assert!(written.contains("50.0%"));
         assert!(written.contains("survivor"));
+    }
+
+    #[test]
+    fn markdown_list_label_counts_timeouts_apart_from_survivors() {
+        let label = |outcomes: Vec<MutantOutcome>| {
+            let tmp = tempfile::NamedTempFile::new().unwrap();
+            Report::new(outcomes).write_markdown(tmp.path()).unwrap();
+            std::fs::read_to_string(tmp.path()).unwrap()
+        };
+        let survived = || MutantOutcome::survived(make_mutant());
+        let timed_out = || MutantOutcome::timed_out(make_mutant());
+
+        let md = label(vec![survived(), timed_out(), timed_out()]);
+        assert!(
+            md.contains("<summary>1 survivor(s), 2 timeout(s)</summary>"),
+            "{md}"
+        );
+        assert_eq!(md.matches(" — timed out\n").count(), 2, "{md}");
+
+        assert!(label(vec![timed_out()]).contains("<summary>1 timeout(s)</summary>"));
+        assert!(label(vec![survived()]).contains("<summary>1 survivor(s)</summary>"));
     }
 
     #[test]

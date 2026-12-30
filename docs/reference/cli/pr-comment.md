@@ -19,6 +19,11 @@ fermut pr-comment --markdown <path> [--repo OWNER/REPO] [--pr N] [--marker STRIN
 Requires `gh` on `PATH` (preinstalled on every GitHub Actions
 runner; otherwise install from <https://cli.github.com>).
 
+![A fermut report comment on a GitHub pull request, posted by github-actions: a score of 61.9%, 13 of 21 detected, a table of counts per status, and a collapsed list of 8 survivors.](../../assets/pr-comment.png)
+
+Expand the list for each survivor's file, line and edit. Timed-out mutants are
+listed there too.
+
 ## How the marker works
 
 Every `--markdown` report fermut writes begins with the marker

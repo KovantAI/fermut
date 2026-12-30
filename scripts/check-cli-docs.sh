@@ -9,6 +9,9 @@
 # and that command's page then counts too. The global -q/-v/--config flags are
 # documented once, on docs/reference/cli/index.md; migrate's own --config is
 # still checked.
+#
+# Also fails when a description in run.md's flag tables or configuration.md's key
+# table is too long to scan. Link targets don't count toward the length.
 set -euo pipefail
 
 fermut=${1:-target/debug/fermut}
@@ -41,6 +44,18 @@ for cmd in $commands; do
   done
   if ((${#missing[@]})); then
     echo "$cmd: undocumented in $page: ${missing[*]}"
+    status=1
+  fi
+done
+
+max_cell=250
+for page in "$docs/run.md" docs/reference/configuration.md; do
+  long=$(sed -n '/^| `/p' "$page" \
+    | sed -E 's/\\\|/\//g; s/\]\([^)]*\)/]/g; s/ +\|$//' \
+    | LC_ALL=C awk -F'|' -v max="$max_cell" 'length($NF) > max { split($2, f, "`"); print "  " f[2] " (" length($NF) ")" }')
+  if [[ -n $long ]]; then
+    echo "$page: descriptions over $max_cell characters; move the detail to a section and link it:"
+    echo "$long"
     status=1
   fi
 done

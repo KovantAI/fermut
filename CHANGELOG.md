@@ -8,6 +8,11 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
 
 ## [Unreleased]
 
+### Fixed
+- The Markdown report and PR comment counted timeouts as survivors in the label
+  of the mutant list ("5 survivor(s)" for 1 survivor and 4 timeouts). They are
+  now counted apart, and every timed-out mutant in the list says so.
+
 ## [0.12.0] - 2026-12-30
 
 ### Added

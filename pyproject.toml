@@ -32,6 +32,7 @@ classifiers = [
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
     "Programming Language :: Rust",
     "Topic :: Software Development :: Testing",
     "Topic :: Software Development :: Quality Assurance",
@@ -39,6 +40,8 @@ classifiers = [
 dynamic = ["version"]
 
 [project.urls]
+Documentation = "https://fermut.readthedocs.io/"
+Changelog = "https://github.com/KovantAI/fermut/blob/main/CHANGELOG.md"
 Repository = "https://github.com/KovantAI/fermut"
 Issues = "https://github.com/KovantAI/fermut/issues"
 

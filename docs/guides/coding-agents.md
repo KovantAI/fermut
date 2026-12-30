@@ -127,8 +127,9 @@ Key invariants:
    wall-clock on lines it changed. When the agent writes only tests, run on
    the target path instead: a diff with no source lines scores nothing
    (`summary.scored == 0`), and that 100.0 is not a pass.
-2. **Always read `out.json`, not stdout.** Stdout is for humans. JSON is
-   stable across releases per the [versioning policy](https://github.com/KovantAI/fermut/blob/main/VERSIONING.md).
+2. **Always read `out.json`, not stdout.** Stdout is for humans. A
+   patch release only adds JSON fields; renaming or removing one waits for a
+   `0.MINOR` release, per the [versioning policy](https://github.com/KovantAI/fermut/blob/main/VERSIONING.md).
 3. **Cache is the single biggest performance lever.** Default cache path
    `.fermut/cache.json` is the right answer — never disable it on the
    agent's primary loop. See below.

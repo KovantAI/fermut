@@ -166,8 +166,8 @@ cargo build --release
 # binary at ./target/release/fermut
 ```
 
-The first build pulls `ruff_python_parser` / `ruff_python_ast` /
-`ruff_text_size` from GitHub. To bump, edit the three `git = …` entries in
+The first build pulls the `ruff_*` and `ty_*` crates from the Ruff repository
+on GitHub. To bump them, change the `tag` of every `git = …` entry in
 `Cargo.toml` together and re-run `cargo build`.
 
 To install the source-built binary on `PATH`:

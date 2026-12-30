@@ -247,7 +247,9 @@ fermut run src/ --tests tests/ \
 ```
 
 The Markdown file is what `fermut pr-comment` posts to a PR. The HTML
-file is self-contained — open locally or upload as a CI artifact.
+file is self-contained — open locally or upload as a CI artifact:
+
+![The HTML report for the bundled sample: a summary bar with 33 killed, 3 survived, 95 skipped and a score of 91.7%, then one row per mutant. A survivor on line 18, < to <=, is expanded to show its diff.](../assets/html-report.png)
 
 ## 4. Tighten the loop
 

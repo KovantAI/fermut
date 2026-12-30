@@ -23,3 +23,7 @@ Pair with `fermut run --json run.json` to embed per-survivor source diffs:
 fermut run src/ --json run.json
 fermut dashboard --report run.json --open
 ```
+
+![The dashboard for the bundled sample after five runs: the latest score of 91.7%, up 5.6 points, a trend chart, the run history, survivors by file, and each survivor with its age in runs and an expandable diff.](../../assets/dashboard.png)
+
+A survivor's age is how many recorded runs in a row it has survived.

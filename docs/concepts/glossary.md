@@ -51,11 +51,12 @@ need a manual `# fermut: ignore` marker. See
 
 ## Errored
 
-Outcome for a mutant where pytest crashed before producing a pass/fail
-verdict (internal error, a test id it can't collect). A mutant that
-breaks an import is `killed`, not errored. Not
-counted toward the score. Usually signals test-suite side effects on
-the source tree — see
+Outcome for a mutant fermut couldn't reach a verdict on: its tests also
+fail with no mutant applied, or pytest stopped before running them (internal
+error, a test id it can't collect). A mutant that breaks an import is
+`killed`, not errored. Not counted toward the score. Usually an
+order-dependent or flaky test, or coverage naming tests pytest no longer
+collects — see
 [errored outcomes troubleshooting](../reference/troubleshooting/errored-outcomes.md).
 
 ## Filter chain

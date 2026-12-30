@@ -101,8 +101,11 @@ status:
 
 `killed`, `timed_out`, `survived` and `error` may also carry `duration_ms`
 (wall time of the test run) and `test_ms` (time inside tests, as fermut's
-pytest plugin measured it). Both are absent when the verdict came from an
-older cache entry or the runner doesn't time runs.
+pytest plugin measured it); the difference is process, import and collection
+overhead. A cached verdict keeps the timing of the run that produced it. Both
+are absent when the verdict came from an older cache entry or the runner doesn't
+time runs. `hung_in` needs the
+[reporter plugin](cli/run.md#result-reporter-plugin) too.
 
 Values of `filter` on a `skipped` outcome, in the order filters run:
 

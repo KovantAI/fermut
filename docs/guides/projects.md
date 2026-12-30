@@ -217,7 +217,7 @@ hand-written workflows see
 Process-level mistakes that hurt rollouts. For symptom-level
 problems on individual runs (errored outcomes, timeouts, score
 swings, `--diff-only` returning empty), see
-[First steps → What can go wrong](../getting-started/first-steps.md#what-can-go-wrong-on-the-first-run).
+[Troubleshooting → First-run surprises](../reference/troubleshooting/index.md#first-run).
 
 - **Don't enable the gate before the baseline run.** You will surface a
   large initial survivor pile that has nothing to do with the PR. People

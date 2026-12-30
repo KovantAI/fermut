@@ -51,11 +51,12 @@ need a manual `# fermut: ignore` marker. See
 
 ## Errored
 
-Outcome for a mutant where pytest crashed before producing a pass/fail
-verdict (internal error, a test id it can't collect). A mutant that
-breaks an import is `killed`, not errored. Not
-counted toward the score. Usually signals test-suite side effects on
-the source tree — see
+Outcome for a mutant fermut couldn't reach a verdict on: its tests also
+fail with no mutant applied, or pytest stopped before running them (internal
+error, a test id it can't collect). A mutant that breaks an import is
+`killed`, not errored. Not counted toward the score. Usually an
+order-dependent or flaky test, or coverage naming tests pytest no longer
+collects — see
 [errored outcomes troubleshooting](../reference/troubleshooting/errored-outcomes.md).
 
 ## Filter chain
@@ -112,14 +113,14 @@ string (not a hash) so caching works across runs.
 
 ## `mutant.id` { #mutant-id }
 
-Stable identifier for a single mutant. Grammar:
+Identifier for a single mutant within a run. Grammar:
 `<file>@<byte-offset>:<operator>:<original>-><replacement>`, e.g.
 `/home/me/proj/src/calculator.py@216:boundary-shift:<=-><`. Used as the cache key, the
-dedup key for sharded runs, and the JSON output's primary key. Stable
-across runs as long as the source file hasn't changed. Note `<file>` is
-the path fermut was invoked with — typically **absolute**, so ids are not
-portable across machines or checkouts; don't persist them as cross-machine
-keys (key on `file` + `line` + `operator` instead).
+dedup key for sharded runs, and the JSON output's primary key. It changes
+when an edit above the mutant moves its byte offset, and `<file>` is
+**absolute**, so ids don't match across machines or checkouts. Don't store
+them: use the project-relative `key` that `fermut show` and `fermut next`
+print (see [JSON output](../reference/json.md#mutant)).
 
 ## mutmut
 

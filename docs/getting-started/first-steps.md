@@ -116,42 +116,18 @@ the 10% sample. On a small project, where the sample scores fewer than 30
 mutants, `baseline` tests every covered mutant by itself. See
 [`fermut baseline`](../reference/cli/baseline.md).
 
-`baseline` ends by suggesting `fermut next`, but it writes no per-survivor
-report. `fermut next` and `fermut show` need a full `fermut run` first; the
-rest of this section does that.
-
-Generate per-test coverage first. fermut uses it to run only the tests
-whose execution touched the mutated line — biggest wall-clock win on any
-non-trivial suite.
-
-You'll need `coverage` and `pytest-cov` installed (see
-**[Installation prerequisites](installation.md#prerequisites)** if you
-skipped it). Quick sanity check: `coverage --version`.
-
-Generate per-test coverage:
+`baseline` writes no per-survivor report, so `fermut next` and `fermut show`
+need a full `fermut run` first:
 
 ```sh
-fermut coverage
+fermut run src/ --tests tests/ --json before.json
 ```
 
-This writes coverage.py's `.coverage` database, which `fermut run` finds at
-the project root by itself. Run it again after you add tests: it refreshes
-incrementally.
-
-It runs pytest with `--cov-context=test`, which is what tags each covered line with the pytest
-nodeID of the test that touched it. Without it, fermut knows the line
-is covered but not by *which* test, so it falls back to running every
-test against every mutant. See
-**[Coverage](../guides/coverage.md)** for the full setup (and the
-one common footgun if your coverage ends up with a single static label
-instead of per-test contexts).
-
-Then baseline. No `--diff-only`, no CI — just an absolute number to
-anchor everything else.
-
-```sh
-fermut run src/ --tests tests/ --json baseline.json
-```
+It finds the `.coverage` that `baseline` built at the project root, and uses
+it to run only the tests that touched each mutated line. That is the biggest
+wall-clock win on any non-trivial suite. After you add or change tests,
+refresh it with `fermut coverage`. See **[Coverage](../guides/coverage.md)**
+for how it works and how to build it yourself.
 
 `fermut run` streams progress logs (the `INFO fermut::…` lines) to
 **stderr**; the report goes to **stdout**. That's why piping to a file or
@@ -217,62 +193,17 @@ a suite that has never been mutation-tested usually starts lower. The
 gap is the distance between "tests exist" and "tests would catch a
 regression," not a tooling failure. The
 number to watch is the trend, not the absolute floor. Save
-`baseline.json` — it's the "before" snapshot.
+`before.json` — it's the "before" snapshot.
 
 Exit code is non-zero when any mutant survives, which is how `fermut run`
 slots into CI as a gate later. For now, ignore it.
 
 ### What can go wrong on the first run
 
-The most common surprises, in roughly the order people hit them:
-
-- **Lots of `error` outcomes.** Usually an order-dependent test (it
-  needs an earlier test's setup, so it fails when a mutant runs only a few
-  tests), or coverage naming tests pytest no longer collects. `fermut show
-  <id>` prints the reason. See
-  [errored outcomes](../reference/troubleshooting/errored-outcomes.md).
-- **Score wobbles between identical runs.** Hypothesis seed isn't
-  pinned, or you have order-dependent tests. Pin
-  `hypothesis_seed` in `fermut.toml`; for flaky tests see
-  [Flaky tests](../reference/troubleshooting/errored-outcomes.md#flaky-tests).
-  See [score swings](../reference/troubleshooting/score-swings.md).
-- **`--diff-only` fails with a git error.** Shallow clone (`git
-  clone --depth 1`, or CI checkout with `fetch-depth: 1`) means
-  the base or merge-base isn't reachable. Fetch full history. Zero
-  mutants with no error usually means you're on the base branch. See
-  [diff-only empty](../reference/troubleshooting/diff-only-empty.md).
-- **Lots of timeouts.** Some tests don't terminate cleanly under
-  arithmetic mutants (infinite loops on boundary-shifted
-  conditions). Those already count as detected. If slow but correct
-  tests time out, raise `--timeout-factor` (the limit is
-  `3 × baseline + 5 s`, capped at `--timeout` when you set one), or that
-  `--timeout`.
-- **Score lower than expected.** Not a bug. Even mature libraries
-  score 67–86%; see the note above the "What can go wrong" header.
-- **Run is much slower than the wall-clock table.** Check that
-  the ty filter isn't disabled (`ty_filter = false` / `--no-ty-filter`),
-  and that coverage is being honored (the `.coverage` DB has per-test contexts).
-- **`pytest` fails to collect before fermut even starts.** A previous
-  mutation tool may have left a top-level `mutants/` (mutmut) or
-  similar directory containing duplicate test-module basenames. The
-  duplicates trigger collection errors like *"No module named
-  'foo.bar_test'"* across dozens of files. Add the legacy directory
-  to `--ignore=` (e.g. `pytest --ignore=mutants`) or delete it before
-  generating coverage. `fermut doctor` flags this under
-  `legacy-artifacts` when it detects the dir.
-- **`baseline suite exceeded --baseline-timeout (300s)`.** Before
-  mutating anything, fermut runs your whole suite once, and stops it after
-  5 minutes. For a longer suite, raise it: `--baseline-timeout 900`, or
-  `baseline_timeout = 900` in `fermut.toml`.
-- **Score is 100% with thousands of `skipped` and no tests actually
-  running.** Coverage was produced with `coverage run
-  --context=test` (a static label, not per-test contexts) or with
-  `dynamic_context = test_function` (dotted Python names, not pytest
-  nodeIDs). Regenerate with `COVERAGE_CORE=ctrace pytest --cov=src --cov-context=test`.
-  See [Coverage](../guides/coverage.md#generate-coverage-with-per-test-contexts).
-
-For everything else, see the
-[troubleshooting reference](../reference/troubleshooting/index.md).
+Errors, timeouts, a wobbling score, a slow run: see
+[First-run surprises](../reference/troubleshooting/index.md#first-run), or
+search [By error message](../reference/troubleshooting/index.md#by-error-message)
+for what fermut printed.
 
 ## 3. Inspect survivors
 
@@ -283,19 +214,20 @@ fermut show --all                    # list every outcome
 fermut show --format ids             # one key per line, for `fermut run --mutant`
 fermut show 42                       # detail view for outcome #42
 fermut show my-mutant                # match by substring of mutant id
-fermut show baseline.json 42         # read a saved --json report instead
+fermut show before.json 42           # read a saved --json report instead
 ```
 
 Every `run` writes `.fermut/last.json`; `show` (alias `results`), `next`,
 `explain`, `suggest` and `autofix` read it when no report is given.
 
-Each mutant has a stable identifier called its
-[`mutant.id`](../concepts/glossary.md#mutant-id) — it follows the grammar
-`<file>@<byte-offset>:<operator>:<original>-><replacement>`, e.g.
-`/home/me/proj/src/calculator.py@216:boundary-shift:<=-><` (the path is
-absolute). It's the key the cache and the
-sharded-run dedup use, and it's what `fermut show` matches when
-you pass a substring as the selector.
+To name a mutant across runs, use its `key`, e.g.
+`src/parser.py::scale@52:arith-op-swap:*->+`. The detail view and
+`--format ids` print it. It is relative to the project root and survives
+edits elsewhere in the file, and `show`, `explain` and `run --mutant` all
+accept it. Don't store the index or the
+[`mutant.id`](../concepts/glossary.md#mutant-id): the index changes between
+runs, and the id holds an absolute path and a byte offset, so it changes with
+the checkout and with any edit above the mutant.
 
 The detail view prints file:line, operator, status, the mutation range,
 and a unified diff against the working copy. Open the top survivor,
@@ -315,7 +247,9 @@ fermut run src/ --tests tests/ \
 ```
 
 The Markdown file is what `fermut pr-comment` posts to a PR. The HTML
-file is self-contained — open locally or upload as a CI artifact.
+file is self-contained — open locally or upload as a CI artifact:
+
+![The HTML report for the bundled sample: a summary bar with 33 killed, 3 survived, 95 skipped and a score of 91.7%, then one row per mutant. A survivor on line 18, < to <=, is expanded to show its diff.](../assets/html-report.png)
 
 ## 4. Tighten the loop
 

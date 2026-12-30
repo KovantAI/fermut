@@ -24,6 +24,56 @@ The symptoms we see most often. Start with `fermut doctor --strict`
 - **[Missing expected mutants](missing-mutants.md)** — a filter
   dropped them.
 
+## First-run surprises { #first-run }
+
+In roughly the order people hit them:
+
+- **Lots of `error` outcomes.** Usually an order-dependent test (it
+  needs an earlier test's setup, so it fails when a mutant runs only a few
+  tests), or coverage naming tests pytest no longer collects. `fermut show
+  <id>` prints the reason. See
+  [errored outcomes](errored-outcomes.md).
+- **Score wobbles between identical runs.** Hypothesis seed isn't
+  pinned, or you have order-dependent tests. Pin
+  `hypothesis_seed` in `fermut.toml`; for flaky tests see
+  [Flaky tests](errored-outcomes.md#flaky-tests).
+  See [score swings](score-swings.md).
+- **`--diff-only` fails with a git error.** Shallow clone (`git
+  clone --depth 1`, or CI checkout with `fetch-depth: 1`) means
+  the base or merge-base isn't reachable. Fetch full history. Zero
+  mutants with no error usually means you're on the base branch. See
+  [diff-only empty](diff-only-empty.md).
+- **Lots of timeouts.** Some tests don't terminate cleanly under
+  arithmetic mutants (infinite loops on boundary-shifted
+  conditions). Those already count as detected. If slow but correct
+  tests time out, raise `--timeout-factor` (the limit is
+  `3 × baseline + 5 s`, capped at `--timeout` when you set one), or that
+  `--timeout`.
+- **Score lower than expected.** Not a bug. Even mature libraries
+  score 67–86% ([benchmarks](../benchmarks.md#cold-runs-pinned-oss-repos)).
+- **Run is much slower than the
+  [benchmark times](../benchmarks.md#cold-runs-pinned-oss-repos).** Check that
+  the ty filter isn't disabled (`ty_filter = false` / `--no-ty-filter`),
+  and that coverage is being honored (the `.coverage` DB has per-test contexts).
+- **`pytest` fails to collect before fermut even starts.** A previous
+  mutation tool may have left a top-level `mutants/` (mutmut) or
+  similar directory containing duplicate test-module basenames. The
+  duplicates trigger collection errors like *"No module named
+  'foo.bar_test'"* across dozens of files. Add the legacy directory
+  to `--ignore=` (e.g. `pytest --ignore=mutants`) or delete it before
+  generating coverage. `fermut doctor` flags this under
+  `legacy-artifacts` when it detects the dir.
+- **`baseline suite exceeded --baseline-timeout (300s)`.** Before
+  mutating anything, fermut runs your whole suite once, and stops it after
+  5 minutes. For a longer suite, raise it: `--baseline-timeout 900`, or
+  `baseline_timeout = 900` in `fermut.toml`.
+- **Score is 100% with thousands of `skipped` and no tests actually
+  running.** Coverage was produced with `coverage run
+  --context=test` (a static label, not per-test contexts) or with
+  `dynamic_context = test_function` (dotted Python names, not pytest
+  nodeIDs). Regenerate with `COVERAGE_CORE=ctrace pytest --cov=src --cov-context=test`.
+  See [Coverage](../../guides/coverage.md#generate-coverage-with-per-test-contexts).
+
 ## By error message
 
 Search this page for the start of the message fermut printed.

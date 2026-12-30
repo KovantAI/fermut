@@ -28,6 +28,9 @@ const ENABLE_ENV: &str = "FERMUT_STOP_HOOK";
 /// `hooks.json`.
 const MAX_TIME_ENV: &str = "FERMUT_STOP_HOOK_MAX_TIME";
 const DEFAULT_MAX_TIME: u64 = 240;
+/// `--config` for the run, relative to the project root. The plugin's hook
+/// command is fixed, so the environment is where a project can say it.
+const CONFIG_ENV: &str = "FERMUT_STOP_HOOK_CONFIG";
 /// Survivors listed in the message; the rest are counted.
 const LISTED: usize = 10;
 
@@ -139,16 +142,29 @@ fn gaming_reason(input: &PreToolInput) -> Option<String> {
     // pyproject.toml: only edits that touch `[tool.fermut]` (an Edit's
     // old_string around it, or a Write of a file that has it), so a ruff
     // `exclude` alone doesn't ask.
-    let is_config = name == "fermut.toml"
-        || (name == "pyproject.toml"
-            && (old.contains("tool.fermut") || new.contains("tool.fermut")));
-    if is_config && guarded_lines(&old) != guarded_lines(&new) {
+    let is_config = || match name {
+        "fermut.toml" => true,
+        "pyproject.toml" => old.contains("tool.fermut") || new.contains("tool.fermut"),
+        // Only whole files: an Edit's fragment (`exclude = []`) fits any tool.
+        _ => {
+            is_config_text(&std::fs::read_to_string(path).unwrap_or_default())
+                || (input.tool_name == "Write" && is_config_text(&new))
+        }
+    };
+    if guarded_lines(&old) != guarded_lines(&new) && is_config() {
         return Some(format!(
             "edit changes a fermut setting that can drop mutants or lower the gate ({})",
             GUARDED_KEYS.join(", ")
         ));
     }
     None
+}
+
+/// Whether `text` is a fermut config. A `--config` file can have any name and
+/// the hook isn't told which, so go by content: the schema rejects unknown
+/// keys, which rules out nearly every other TOML file.
+fn is_config_text(text: &str) -> bool {
+    !text.trim().is_empty() && toml::from_str::<crate::config::file::FileConfig>(text).is_ok()
 }
 
 /// Lines setting a guarded key or an entry of the `custom_ops` table, trimmed,
@@ -257,9 +273,15 @@ fn claude_stop(input: &StopInput, enabled: bool) -> Option<String> {
         .ok()
         .and_then(|v| v.parse().ok())
         .unwrap_or(DEFAULT_MAX_TIME);
+    let root = crate::util::root::resolve_root(&cwd);
+    let config = stop_config(std::env::var_os(CONFIG_ENV), &root);
     let dir = tempfile::tempdir().ok()?;
     let report_path = dir.path().join("report.json");
-    let ran = Command::new(std::env::current_exe().ok()?)
+    let mut cmd = Command::new(std::env::current_exe().ok()?);
+    if let Some(config) = &config {
+        cmd.arg("--config").arg(config);
+    }
+    let ran = cmd
         .current_dir(&cwd)
         .args([
             "run",
@@ -277,14 +299,25 @@ fn claude_stop(input: &StopInput, enabled: bool) -> Option<String> {
         _ => None,
     };
     let Some(report) = report else {
+        let flag = config.map_or(String::new(), |c| format!(" --config {}", c.display()));
         return Some(
             serde_json::json!({
-                "systemMessage": "fermut stop hook: `fermut run --since HEAD` failed; run it by hand to see why.",
+                "systemMessage": format!(
+                    "fermut stop hook: `fermut run --since HEAD{flag}` failed; run it by hand to see why."
+                ),
             })
             .to_string(),
         );
     };
-    block_on_survivors(&report, &crate::util::root::resolve_root(&cwd))
+    block_on_survivors(&report, &root)
+}
+
+/// The config file for the stop hook's run: the hook's own `--config`, else
+/// [`CONFIG_ENV`] against the project root (the agent may be in a subfolder).
+fn stop_config(env: Option<std::ffi::OsString>, root: &Path) -> Option<PathBuf> {
+    crate::config::explicit_config()
+        .map(Path::to_path_buf)
+        .or_else(|| env.filter(|v| !v.is_empty()).map(|v| root.join(v)))
 }
 
 /// Uncommitted changes (staged, unstaged or untracked) to a `.py` file.
@@ -420,6 +453,46 @@ mod tests {
         // Same marker count as on disk: fine; one more: asks.
         assert!(write("x = 2  # fermut: ignore\n").is_none());
         assert!(write("x = 2  # fermut: ignore\ny = 3  # fermut: ignore\n").is_some());
+    }
+
+    #[test]
+    fn guard_knows_a_config_file_of_any_name_by_its_content() {
+        let tmp = tempfile::tempdir().unwrap();
+        let edit = |name: &str, body: &str, old: &str, new: &str| {
+            let path = tmp.path().join(name);
+            std::fs::write(&path, body).unwrap();
+            pre(
+                "Edit",
+                serde_json::json!({"file_path": path, "old_string": old, "new_string": new}),
+            )
+        };
+        let cfg = "source_root = \"../src\"\nfail_under = 80\njobs = 4\n";
+        assert!(edit("pr.toml", cfg, "fail_under = 80", "fail_under = 60").is_some());
+        assert!(edit("pr.toml", cfg, "jobs = 4", "jobs = 8").is_none());
+        // Another tool's TOML, with a key fermut also guards.
+        let ruff = "line-length = 100\nexclude = []\n";
+        assert!(edit("ruff.toml", ruff, "exclude = []", "exclude = [\"a\"]").is_none());
+
+        // A new file: only the written content can tell.
+        let write = |content: &str| {
+            pre(
+                "Write",
+                serde_json::json!({"file_path": tmp.path().join("new.toml"), "content": content}),
+            )
+        };
+        assert!(write("fail_under = 10\n").is_some());
+        assert!(write(ruff).is_none());
+    }
+
+    #[test]
+    fn stop_config_resolves_against_the_project_root() {
+        let root = Path::new("/repo");
+        assert_eq!(
+            stop_config(Some("ci/pr.toml".into()), root),
+            Some(root.join("ci/pr.toml"))
+        );
+        assert_eq!(stop_config(Some("".into()), root), None);
+        assert_eq!(stop_config(None, root), None);
     }
 
     #[test]

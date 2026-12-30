@@ -813,6 +813,32 @@ mod tests {
         }
     }
 
+    /// Docs mark an unreleased feature "newer than v<current release>". Once the
+    /// crate version moves on, the note must name the release that has it.
+    #[test]
+    fn docs_unreleased_notes_name_the_current_release() {
+        let docs = concat!(env!("CARGO_MANIFEST_DIR"), "/docs");
+        for entry in walkdir::WalkDir::new(docs)
+            .into_iter()
+            .filter_map(Result::ok)
+            .filter(|e| e.path().extension().is_some_and(|x| x == "md"))
+        {
+            let text = std::fs::read_to_string(entry.path()).unwrap();
+            // Join wrapped lines, so a note split over two still matches.
+            let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+            for (i, m) in text.match_indices("newer than v") {
+                if let Some(v) = leading_semver(&text[i + m.len()..]) {
+                    assert_eq!(
+                        v,
+                        env!("CARGO_PKG_VERSION"),
+                        "{}: \"newer than v{v}\" has shipped; say \"Needs vX.Y.Z or later\"",
+                        entry.path().display()
+                    );
+                }
+            }
+        }
+    }
+
     #[test]
     fn custom_names_round_trip_and_bad_ones_are_rejected() {
         let op = Operator::from_name("custom:drop-timeout").unwrap();

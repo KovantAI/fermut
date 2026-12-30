@@ -42,6 +42,8 @@ well.
   gate → tighten.
 - **[Trends](trends.md)** — recording score history, showing it on
   PRs, persisting in CI.
+- **[Upgrading](upgrading.md)** — what to do, and which numbers move,
+  when you move to a newer fermut.
 
 ## Coding agents
 

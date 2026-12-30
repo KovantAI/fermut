@@ -1,6 +1,8 @@
 site_name: fermut
 site_description: Rust-powered, ty-aware mutation testing for Python
-site_url: https://fermut.readthedocs.io/
+# Canonical links point at the released docs, whichever version is built. Pages
+# live under /en/<version>/, so the bare domain would give links that 404.
+site_url: https://fermut.readthedocs.io/en/stable/
 repo_url: https://github.com/KovantAI/fermut
 repo_name: KovantAI/fermut
 edit_uri: edit/main/docs/
@@ -119,6 +121,7 @@ nav:
           - Sharing the cache: guides/shared-cache.md
           - Rolling out to a team: guides/projects.md
           - Trends: guides/trends.md
+          - Upgrading: guides/upgrading.md
       - Coding agents:
           - Coding agents: guides/coding-agents.md
           - Agent skill & plugin: guides/claude-code-skill.md

@@ -13,7 +13,7 @@ fermut [-v|-vv|-q] [--config <file>] <subcommand> [flags...]
 |------------------|---------------------------------------------------------------------|
 | `-v` / `-vv`     | Increase tracing verbosity (DEBUG / TRACE).                         |
 | `-q` / `--quiet` | Suppress all non-error logs. Wins over `-v`.                        |
-| `--config <file>` | Read this config file instead of [searching for one](../configuration.md#discovery). |
+| `--config <file>` | Read this config file instead of [searching for one](../configuration.md#discovery). Needs v0.12.0 or later. |
 
 `RUST_LOG` env var, when set, takes precedence over `-v` / `-q`.
 

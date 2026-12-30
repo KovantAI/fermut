@@ -297,6 +297,23 @@ uv pip install -r docs/requirements.txt
 zensical serve
 ```
 
+The site root opens `stable`, the newest release tag; `latest` is `main`. Link
+to pages from outside `docs/` as `https://fermut.readthedocs.io/en/stable/...`.
+Paths without the version only work through redirects set in Read the Docs.
+
+### Version notes
+
+Say which release a new flag, config key, subcommand or action input needs, at
+the end of its table row or first paragraph:
+
+- Until it ships: `Needs a release newer than v0.12.0.`, with the version in
+  `Cargo.toml`.
+- The release PR changes it to `Needs v0.13.0 or later.` A test fails on a
+  "newer than" note the version bump left behind.
+
+A change that needs action from users, or that moves scores, also gets a line in
+`docs/guides/upgrading.md`.
+
 ### Output schemas
 
 The JSON Schemas and field tables under `docs/reference/schemas/` are
@@ -333,6 +350,9 @@ Maintainers only.
 # 2. Bump Cargo.toml `version` and the `fermut==` pins in
 #    examples/github-actions/pr-gate.yml, examples/gitlab-ci/mr-gate.yml
 #    and examples/jenkins/Jenkinsfile (a test enforces they match).
+#    Turn "Needs a release newer than vOLD" in docs/ into "Needs vNEW or
+#    later" (a test enforces it too), and check docs/guides/upgrading.md has
+#    a section for a new minor.
 # 3. Open a release PR; merge after green CI.
 # 4. Tag the merge commit:
 git tag -a v0.2.0 -m "v0.2.0"

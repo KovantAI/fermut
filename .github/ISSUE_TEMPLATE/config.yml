@@ -4,5 +4,5 @@ contact_links:
     url: https://github.com/KovantAI/fermut/blob/main/SECURITY.md
     about: Do not open a public issue for security reports — see SECURITY.md.
   - name: Getting help
-    url: https://fermut.readthedocs.io/en/latest/getting-started/getting-help/
+    url: https://fermut.readthedocs.io/en/stable/getting-started/getting-help/
     about: Common problems and how to diagnose them. Still stuck? Open a bug report.

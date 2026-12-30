@@ -187,13 +187,15 @@ fermut score --history-path .fermut/agent-history.jsonl --format json
 ```
 
 ```json
-{ "score": 85.7, "delta": 3.7, "baseline_score": 82.0,
+{ "score": 85.7, "scored": 84, "delta": 3.7, "baseline_score": 82.0,
   "new_survivors": [], "newly_killed": ["/repo/src/auth.py@812:…"],
   "newly_excluded": [], "regressed": false }
 ```
 
-`regressed` is `true` when the score dropped or a previously killed mutant
-survives again. A survivor the agent ledgered as equivalent lands in
+`regressed` is `true` when the score dropped or a new survivor appeared. That
+includes a good first test for code no test covered: its surviving mutants enter
+the score for the first time
+([Newly covered code](../reference/cli/score.md#newly-covered-code)). A survivor the agent ledgered as equivalent lands in
 `newly_excluded`, not `newly_killed`: it isn't a kill. `--baseline N` compares against `N` runs back;
 `--fail-on-regression <pts>` makes it exit non-zero, for a gate. All
 fields: [JSON output → `fermut score`](../reference/json.md#fermut-score).
@@ -202,12 +204,16 @@ How an agent's outer loop can act on it:
 
 ```python
 r = fermut_score()                 # the JSON above
-if r["regressed"]:
+delta = r.get("delta")             # absent when there is no run to compare with
+if r["regressed"] and r["scored"] > prev_scored:
+    strengthen_last_test()         # new code covered: assert on new_survivors
+elif r["regressed"]:
     revert_last_edit()             # worse, or a kill came back
-elif r["delta"] is not None and r["delta"] < 0.5 and not r["newly_killed"]:
+elif delta is not None and delta < 0.5 and not r["newly_killed"]:
     pick_different_survivor()      # plateau: the last edit didn't help
 else:
     commit_iteration()
+prev_scored = r["scored"]          # start the loop with prev_scored = 0
 ```
 
 Pin `hypothesis_seed` and keep the cache on, or the delta is noisy and the

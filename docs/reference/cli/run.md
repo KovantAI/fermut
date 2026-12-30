@@ -6,23 +6,33 @@ Generate mutants, run tests against each, report killed / survived.
 fermut run [PATH]... [flags...]
 ```
 
+## Flags
+
+### What to run
+
 | Flag                        | Default                          | Effect                                                              |
 |-----------------------------|----------------------------------|---------------------------------------------------------------------|
 | `PATH`                      | config `source_root`, else `.`   | Python source root. Give [several](../configuration.md#several-source-roots) to mutate them in one run. |
 | `--tests <dir>`             | `<PATH>/tests`                   | Test directory. A file `PATH` looks beside the file; if that `tests/` is missing, the project root's `tests/` is used. Repeat for [several](../configuration.md#several-tests-paths). |
-| `--jobs <n>`                | num CPUs                         | Parallel workers (one mutant per worker at a time).                  |
-| `--timeout <s>`             | `30`                             | Per-mutant test timeout.                                            |
-| `--no-ty-filter`            | off                              | Skip the ty pre-filter.                                             |
-| `--ruff-filter`             | off                              | Enable the ruff lint pre-filter.                                    |
-| `--tce`                     | off                              | Enable the TCE (bytecode-equivalence) pre-filter: drop mutants that `compile()` to a byte-identical code object. Requires `python3` (or `FERMUT_PYTHON`). Also `tce = true`. |
-| `--hypothesis-seed <N>`     | none                             | Pin Hypothesis seed across mutants. Ignored (with a warning) when the test interpreter can't import `hypothesis`, since pytest would reject the flag. See [mutation testing concepts](../../concepts/mutation-testing.md#vocabulary). |
+| `--runner pytest\|rstest\|unittest` | `pytest`                 | Pick the Python test runner. `rstest` is a pytest-CLI-compatible drop-in. |
+| `--python <PATH>`           | auto-discover                    | Interpreter (path) or virtualenv (dir) to run the tests with (pytest, rstest or unittest) — fermut launches the runner through that interpreter, no PATH reliance. Omitted → auto-discovers an active venv / nearby `.venv`; else pytest/rstest fall back to the bare executable on PATH and unittest to `python3`/`python`. See [Choosing the interpreter](#python-interpreter). |
 | `--pytest-arg <ARG>`        | none, repeatable                 | Forward arbitrary args to pytest.                                   |
-| `--no-cache`                | cache on                         | Disable the result cache.                                           |
-| `--cache-path <p>`          | `<project-root>/.fermut/cache.json`     | Custom cache file location. Project root = nearest ancestor holding `pyproject.toml`, `setup.cfg`, `pytest.ini`, `.pytest.ini`, `tox.ini`, `setup.py` or `.git`; failing that, the nearest ancestor with a `.fermut/` directory. |
-| `--cache-audit-rate <r>`    | `0.05`                           | Fraction (0–1) of killer-keyed cache hits re-verified against their killing test (at least one when any occur), and a fifth of that share of full hits re-run in full. |
-| `--no-cache-audit`          | audit on                         | Skip the cache audits (same as `--cache-audit-rate 0`).             |
-| `--no-history`              | history on                       | Skip the run-history log append for this run.                        |
-| `--history-path <p>`        | `<project-root>/.fermut/history.jsonl`  | Custom history log location (same anchor as the cache).             |
+| `--hypothesis-seed <N>`     | none                             | Pin Hypothesis seed across mutants. Ignored (with a warning) when the test interpreter can't import `hypothesis`, since pytest would reject the flag. See [mutation testing concepts](../../concepts/mutation-testing.md#vocabulary). |
+| `--jobs <n>`                | num CPUs                         | Parallel workers (one mutant per worker at a time).                  |
+| `--isolation auto\|copy\|hardlink\|reflink` | `auto` | How worker mirrors are populated. See [Isolation](run-isolation.md). |
+| `--no-private-home`         | private home on                  | Run tests with your real `HOME`. By default every worker, and every schemata fork, gets a private, empty `HOME` (and `XDG_*` dirs), so tests that create files under `~` can't fail each other across workers (a false kill) or write into your home. Use this when the suite needs real home state: `~/.gitconfig`, credentials, caches under `~`. Such a suite fails the baseline check otherwise, with a hint naming this flag. See [Isolation](run-isolation.md#private-home). |
+| `--watch`                   | off                              | Re-run on every `.py` change to sources or tests until Ctrl+C; a newer change cancels a running pass. |
+
+### Which mutants
+
+| Flag                        | Default                          | Effect                                                              |
+|-----------------------------|----------------------------------|---------------------------------------------------------------------|
+| `--include <GLOB>`          | all files, repeatable            | Mutate only files matching one of these globs (relative to source root or project root). `--exclude` still applies. Example: `--include 'src/api/**'`. When passed at least once, replaces config `include` (no merge). Needs a fermut release newer than 0.11.0. |
+| `--exclude <GLOB>`          | none, repeatable                 | Glob patterns excluding paths from mutation collection (relative to source root or project root). Example: `--exclude 'alembic/**' --exclude 'tests/integration/**'`. When passed at least once, replaces config `exclude` (no merge). |
+| `--diff-only [base]`        | off                              | Restrict to lines changed vs base ref (default `main`), uncommitted edits included. Untracked files (not gitignored) count as changed throughout. |
+| `--since <SPEC>`            | off                              | Restrict to lines touched since commit or date; untracked files (not gitignored) count as changed throughout. See [Incremental runs](#incremental-runs-since). |
+| `--no-diff-only`            | off                              | Override `diff_only`/`since` from config — force full sweep. Mutually exclusive with `--diff-only` and `--since`. |
+| `--mutate-migrations`       | off                              | Mutate Django `migrations/0001_*.py` and Alembic `versions/*.py` too. Skipped by default, shown as `migrations` in the summary. Also `mutate_migrations`. |
 | `--sample <r>`              | `1.0`                            | Test only this fraction of mutants (0.0–1.0), deterministic.         |
 | `--sample-seed <N>`         | `0`                              | Seed for `--sample` selection.                                       |
 | `--shard <i/n>`             | off                              | Distributed exec: process only the i-th of n disjoint slices.        |
@@ -31,11 +41,75 @@ fermut run [PATH]... [flags...]
 | `--status <status>`         | off                              | Re-run every mutant `last.json` recorded with this status (`survived`, `killed`, `timeout`, `error`, `skipped`, `equivalent`; repeatable). See [Re-running chosen mutants](#rerun-mutants). |
 | `--repeat <N>`              | `1`                              | Run the `--mutant`/`--status` selection N times; a mutant whose verdict changes is recorded as `error` and the run exits 1. Doesn't write the cache. |
 | `--keep-mirror`             | off                              | Keep fermut's copies of the project that the `--mutant`/`--status` selection ran in, instead of deleting them, and print their paths. See [Re-running chosen mutants](#rerun-mutants). |
-| `--runner pytest\|rstest\|unittest` | `pytest`                 | Pick the Python test runner. `rstest` is a pytest-CLI-compatible drop-in. |
-| `--python <PATH>`           | auto-discover                    | Interpreter (path) or virtualenv (dir) to run the tests with (pytest, rstest or unittest) — fermut launches the runner through that interpreter, no PATH reliance. Omitted → auto-discovers an active venv / nearby `.venv`; else pytest/rstest fall back to the bare executable on PATH and unittest to `python3`/`python`. See [Choosing the interpreter](#python-interpreter). |
-| `--isolation auto\|copy\|hardlink\|reflink` | `auto` | How worker mirrors are populated. See [Isolation](run-isolation.md). |
-| `--annotate`                | auto in GHA                      | Emit `::error` / `::warning` annotations for CI.                     |
-| `--watch`                   | off                              | Re-run on every `.py` change to sources or tests until Ctrl+C; a newer change cancels a running pass. |
+
+### Operators
+
+| Flag                        | Default                          | Effect                                                              |
+|-----------------------------|----------------------------------|---------------------------------------------------------------------|
+| `--operators <profile>`     | `minimal`                        | Compare / `and`-`or` operator set: `minimal`, `classic`, `full`. See [Operator profiles](../operators/profiles.md). |
+| `--ops <list>`              | all                              | Allowlist operators.                                                  |
+| `--skip-ops <list>`         | none                             | Denylist operators (wins over `--ops`).                                |
+| `--experimental`            | off                              | Include experimental operators.                                       |
+| `--parity`                  | off                              | Include parity operators (cross-tool comparison only — very noisy, never for normal scoring). See [Parity operators](../operators/parity.md). |
+
+### Pre-filters and equivalents
+
+| Flag                        | Default                          | Effect                                                              |
+|-----------------------------|----------------------------------|---------------------------------------------------------------------|
+| `--no-ty-filter`            | off                              | Skip the ty pre-filter.                                             |
+| `--ruff-filter`             | off                              | Enable the ruff lint pre-filter.                                    |
+| `--tce`                     | off                              | Enable the TCE (bytecode-equivalence) pre-filter: drop mutants that `compile()` to a byte-identical code object. Requires `python3` (or `FERMUT_PYTHON`). Also `tce = true`. |
+| `--no-equiv-detect`         | detector on                      | Skip the equivalent-mutant detector (AST patterns + CPython bytecode). Survivors are not post-processed; equivalents stay counted. |
+
+### Coverage and test order
+
+| Flag                        | Default                          | Effect                                                              |
+|-----------------------------|----------------------------------|---------------------------------------------------------------------|
+| `--coverage [path]`         | flag absent: auto-discover `.coverage`; bare `--coverage`: `coverage.json` | Per-mutant test selection from coverage contexts. Accepts a `.coverage` SQLite DB or a `coverage.json` export (format sniffed). Auto-discovery of `.coverage` at the project root happens only when the flag is absent; a bare `--coverage` with no path means `coverage.json`. See [Coverage](#coverage-integration). |
+| `--no-coverage`             | off                              | Override `coverage` from config — disable coverage filtering for this run. Mutually exclusive with `--coverage`. |
+| `--select-tests <FILE>`     | off                              | Only use the tests listed in `FILE`. Mutants that only unselected tests cover are skipped as `selection`. The run isn't recorded in history. Needs coverage. See [Test selection](run-test-selection.md#a-subset-of-the-suite-select-tests). |
+| `--smart-order`             | off                              | Force smart test ordering on over `smart_order = false` in config. Conflicts with `--no-smart-order`. |
+| `--no-smart-order`          | on                               | Disable smart test ordering. On by default, timeout or not — ordering only permutes the selected set, so the score and `--fail-on-regression` gate stay order-invariant. See [Smart test ordering](#smart-test-ordering). |
+
+### Baseline, time and memory limits
+
+| Flag                        | Default                          | Effect                                                              |
+|-----------------------------|----------------------------------|---------------------------------------------------------------------|
+| `--no-verify-baseline`      | baseline check on                | Skip the pre-flight check of the unmutated suite. By default fermut runs your full suite once and aborts if it isn't green (a red suite would inflate the score toward 100%). When every mutant is answered from the cache or filtered out, the check doesn't run. Skip only when an earlier step fails on a failing test; `fermut coverage` doesn't ([baseline check in CI](../../guides/ci-quickstart.md#baseline-check-in-ci)). fermut still runs the suite for up to `(--timeout − 5) / factor` seconds (about 8 s at the defaults) to size [timeout budgets](#timeout-budgets); it never fails the run. |
+| `--baseline-timeout <SECS>` | `300`                            | Wall-clock cap for the baseline run. Separate from `--timeout` (which bounds a single mutant) because the baseline runs the whole suite. A suite that exceeds it is killed and the run aborts. Raise for large suites. |
+| `--baseline-secs <SECS>`    | none                             | Wall time of a green whole-suite run you already did. When fermut's baseline is skipped it sizes `--timeout-factor` timeouts in its place (fermut's own baseline wins when it runs). Used whenever the timeout factor is on (the default); ignored with `--timeout-factor 0` / `--no-timeout-factor`. A whole-suite `pytest --fermut` session passes its session time in `FERMUT_BASELINE_SECS`. |
+| `--timeout <s>`             | `30`                             | Per-mutant test timeout.                                            |
+| `--timeout-factor <F>`      | `3` (`0` = flat `--timeout`)     | Size each mutant's timeout from the baseline run: `F × baseline wall + 5 s`, capped at an explicit `--timeout`, else at `--baseline-timeout`, so hung mutants stop in seconds. `F` must be at least `2` (or `0`). Needs the baseline; without one, the flat `--timeout` applies. See [Timeout budgets](#timeout-budgets). |
+| `--no-timeout-factor`       | off                              | Use the flat `--timeout` for every mutant. Same as `--timeout-factor 0` / `timeout_factor = 0`. |
+| `--max-time <SECS>`         | off (whole catalogue)            | Wall-clock ceiling on the testing phase. Evaluates highest-value mutants first (covered before uncovered); once the deadline passes, mutants that would still have run are recorded as `skipped`/`time-budget` (excluded from the score) — in-flight mutants finish; mutants another shard owns or no test covers keep their `shard`/`coverage` skip. A predictable time ceiling for PR gates. See [Time-boxed runs](#time-boxed-runs-max-time). |
+| `--gradual`                 | off                              | Build a whole-project result over several `--max-time` runs: untested mutants first, one folder at a time, then the oldest cached verdicts again. Refused with `--no-cache`, `--watch`, `--mutant`/`--status`, `--only-dominators` and `--record-kill-sets`. See [Gradual runs](#gradual-runs-gradual). Needs a release newer than 0.11.0. |
+| `--max-memory <SIZE>`       | auto                             | Cap each mutant's memory, e.g. `512M`, `4G`; `0` for off. A mutant past it fails with `MemoryError` and counts as killed. See [Memory cap](#memory-cap). |
+| `--no-max-memory`           | off                              | Don't cap mutant memory. Same as `max_memory = "0"`. |
+
+### How tests execute
+
+| Flag                        | Default                          | Effect                                                              |
+|-----------------------------|----------------------------------|---------------------------------------------------------------------|
+| `--schemata`                | on where supported               | Require schemata: an unsupported runner or platform is an error instead of a silent normal run. Overrides `schemata = false`. |
+| `--no-schemata`             | schemata on                      | Start a fresh pytest per mutant instead of forking one that already imported and collected the suite. Schemata is on by default with the pytest and rstest runners on Unix. See [Schemata](run-schemata.md). |
+| `--no-pytest-plugin`        | on                               | Don't load fermut's reporter plugin into per-mutant pytest/rstest runs; infer outcomes from exit codes and output instead. See [Result reporter plugin](#result-reporter-plugin). |
+
+### Cache and history
+
+| Flag                        | Default                          | Effect                                                              |
+|-----------------------------|----------------------------------|---------------------------------------------------------------------|
+| `--no-cache`                | cache on                         | Disable the result cache.                                           |
+| `--cache-path <p>`          | `<project-root>/.fermut/cache.json`     | Custom cache file location. Project root = nearest ancestor holding `pyproject.toml`, `setup.cfg`, `pytest.ini`, `.pytest.ini`, `tox.ini`, `setup.py` or `.git`; failing that, the nearest ancestor with a `.fermut/` directory. |
+| `--cache-scope coverage\|file\|scope` | `coverage`             | Cache-key granularity. `coverage` hashes the code each mutant's covering tests ran (any file) plus all import-time code, so an edit re-runs only the mutants whose tests run it (`file` without coverage). `file` hashes the mutant's whole file. `scope` hashes the enclosing top-level def/class only; it can return stale verdicts when one test indirectly exercises another function. See [Caching](../../concepts/caching.md). |
+| `--cache-audit-rate <r>`    | `0.05`                           | Fraction (0–1) of killer-keyed cache hits re-verified against their killing test (at least one when any occur), and a fifth of that share of full hits re-run in full. |
+| `--no-cache-audit`          | audit on                         | Skip the cache audits (same as `--cache-audit-rate 0`).             |
+| `--no-history`              | history on                       | Skip the run-history log append for this run.                        |
+| `--history-path <p>`        | `<project-root>/.fermut/history.jsonl`  | Custom history log location (same anchor as the cache).             |
+
+### Reports
+
+| Flag                        | Default                          | Effect                                                              |
+|-----------------------------|----------------------------------|---------------------------------------------------------------------|
 | `--format human\|json`      | `human`                          | stdout output format.                                                |
 | `--json <p>`                | none                             | Also write JSON report. A `killed` outcome carries an optional `killer` (the killing test's node id) when pytest coverage selection could name it and, with `--keep-output`, `killer_output` (the tail of that test's failure text). A `timed_out` outcome carries an optional `hung_in` (the test running when the timeout hit; needs the reporter plugin). Every outcome that ran a test carries `duration_ms` (wall time, spawn to exit) and, with the reporter plugin, `test_ms` (time inside tests; `duration_ms - test_ms` is process, import and collection overhead). A cached verdict keeps the timing of the run that produced it. |
 | `--junit <p>`               | none                             | Also write JUnit XML.                                                |
@@ -44,46 +118,28 @@ fermut run [PATH]... [flags...]
 | `--stryker <p>`             | none                             | Also write a Stryker [`mutation-testing-elements`](https://github.com/stryker-mutator/mutation-testing-elements) JSON report (schema 2) for its viewers. Embeds the full source of each mutated file. Lists only mutants this run considered: `coverage` skips as `NoCoverage`, `ruff`/`ty`/`tce` rejects as `CompileError`, `time-budget` as `Pending`, equivalent as `Ignored`; scoping skips (`shard`, `sample`, `operator`, …) are left out. Score colour bands: `stryker_thresholds` in [configuration](../configuration.md). |
 | `--codequality <p>`         | none                             | Also write a GitLab [Code Quality](https://docs.gitlab.com/ci/testing/code_quality/) JSON report for `artifacts:reports:codequality`: one issue per survived (`major`) or errored (`minor`) mutant, paths relative to the git repository top. The fingerprint hashes the mutant's [`key`](../json.md#mutant), so a survivor inside a `def` or `class` stays the same issue when code above it moves (module-level mutants are keyed by byte offset, so they don't). |
 | `--sarif <p>`               | none                             | Also write a [SARIF](https://sarifweb.azurewebsites.net/) 2.1.0 report for [GitHub code scanning](../../guides/github-action.md#code-scanning) and IDE SARIF viewers: one result per survived (`warning`) or errored (`note`) mutant, one rule per operator. Same paths and fingerprints as `--codequality`. Needs a release newer than 0.11.0. |
-| `--trend`                   | off                              | Include a compact trend block at the top of the Markdown report.      |
-| `--experimental`            | off                              | Include experimental operators.                                       |
-| `--mutate-migrations`       | off                              | Mutate Django `migrations/0001_*.py` and Alembic `versions/*.py` too. Skipped by default, shown as `migrations` in the summary. Also `mutate_migrations`. |
-| `--parity`                  | off                              | Include parity operators (cross-tool comparison only — very noisy, never for normal scoring). See [Parity operators](../operators/parity.md). |
-| `--operators <profile>`     | `minimal`                        | Compare / `and`-`or` operator set: `minimal`, `classic`, `full`. See [Operator profiles](../operators/profiles.md). |
-| `--ops <list>`              | all                              | Allowlist operators.                                                  |
-| `--skip-ops <list>`         | none                             | Denylist operators (wins over `--ops`).                                |
-| `--diff-only [base]`        | off                              | Restrict to lines changed vs base ref (default `main`), uncommitted edits included. Untracked files (not gitignored) count as changed throughout. |
-| `--since <SPEC>`            | off                              | Restrict to lines touched since commit or date; untracked files (not gitignored) count as changed throughout. See [Incremental runs](#incremental-runs-since). |
-| `--no-diff-only`            | off                              | Override `diff_only`/`since` from config — force full sweep. Mutually exclusive with `--diff-only` and `--since`. |
-| `--coverage [path]`         | flag absent: auto-discover `.coverage`; bare `--coverage`: `coverage.json` | Per-mutant test selection from coverage contexts. Accepts a `.coverage` SQLite DB or a `coverage.json` export (format sniffed). Auto-discovery of `.coverage` at the project root happens only when the flag is absent; a bare `--coverage` with no path means `coverage.json`. See [Coverage](#coverage-integration). |
-| `--no-coverage`             | off                              | Override `coverage` from config — disable coverage filtering for this run. Mutually exclusive with `--coverage`. |
-| `--select-tests <FILE>`     | off                              | Only use the tests listed in `FILE`. Mutants that only unselected tests cover are skipped as `selection`. The run isn't recorded in history. Needs coverage. See [Test selection](run-test-selection.md#a-subset-of-the-suite-select-tests). |
-| `--include <GLOB>`          | all files, repeatable            | Mutate only files matching one of these globs (relative to source root or project root). `--exclude` still applies. Example: `--include 'src/api/**'`. When passed at least once, replaces config `include` (no merge). Needs a fermut release newer than 0.11.0. |
-| `--exclude <GLOB>`          | none, repeatable                 | Glob patterns excluding paths from mutation collection (relative to source root or project root). Example: `--exclude 'alembic/**' --exclude 'tests/integration/**'`. When passed at least once, replaces config `exclude` (no merge). |
-| `--no-equiv-detect`         | detector on                      | Skip the equivalent-mutant detector (AST patterns + CPython bytecode). Survivors are not post-processed; equivalents stay counted. |
-| `--cache-scope coverage\|file\|scope` | `coverage`             | Cache-key granularity. `coverage` hashes the code each mutant's covering tests ran (any file) plus all import-time code, so an edit re-runs only the mutants whose tests run it (`file` without coverage). `file` hashes the mutant's whole file. `scope` hashes the enclosing top-level def/class only; it can return stale verdicts when one test indirectly exercises another function. See [Caching](../../concepts/caching.md). |
-| `--fail-under <SCORE>`      | none (any survivor fails)        | Pass when mutation score is at least `SCORE` (0.0–100.0). Equal to threshold passes. |
-| `--no-verify-baseline`      | baseline check on                | Skip the pre-flight check of the unmutated suite. By default fermut runs your full suite once and aborts if it isn't green (a red suite would inflate the score toward 100%). Skip only when you've already confirmed green (e.g. CI ran it). fermut still runs the suite for up to `(--timeout − 5) / factor` seconds (about 8 s at the defaults) to size [timeout budgets](#timeout-budgets); it never fails the run. |
-| `--no-private-home`         | private home on                  | Run tests with your real `HOME`. By default every worker, and every schemata fork, gets a private, empty `HOME` (and `XDG_*` dirs), so tests that create files under `~` can't fail each other across workers (a false kill) or write into your home. Use this when the suite needs real home state: `~/.gitconfig`, credentials, caches under `~`. Such a suite fails the baseline check otherwise, with a hint naming this flag. See [Isolation](run-isolation.md#private-home). |
+| `--annotate`                | auto in GHA                      | Emit `::error` / `::warning` annotations for CI.                     |
 | `--keep-output`             | off                              | Keep the end of each killing test's failure (`killer_output` on `killed`) and of each errored run's pytest output (`output` on `error`) in the JSON report: the last 15 lines, at most 1,500 characters. Use it to check by hand whether a kill was the mutant's doing or a test failing for its own reasons. Off by default because test output can hold secrets and CI uploads the report. Never stored in the cache: add `--no-cache` to get output for every mutant. Config: `keep_output = true`. |
-| `--baseline-timeout <SECS>` | `300`                            | Wall-clock cap for the baseline run. Separate from `--timeout` (which bounds a single mutant) because the baseline runs the whole suite. A suite that exceeds it is killed and the run aborts. Raise for large suites. |
-| `--no-smart-order`          | on                               | Disable smart test ordering. On by default, timeout or not — ordering only permutes the selected set, so the score and `--fail-on-regression` gate stay order-invariant. See [Smart test ordering](#smart-test-ordering). |
-| `--smart-order`             | off                              | Force smart test ordering on over `smart_order = false` in config. Conflicts with `--no-smart-order`. |
-| `--no-pytest-plugin`        | on                               | Don't load fermut's reporter plugin into per-mutant pytest/rstest runs; infer outcomes from exit codes and output instead. See [Result reporter plugin](#result-reporter-plugin). |
-| `--no-schemata`             | schemata on                      | Start a fresh pytest per mutant instead of forking one that already imported and collected the suite. Schemata is on by default with the pytest and rstest runners on Unix. See [Schemata](run-schemata.md). |
-| `--schemata`                | on where supported               | Require schemata: an unsupported runner or platform is an error instead of a silent normal run. Overrides `schemata = false`. |
-| `--max-time <SECS>`         | off (whole catalogue)            | Wall-clock ceiling on the testing phase. Evaluates highest-value mutants first (covered before uncovered); once the deadline passes, mutants that would still have run are recorded as `skipped`/`time-budget` (excluded from the score) — in-flight mutants finish; mutants another shard owns or no test covers keep their `shard`/`coverage` skip. A predictable time ceiling for PR gates. See [Time-boxed runs](#time-boxed-runs-max-time). |
-| `--gradual`                 | off                              | Build a whole-project result over several `--max-time` runs: untested mutants first, one folder at a time, then the oldest cached verdicts again. Refused with `--no-cache`, `--watch`, `--mutant`/`--status`, `--only-dominators` and `--record-kill-sets`. See [Gradual runs](#gradual-runs-gradual). Needs a release newer than 0.11.0. |
-| `--timeout-factor <F>`      | `3` (`0` = flat `--timeout`)     | Size each mutant's timeout from the baseline run: `F × baseline wall + 5 s`, capped at an explicit `--timeout`, else at `--baseline-timeout`, so hung mutants stop in seconds. `F` must be at least `2` (or `0`). Needs the baseline; without one, the flat `--timeout` applies. See [Timeout budgets](#timeout-budgets). |
-| `--no-timeout-factor`       | off                              | Use the flat `--timeout` for every mutant. Same as `--timeout-factor 0` / `timeout_factor = 0`. |
-| `--max-memory <SIZE>`       | auto                             | Cap each mutant's memory, e.g. `512M`, `4G`; `0` for off. A mutant past it fails with `MemoryError` and counts as killed. See [Memory cap](#memory-cap). |
-| `--no-max-memory`           | off                              | Don't cap mutant memory. Same as `max_memory = "0"`. |
-| `--baseline-secs <SECS>`    | none                             | Wall time of a green whole-suite run you already did. When fermut's baseline is skipped it sizes `--timeout-factor` timeouts in its place (fermut's own baseline wins when it runs). Used whenever the timeout factor is on (the default); ignored with `--timeout-factor 0` / `--no-timeout-factor`. A whole-suite `pytest --fermut` session passes its session time in `FERMUT_BASELINE_SECS`. |
+| `--trend`                   | off                              | Include a compact trend block at the top of the Markdown report.      |
+| `--trend-branch <NAME>`     | none                             | Restrict the `--trend` markdown block's "previous run" lookup to entries recorded on this branch. Requires `--trend`. |
+
+### Exit gates
+
+| Flag                        | Default                          | Effect                                                              |
+|-----------------------------|----------------------------------|---------------------------------------------------------------------|
+| `--fail-under <SCORE>`      | none (any survivor fails)        | Pass when mutation score is at least `SCORE` (0.0–100.0). Equal to threshold passes. |
+| `--fail-on-regression <PTS>`| off                              | Exit non-zero when score dropped more than `PTS` vs the most recent prior entry on the same git branch with the same `config_hash` and fermut version (a config edit or upgrade re-baselines). Requires history. Ignored in `--watch`. |
+| `--no-fail`                 | off                              | Never exit non-zero because of the mutation result: write every report and exit 0 even with survivors. For report-only runs (trend shards, dashboard feeds). Replaces the `--fail-under 0` idiom. Mutually exclusive with `--fail-under` and `--fail-on-regression`. Also suppresses the exit for a scoreless / all-errored run, which is still reported as N/A. |
+
+### Kill sets and dominators
+
+| Flag                        | Default                          | Effect                                                              |
+|-----------------------------|----------------------------------|---------------------------------------------------------------------|
 | `--record-kill-sets <PATH>` | off                              | [experimental] Write each mutant's full kill-set (every covering test that fails) to `PATH` as JSONL, the input to [`subsume`](subsume.md) and [`hom`](hom.md). Drops pytest's `-x`, so it is much slower. Pytest/rstest only. Pair with `--no-cache`: a cache hit runs nothing and records nothing. |
 | `--only-dominators`         | off                              | [experimental] Run dominator mutants from `.fermut/dominators.json` and infer the kills they imply; for nightly sweeps, refused with `--diff-only`/`--since`/`--record-kill-sets`. See [`fermut subsume`](subsume.md#fermut-run-only-dominators-experimental). |
 | `--audit-inferred <RATE>`   | `0.05`                           | Requires `--only-dominators` (the parser rejects it otherwise). Under `--only-dominators`: fraction of inferred kills re-run against their killing test; any that survives fails the run. |
-| `--fail-on-regression <PTS>`| off                              | Exit non-zero when score dropped more than `PTS` vs the most recent prior entry on the same git branch with the same `config_hash` and fermut version (a config edit or upgrade re-baselines). Requires history. Ignored in `--watch`. |
-| `--trend-branch <NAME>`     | none                             | Restrict the `--trend` markdown block's "previous run" lookup to entries recorded on this branch. Requires `--trend`. |
-| `--no-fail`                 | off                              | Never exit non-zero because of the mutation result: write every report and exit 0 even with survivors. For report-only runs (trend shards, dashboard feeds). Replaces the `--fail-under 0` idiom. Mutually exclusive with `--fail-under` and `--fail-on-regression`. Also suppresses the exit for a scoreless / all-errored run, which is still reported as N/A. |
+
+## Exit codes
 
 Exit code: by default `1` when any mutant survives. With
 `--fail-under <SCORE>`, `1` only when the score is below `SCORE`. A scoreless
@@ -338,7 +394,7 @@ How it works:
 The budget covers the testing phase only. Baseline verification, mutant
 generation, and the `ty` pre-filter are separate fixed costs it does not
 bound — the same floor `--sample` has. Pair with `--no-verify-baseline` in
-CI (where the suite already ran) to keep the whole job under budget, and
+CI, if an earlier step there fails on a failing test, to keep the whole job under budget, and
 pass that run's time as `--baseline-secs`: without a baseline, the
 [timeout budget](#timeout-budgets) falls back to the flat `--timeout`.
 

@@ -60,6 +60,12 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
   a mutant without testing it. An existing unsigned file is rebuilt once.
 
 ### Changed
+- `fermut suggest`, `fermut explain --llm` and `fermut autofix` use
+  `claude-sonnet-5-6` by default instead of `claude-sonnet-4-6`. `--model` still
+  picks another. Cached answers from the old default are not reused.
+- `fermut baseline` needs at least 30 scored mutants to grade a sample. When its
+  default sample has fewer, it tests every covered mutant; it did so only when
+  the sample scored none. A smaller explicit `--sample` gets the grade `na`.
 - fermut forgets a flaky test (`flaky.json`) that hasn't flaked for 90 days, so
   a fixed one stops costing re-checks, and a test's kill history
   (`kill-order.json`) 90 days after its last kill. Existing files keep working.
@@ -67,6 +73,16 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
   can't read that and start their history over.
 
 ### Fixed
+- The GitLab CI and Jenkins pipelines from `fermut init --ci` keep the baseline
+  check on. They passed `--no-verify-baseline` after `fermut coverage`, which
+  exits 0 when tests fail, so a failing suite could pass the gate. Remove the
+  flag from pipelines already generated.
+- `fermut suggest`, `fermut explain --llm` and `fermut autofix` report an error
+  when the model declines or its answer is cut off at the token limit. They used
+  and cached the partial answer.
+- Cached LLM answers are kept per model. After a `--model` change, `fermut
+  suggest`, `fermut explain --llm`, `fermut autofix` and `--triage` returned the
+  previous model's answer.
 - `fermut coverage` no longer tells you to run `fermut run --coverage .coverage`
   when a plain `fermut run` finds the database. The flag turned off the refresh
   of stale coverage. It also no longer says `fermut run` will use the database

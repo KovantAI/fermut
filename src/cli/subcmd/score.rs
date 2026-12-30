@@ -52,8 +52,9 @@ pub(crate) struct ScoreReport {
     /// `score - baseline_score`.
     #[serde(skip_serializing_if = "Option::is_none")]
     delta: Option<f64>,
-    /// Mutants surviving now that the baseline killed (regressions). Empty
-    /// when either entry lacks recorded survivor ids.
+    /// Mutants surviving now that weren't survivors in the baseline: killed
+    /// then, or not tested then (such as code no test covered). Empty when
+    /// either entry lacks recorded survivor ids.
     new_survivors: Vec<String>,
     /// Mutants the baseline reported as survivors that are now killed
     /// (progress).
@@ -63,7 +64,8 @@ pub(crate) struct ScoreReport {
     /// score without being killed.
     newly_excluded: Vec<String>,
     /// True when the score dropped or a new survivor appeared vs the
-    /// baseline: consider reverting the last change.
+    /// baseline: consider reverting the last change, unless `scored` rose
+    /// because a test now covers new code.
     /// Always `false` without a baseline.
     regressed: bool,
     /// Present only as `false`, when either run predates survivor ids in
@@ -233,7 +235,7 @@ fn build_report(current: &HistoryEntry, baseline: Option<&HistoryEntry>) -> Scor
                     None => (Vec::new(), Vec::new(), Vec::new(), false),
                 };
             // Regressed when the score dropped beyond float noise or a
-            // mutant the baseline killed now survives. Mirrors the rollback
+            // survivor the baseline didn't have appeared. Mirrors the rollback
             // rule in the coding-agents guide. When survivor ids weren't
             // compared (`compared == false`) the survivor term is always
             // empty, so this is score-delta-only — `survivor_ids_compared`

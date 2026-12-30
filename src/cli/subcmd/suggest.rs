@@ -315,7 +315,7 @@ fn generate_one(
 
     let req = build_suggest_prompt(m, &ctx, &opts.model);
     let sha = file_sha256(&m.file).unwrap_or_default();
-    let key = cache_key(&m.id, &sha, &req.user);
+    let key = cache_key(&m.id, &sha, &req.model, &req.user);
     let (response, cached) = complete_cached(&req, key, opts, client_cell, cache);
     if cached && log {
         eprintln!("  cache hit");
@@ -709,7 +709,7 @@ pub(crate) struct SuggestArgs {
     #[arg(long)]
     pub(crate) out: Option<std::path::PathBuf>,
 
-    /// Anthropic model id. Defaults to `claude-sonnet-4-6`.
+    /// Anthropic model id. Defaults to `claude-sonnet-5-6`.
     #[arg(long)]
     pub(crate) model: Option<String>,
 

@@ -1,7 +1,7 @@
 //! Persistent cache for LLM responses.
 //!
 //! Mirrors the contract of the result cache: keyed by a content hash so any
-//! change to mutant id, source file bytes, or prompt invalidates the entry.
+//! change to mutant id, source file bytes, model, or prompt invalidates the entry.
 //! Default location `.fermut/llm-cache.json`. Atomic write on save.
 //!
 //! LLM calls cost money and time. Re-running `fermut suggest` on the same

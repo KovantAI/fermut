@@ -121,7 +121,12 @@ pub(crate) fn triage(
         .unwrap_or_else(|| surround(source, m.line as usize, FALLBACK_SURROUND_LINES));
     let req = build_equivalence_prompt(m, &context, source, None, &opts.model);
     let sha = file_sha256(&m.file).unwrap_or_default();
-    let key = cache_key(&m.id, &sha, &format!("{}\n{}", req.system, req.user));
+    let key = cache_key(
+        &m.id,
+        &sha,
+        &req.model,
+        &format!("{}\n{}", req.system, req.user),
+    );
     let (response, cached) = complete_cached(&req, key, opts, client_cell, cache);
     let verdict = match response {
         Ok(text) => classify(&text),

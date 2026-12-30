@@ -28,8 +28,9 @@ TIMEOUT   src/slow.py:88@2306 [arith-op-swap] `*` → `/`
 152 mutants — killed: 140, survived: 8, timeout: 1, skipped: 3 (coverage 3), equivalent: 0, errored: 0  | score: 94.6%
 ```
 
-Each `SURVIVED` line is a real gap: a change to your source that your tests
-didn't notice. fermut makes thousands of these small edits (`<=` → `<`,
+Each `SURVIVED` line is a likely gap: a change to your source that your tests
+didn't notice. (A few change nothing a test could see; those are
+[equivalent mutants](docs/guides/equivalent-mutants.md).) fermut makes thousands of these small edits (`<=` → `<`,
 `+` → `-`), re-runs your suite against each, and reports the ones that
 slipped through. In short — it answers **"are my tests any good?"**
 
@@ -92,17 +93,19 @@ checkout with that base available — see
 
 ## Why fermut
 
-On **typer** (cold run, same machine, 2026-11-03):
+On **typer** (cold run, same machine, 2026-11-03, fermut 0.7.0 vs mutmut
+3.8.1):
 
-| Tool   | Time  | Mutation score |
-|--------|-------|----------------|
-| fermut | 211s  | 69.2%          |
-| mutmut | 289s  | 70.4%          |
+| Tool   | Time  | Mutants scored | Mutation score |
+|--------|-------|----------------|----------------|
+| fermut | 211s  | 1,597          | 69.2%          |
+| mutmut | 289s  | 2,118          | 70.4%          |
 
-fermut is **faster at a similar score** here: per-test coverage selection
-and a fork server that collects the suite once (schemata) cut wall-clock
-without dropping rigor. The win is suite-shaped: on more-itertools the two
-tie (~123s vs ~119s), and on a tiny suite like markupsafe mutmut's simpler
+fermut finishes **faster** here: per-test coverage selection and a fork server
+that collects the suite once (schemata) cut wall-clock. The tools generate
+different mutants, so the scores aren't directly comparable. The win is
+suite-shaped: on more-itertools the two tie (~123s vs ~119s), on pyjwt mutmut
+is slightly ahead (~46s vs ~53s), and on a tiny suite like markupsafe mutmut's simpler
 model still wins (~9s vs ~15s including clone and install; ~4s vs ~10s without). On the larger suites fermut finishes
 werkzeug (41k generated mutants, 8k run) in under 3 minutes. Full numbers and methodology:
 **[benchmarks](docs/reference/benchmarks.md)**.

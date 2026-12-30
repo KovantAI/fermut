@@ -112,12 +112,13 @@ with the most survivors:
 The gap between the two numbers is the point: covered lines whose
 behavior no test checks. The run is logged as run zero in the
 [trend](#5-watch-the-trend). `--full` gives the exact score instead of
-the 10% sample. On a small project the sample can hold no mutants at all,
-and the score reads `N/A`: run `fermut baseline --full`. See
+the 10% sample. On a small project, where the sample scores fewer than 30
+mutants, `baseline` tests every covered mutant by itself. See
 [`fermut baseline`](../reference/cli/baseline.md).
 
-The rest of this section does the same by hand with a full
-`fermut run`, which you need for the per-survivor report in step 3.
+`baseline` ends by suggesting `fermut next`, but it writes no per-survivor
+report. `fermut next` and `fermut show` need a full `fermut run` first; the
+rest of this section does that.
 
 Generate per-test coverage first. fermut uses it to run only the tests
 whose execution touched the mutated line — biggest wall-clock win on any

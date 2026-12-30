@@ -35,7 +35,7 @@ pipeline {
           else
             set -- --no-diff-only
           fi
-          .venv/bin/fermut run "$@" --no-verify-baseline \\
+          .venv/bin/fermut run "$@" \\
             --json fermut-report.json --markdown fermut-report.md \\
             --junit fermut-report.xml
         '''

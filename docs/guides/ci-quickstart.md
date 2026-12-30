@@ -152,18 +152,27 @@ non-blocking — see [Rolling out to a team](projects.md).
 Before mutating, `fermut run` runs your **unmutated** suite once and aborts if
 it isn't green — a failing or erroring suite would make every covered mutant
 exit non-zero, which fermut counts as "killed", inflating the score toward
-100%. Locally this is a useful guard; **in CI it's usually redundant**, because
-the coverage step (`pytest --cov=...`) already ran the full suite a moment
-earlier. To skip the second full-suite run on the critical path, pass
-`--no-verify-baseline` to the CI `fermut run` step:
+100%. **Keep it on unless an earlier step fails the job when a test fails.**
+
+`fermut coverage` is not such a step: when tests fail it prints a warning and
+exits 0. Plain pytest is. If you build coverage with pytest, you can skip the
+second full-suite run with `--no-verify-baseline`:
 
 ```sh
+pytest --cov=src --cov-context=test    # a failing test stops the job here
 fermut run src/ --tests tests/ --diff-only <base-ref> \
     --coverage .coverage --no-verify-baseline --markdown report.md --trend
 ```
 
-Only do this when the coverage step and the fermut step run in the **same job**
-against the **same checkout** — otherwise keep the check on.
+Only do this when both steps run in the **same job** against the **same
+checkout**, and nothing hides pytest's exit code (`|| true`,
+`continue-on-error`).
+
+If a run with `--no-verify-baseline` did hit a failing suite, its false kills
+are in the cache. A later run answered entirely from the cache skips the
+baseline check, so it can report them again. Run
+[`fermut clean`](../reference/cli/clean.md) in that checkout, and drop the CI
+cache that job saved.
 
 The baseline also sizes each mutant's timeout (`3 ×` its wall time `+ 5 s`;
 see [timeout budgets](../reference/cli/run.md#timeout-budgets)). A `timeout`
@@ -179,8 +188,8 @@ baseline check enabled (the safe default), size it for your suite with
 and the run aborts with a clear message rather than hanging the job.
 
 > The generated `pr-gate` workflow keeps the baseline check **on**. Add
-> `--no-verify-baseline` to the `fermut run` line only after confirming the
-> coverage and fermut steps share one job + checkout.
+> `--no-verify-baseline` to the `fermut run` line only if a step that fails on
+> a failing test runs before it, in the same job and checkout.
 
 ## Non-GHA CI
 

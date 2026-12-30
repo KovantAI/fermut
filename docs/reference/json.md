@@ -181,10 +181,10 @@ many on stderr.
 | `score`, `killed`, `survived`, `timed_out`, `timestamp` | The latest comparable run. |
 | `baseline_score`, `baseline_timestamp` | The run compared against (`--baseline N` runs back); omitted when there's none. |
 | `delta` | `score - baseline_score`; omitted without a baseline. |
-| `new_survivors` | Mutants that survive now but were killed in the baseline run. |
+| `new_survivors` | Mutants that survive now and weren't survivors in the baseline run: killed then, or not tested (no test covered them, or they didn't exist yet). |
 | `newly_killed` | Mutants that survived in the baseline run and are killed now. |
 | `newly_excluded` | Mutants that survived in the baseline run and are now marked equivalent (ledger or equivalence check): out of the score, not killed. |
-| `regressed` | `true` when the score dropped or a new survivor appeared: consider reverting the last change. |
+| `regressed` | `true` when the score dropped or a new survivor appeared. Also `true` when a new test covers untested code but doesn't kill every mutant there; see [`fermut score`](cli/score.md#newly-covered-code). |
 | `survivor_ids_compared` | Present only as `false`, when either run predates survivor ids in history; the id lists are then empty and `regressed` reflects the score alone. |
 
 ## `fermut baseline --format json`

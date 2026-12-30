@@ -34,6 +34,9 @@ use crate::report::{MutantOutcome, Report, ScoreInterval};
 const DEFAULT_SAMPLE: f64 = 0.1;
 /// Fixed seed so two baselines on the same tree report the same number.
 const SAMPLE_SEED: u64 = 0;
+/// Fewest scored mutants a sampled pass needs for a grade. At 30 the 95%
+/// interval is up to about ±17 points, just under one 20-point grade band.
+const MIN_GRADED_SAMPLE: usize = 30;
 
 /// One grade band for the headline verdict. The thresholds are on the
 /// mutation score *of covered code* — line coverage can't earn a grade
@@ -46,12 +49,23 @@ enum Grade {
     Ok,
     Weak,
     Smoke,
-    /// Nothing scored — the run's mutation score is the vacuous 100.0 floor,
-    /// not a measurement, so no band applies (all-errored / all-skipped).
+    /// No band applies: nothing scored, so the mutation score is the vacuous
+    /// 100.0 floor (all-errored / all-skipped), or the sample is too small to
+    /// tell bands apart ([`MIN_GRADED_SAMPLE`]).
     Na,
 }
 
 impl Grade {
+    /// The grade for a pass that scored `scored` mutants; `partial` when
+    /// sampling left mutants out. A full pass is exact, so any size counts.
+    fn for_pass(mutation_score: f64, scored: usize, partial: bool) -> Self {
+        if scored == 0 || (partial && scored < MIN_GRADED_SAMPLE) {
+            Grade::Na
+        } else {
+            Grade::of(mutation_score)
+        }
+    }
+
     fn of(mutation_score: f64) -> Self {
         match mutation_score {
             s if s >= 80.0 => Grade::Strong,
@@ -67,7 +81,7 @@ impl Grade {
             Grade::Ok => "real gaps in covered code",
             Grade::Weak => "many covered lines untested for behavior",
             Grade::Smoke => "mostly smoke tests — they run code but assert little",
-            Grade::Na => "nothing scored — no test-quality signal",
+            Grade::Na => "too few mutants scored to grade",
         }
     }
 }
@@ -85,7 +99,8 @@ pub(crate) struct BaselineReport {
     /// Mutants with a real verdict (`killed + timed_out + survived`) — the
     /// score denominator. `0` means `mutation_score` is a vacuous floor, not a
     /// measurement (grade `na`), so JSON/MCP consumers must not read the score
-    /// as a genuine 100%.
+    /// as a genuine 100%. A sample under [`MIN_GRADED_SAMPLE`] is graded `na`
+    /// too, but its score is real.
     scored: usize,
     /// 95% confidence interval for the `--full` score, `scored` being the
     /// sample size. Absent when the pass left no mutant out.
@@ -212,12 +227,16 @@ pub(crate) fn compute_baseline(args: BaselineArgs) -> Result<BaselineReport> {
 
     let started = Instant::now();
     let (mut report, _entry) = crate::engine::run(&cfg)?;
-    // On a small project the default sample can hold no covered mutant, and a
-    // first command reading N/A looks broken. Test them all instead: few
-    // mutants means a short run, and if nothing is covered the full pass only
-    // skips. An explicit `--sample` is the user's choice and stays.
-    if sample.is_some() && args.sample.is_none() && report.is_scoreless() {
-        tracing::info!("the sample scored no mutant; testing every covered mutant instead");
+    // On a small project the default sample can hold too few covered mutants to
+    // grade, and a first command reading N/A looks broken. Test them all
+    // instead: few mutants means a short run, and if nothing is covered the
+    // full pass only skips. An explicit `--sample` is the user's choice and
+    // stays.
+    let scored = report.summary().scored;
+    if sample.is_some() && args.sample.is_none() && scored < MIN_GRADED_SAMPLE {
+        tracing::info!(
+            "the sample scored {scored} mutants, too few to grade; testing every covered mutant instead"
+        );
         sample = None;
         cfg = config_for(sample)?;
         report = crate::engine::run(&cfg)?.0;
@@ -247,11 +266,11 @@ pub(crate) fn compute_baseline(args: BaselineArgs) -> Result<BaselineReport> {
     // A scoreless run (nothing killed/survived/timed out) carries the vacuous
     // 100.0 floor, not a measurement — grade it N/A rather than a perfect
     // "Strong", which would read as an A for a run that scored nothing.
-    let grade = if report.is_scoreless() {
-        Grade::Na
-    } else {
-        Grade::of(summary.mutation_score)
-    };
+    let grade = Grade::for_pass(
+        summary.mutation_score,
+        summary.scored,
+        summary.score_interval.is_some(),
+    );
     // The blind spot in covered code — never negative, same denominator as
     // the mutation score. (Line coverage is a separate axis below.)
     let quality_gap = round1(100.0 - summary.mutation_score);
@@ -333,7 +352,7 @@ fn print_human(r: &BaselineReport) {
     } else {
         "  (on covered code)".to_string()
     };
-    if matches!(r.grade, Grade::Na) {
+    if r.scored == 0 {
         println!("  mutation score    N/A  (nothing scored — no mutants got a verdict)");
     } else {
         println!("  mutation score    {:.0}%{est}", r.mutation_score);
@@ -352,7 +371,10 @@ fn print_human(r: &BaselineReport) {
             println!("  untested risk     {risk:.0}%     ← lines no test executes at all");
         }
     }
-    println!("\n  grade: {:?} — {}", r.grade, r.grade.blurb());
+    match r.grade {
+        Grade::Na => println!("\n  grade: N/A — {}", r.grade.blurb()),
+        g => println!("\n  grade: {g:?} — {}", g.blurb()),
+    }
 
     if !r.worst_files.is_empty() {
         println!("\n  worst files (by survivors):");
@@ -413,6 +435,15 @@ mod tests {
         assert!(matches!(Grade::of(40.0), Grade::Weak));
         assert!(matches!(Grade::of(39.9), Grade::Smoke));
         assert!(matches!(Grade::of(0.0), Grade::Smoke));
+    }
+
+    #[test]
+    fn a_partial_pass_needs_a_minimum_sample_for_a_grade() {
+        assert!(matches!(Grade::for_pass(100.0, 0, false), Grade::Na));
+        assert!(matches!(Grade::for_pass(90.0, 29, true), Grade::Na));
+        assert!(matches!(Grade::for_pass(90.0, 30, true), Grade::Strong));
+        // Every mutant tested: exact, however few there are.
+        assert!(matches!(Grade::for_pass(90.0, 1, false), Grade::Strong));
     }
 
     #[test]
@@ -557,7 +588,7 @@ mod tests {
         .map(|g| g.blurb())
         .collect();
         assert_eq!(blurbs.len(), 5);
-        assert!(Grade::Na.blurb().contains("nothing scored"));
+        assert!(Grade::Na.blurb().contains("too few"));
     }
 
     fn sample_report(grade: Grade, sampled: bool, line_coverage: Option<f64>) -> BaselineReport {
@@ -591,6 +622,7 @@ mod tests {
         print_human(&sample_report(Grade::Strong, false, None));
         let mut na = sample_report(Grade::Na, false, None);
         na.worst_files.clear();
+        na.scored = 0;
         print_human(&na);
         // JSON omits the absent coverage axes rather than emitting null.
         let v = serde_json::to_value(sample_report(Grade::Na, false, None)).unwrap();

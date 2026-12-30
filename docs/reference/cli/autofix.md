@@ -30,7 +30,7 @@ For each surviving mutant, autofix:
 | `--tests <dir>`       | first configured path | Tests dir: mined for the apply target and mirrored by the verifier. |
 | `--python <PATH>`     | auto-discover        | Interpreter or virtualenv the verifier runs pytest with (`<python> -m pytest`). Same discovery as [`fermut run`](run.md#python-interpreter). |
 | `--out <file>`        | inferred             | Write generated tests to this file instead of the inferred one. **Must live inside the tests tree** or the verifier won't see it. |
-| `--model <id>`        | `claude-sonnet-4-6`  | Anthropic model.                                                 |
+| `--model <id>`        | `claude-sonnet-5-6`  | Anthropic model.                                                 |
 | `--context <N>`       | `8`                  | Source lines of context in the prompt.                           |
 | `--sample-count <N>`  | `2`                  | Existing tests included in the prompt for style.                 |
 | `--timeout <SECS>`    | config / 30          | Per-mutant verification timeout.                                 |
@@ -47,7 +47,7 @@ working test runner (`fermut doctor` to check).
 
 ```json
 {
-  "model": "claude-sonnet-4-6",
+  "model": "claude-sonnet-5-6",
   "fixed": 1,
   "failed": 1,
   "entries": [

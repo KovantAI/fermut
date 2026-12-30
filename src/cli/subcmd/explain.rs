@@ -401,7 +401,7 @@ fn call_llm(
         LlmCache::load(&opts.cache_path)
     };
     let sha = file_sha256(&m.file).unwrap_or_default();
-    let key = cache_key(&m.id, &sha, &req.user);
+    let key = cache_key(&m.id, &sha, &req.model, &req.user);
 
     let (response, cached) = match (opts.no_cache, cache.lookup(&key)) {
         (false, Some(hit)) => (hit.to_string(), true),
@@ -642,7 +642,7 @@ pub(crate) struct ExplainArgs {
     #[arg(long)]
     pub(crate) llm: bool,
 
-    /// Anthropic model id. Defaults to `claude-sonnet-4-6`.
+    /// Anthropic model id. Defaults to `claude-sonnet-5-6`.
     #[arg(long)]
     pub(crate) model: Option<String>,
 

@@ -74,7 +74,7 @@ filter and `ty` skip the rest.
 The picture is **suite-shaped**:
 
 - **typer:** fermut is faster (~211s vs ~289s; ~2× on the mutation phase
-  alone, ~147s vs ~289s) at a similar score (69.2 vs 70.4).
+  alone, ~147s vs ~289s). Scores are 69.2 and 70.4, over different mutants.
 - **pyjwt:** about even (~53s vs ~46s), fermut scoring higher (78.8 vs
   75.4).
 - **more-itertools:** a tie on time (~123s vs ~119s); mutmut scores

@@ -30,8 +30,8 @@ devpi, a GitLab package registry) serves them like any other package.
 Point the installer at it:
 
 ```sh
-pip install --index-url https://pypi.internal.example/simple fermut==0.11.0
-uv tool install --index-url https://pypi.internal.example/simple fermut==0.11.0
+pip install --index-url https://pypi.internal.example/simple fermut==0.12.0
+uv tool install --index-url https://pypi.internal.example/simple fermut==0.12.0
 ```
 
 `PIP_INDEX_URL` / `UV_INDEX_URL` work too. Installing a wheel needs no
@@ -45,7 +45,7 @@ repo; prefer the wheels.
 
 **Pin the version.** fermut is pre-1.0: the CLI, config schema and JSON
 report may change in any `0.MINOR` release
-([versioning](../reference/policies/versioning.md)). Pin `fermut==0.11.*`
+([versioning](../reference/policies/versioning.md)). Pin `fermut==0.12.*`
 in your shared template and bump deliberately after reading the
 [changelog](https://github.com/KovantAI/fermut/blob/main/CHANGELOG.md). A
 minor release can also change default operators and therefore scores;

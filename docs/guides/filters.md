@@ -150,8 +150,8 @@ ledger excludes. Files not yet committed or staged are not checked.
 ## `--include`
 
 Mutate only the files matching a glob, to start with one part of a codebase
-or keep a run to the code that matters. Needs a fermut release newer than
-0.11.0.
+or keep a run to the code that matters. Needs v0.12.0 or
+later.
 
 ```sh
 fermut run src/ --include 'src/api/**' --include 'src/billing.py'

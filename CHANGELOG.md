@@ -73,6 +73,13 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
   can't read that and start their history over.
 
 ### Fixed
+- The Claude Code plugin's Stop hook runs when the only Python changes are in a
+  new, untracked folder, or in files whose names git quotes (spaces, non-ASCII).
+  It took those for no Python change and skipped the run.
+- The Claude Code plugin's guard also asks before an edit that drops mutants or
+  lowers the gate in a `--config` file, whatever its name. It only knew
+  `fermut.toml` and `pyproject.toml`. The Stop hook can use such a file too: set
+  `FERMUT_STOP_HOOK_CONFIG` to its path from the project root.
 - The GitLab CI and Jenkins pipelines from `fermut init --ci` keep the baseline
   check on. They passed `--no-verify-baseline` after `fermut coverage`, which
   exits 0 when tests fail, so a failing suite could pass the gate. Remove the

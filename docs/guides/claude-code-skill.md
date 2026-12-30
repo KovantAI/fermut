@@ -118,6 +118,9 @@ How it behaves:
 - The run is capped at `FERMUT_STOP_HOOK_MAX_TIME` seconds (default 240;
   the hook's own timeout is 300). Mutants not reached in time are skipped,
   and the cache means the next stop picks up where this one left off.
+- It uses the config fermut finds on its own. To use another file, set
+  `FERMUT_STOP_HOOK_CONFIG` to its path, relative to the project root
+  (`"ci/pr.toml"`). Needs a fermut release newer than 0.11.0.
 - It runs with `--no-history`, so it doesn't add entries to your trend log.
 - If the run fails (red baseline, broken config), Claude isn't blocked; you
   see a one-line message instead.
@@ -134,8 +137,10 @@ count. The plugin's guard makes Claude Code ask you first when Claude:
 - adds a `# fermut: ignore` marker (any form) to a file,
 - edits `.fermut/ledger.toml` or runs `fermut ledger add`,
 - changes `ops`, `skip_ops`, `operators`, `include`, `exclude`,
-  `ignore_patterns`, `custom_ops`, `fail_under` or `sample` in `fermut.toml` or
-  `[tool.fermut]`.
+  `ignore_patterns`, `custom_ops`, `fail_under` or `sample` in `fermut.toml`,
+  `[tool.fermut]` or a [`--config`](../reference/configuration.md#discovery)
+  file. The guard knows such a file by its content: every key in it is a
+  fermut key.
 
 Everything else goes through untouched. The guard is on by default; set
 `"FERMUT_GUARD": "0"` under `"env"` in `.claude/settings.json` to turn it

@@ -293,8 +293,10 @@ Then:
    ```
 
    `delta` is the score change; `newly_killed` should include your target.
-   `regressed: true` (score dropped, or a killed mutant came back) means
-   revert the last edit before continuing.
+   `regressed: true` means the score dropped or a new survivor appeared. If
+   `scored` is higher than in the previous run, your test reached code no test
+   covered before: keep it and add assertions for the `new_survivors`.
+   Otherwise revert the last edit before continuing.
 
 ## Cache
 

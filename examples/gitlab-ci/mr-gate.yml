@@ -29,10 +29,9 @@ fermut:
     # Add your project's test dependencies here.
     - pip install fermut==0.11.0 pytest pytest-cov -e .
     - git fetch origin "$CI_MERGE_REQUEST_TARGET_BRANCH_NAME"
-    - fermut coverage # per-test coverage; also proves the suite is green
+    - fermut coverage # per-test coverage; exits 0 even if tests fail
     - fermut run
         --diff-only "origin/$CI_MERGE_REQUEST_TARGET_BRANCH_NAME"
-        --no-verify-baseline
         --json fermut-report.json --markdown fermut-report.md
         --junit fermut-report.xml --codequality gl-code-quality.json
   after_script:

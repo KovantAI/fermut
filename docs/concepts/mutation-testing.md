@@ -222,7 +222,7 @@ Quick-reference table. Full alphabetical lookup in
 |--------------|------------------------------------------------------------------------------------------------------------|
 | [Operator](glossary.md#operator-op)     | A *kind* of mutation (e.g. `arith-op-swap`, `boundary-shift`). fermut ships 30 stable + 8 experimental.    |
 | [Mutant](glossary.md#mutant)       | One specific application of an operator to one specific source location.                                   |
-| [Survived](glossary.md#survived)     | The mutant changed observable behavior, but the test suite passed anyway. **What you want fewer of.**     |
+| [Survived](glossary.md#survived)     | The source changed, but the test suite passed anyway: a likely gap, or an [equivalent mutant](glossary.md#equivalent-mutant) no test can kill. **What you want fewer of.**     |
 | [Killed](glossary.md#killed)       | The mutant changed behavior, and the test suite caught it. **What you want more of.**                     |
 | [Timed out](glossary.md#timed-out)    | pytest ran past the per-mutant limit, `3 × baseline + 5 s` (capped at an explicit `--timeout`) by default. Usually means the mutant introduced an infinite loop. Counted as killed for scoring purposes. |
 | [Skipped](glossary.md#skipped)      | A filter (ty, ruff, coverage, diff-only, sample, ops allowlist) refused this mutant before pytest ran. Not counted toward the score. (Inline-ignored mutants are never generated.) |

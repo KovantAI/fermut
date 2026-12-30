@@ -423,10 +423,8 @@ fermut is a plain CLI, so any CI works. Translate the steps:
 3. Install fermut (`uv tool install fermut`, `pipx install fermut` or
    `pip install fermut`).
 4. Run `fermut coverage` to build `.coverage`.
-5. `fermut run src/ --tests tests/ --diff-only <base-ref> --no-verify-baseline --markdown report.md --trend`.
-   `--no-verify-baseline` is safe because step 4 already ran the full
-   suite in the same job; drop it if your CI splits those steps across
-   jobs. See [baseline check in CI](ci-quickstart.md#baseline-check-in-ci).
+5. `fermut run src/ --tests tests/ --diff-only <base-ref> --markdown report.md --trend`.
+   Keep the baseline check on: step 4 exits 0 even when tests fail. See [baseline check in CI](ci-quickstart.md#baseline-check-in-ci).
 6. Optional: post `report.md` to the merge request through your
    platform's API. `fermut pr-comment` is GitHub-only; elsewhere, upload
    the report as a job artifact.

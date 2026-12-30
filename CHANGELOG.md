@@ -73,6 +73,10 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
   can't read that and start their history over.
 
 ### Fixed
+- The GitLab CI and Jenkins pipelines from `fermut init --ci` keep the baseline
+  check on. They passed `--no-verify-baseline` after `fermut coverage`, which
+  exits 0 when tests fail, so a failing suite could pass the gate. Remove the
+  flag from pipelines already generated.
 - `fermut suggest`, `fermut explain --llm` and `fermut autofix` report an error
   when the model declines or its answer is cut off at the token limit. They used
   and cached the partial answer.

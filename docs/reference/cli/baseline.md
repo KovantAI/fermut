@@ -3,7 +3,10 @@
 Day-one "where do I stand" command. Sanity-checks the environment, builds
 coverage, runs a fast sampled mutation pass over **covered** code, and prints
 a graded verdict: line coverage, mutation score, and the gap between them.
-Run it first; then [`fermut next`](next.md) to act on it.
+Run it first, then [`fermut run`](run.md) for the full report, then
+[`fermut next`](next.md) to pick a survivor. `baseline` writes no report, so
+`next` and `show` fail with `No such file` until a `fermut run` has written one,
+or read the report of an older run.
 
 ```sh
 fermut baseline [PATH] [--full] [--sample <RATIO>] [--top <N>] [--format human|json]

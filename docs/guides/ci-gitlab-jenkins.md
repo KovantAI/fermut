@@ -83,7 +83,7 @@ fermut:
     - fermut coverage
     - fermut run src/ --tests tests/
         --diff-only "origin/$CI_MERGE_REQUEST_TARGET_BRANCH_NAME"
-        --no-verify-baseline --no-fail
+        --no-fail
         --json report.json --markdown report.md --junit report.xml
         --codequality gl-code-quality.json
     - python ci/fermut_gate.py report.json     # the gate script above
@@ -103,12 +103,10 @@ fermut:
       codequality: gl-code-quality.json  # ...and in the Code Quality widget
 ```
 
-- **`--no-verify-baseline`** is safe here because `fermut coverage` ran the
-  full suite in the same job. Drop it if you split coverage into its own
-  job; see [baseline check in CI](ci-quickstart.md#baseline-check-in-ci).
-  fermut still runs the suite for a few seconds to size the
-  [timeout budget](../reference/cli/run.md#timeout-budgets); a suite that takes
-  longer gets the flat `--timeout` instead.
+- **The baseline check stays on.** `fermut coverage` exits 0 even when tests
+  fail, so it can't stand in for the check: with `--no-verify-baseline`, a
+  failing suite counts as kills and can pass the gate. See
+  [baseline check in CI](ci-quickstart.md#baseline-check-in-ci).
 - **Code Quality** (`--codequality`) lists each survived (`major`) and
   errored (`minor`) mutant. The MR widget shows it on every GitLab tier;
   GitLab marks issues new or resolved against the target branch's last
@@ -223,7 +221,7 @@ pipeline {
             set -- --no-diff-only
           fi
           fermut run src/ --tests tests/ "$@" \\
-            --no-verify-baseline --no-fail \\
+            --no-fail \\
             --json report.json --markdown report.md --junit report.xml
         '''
       }

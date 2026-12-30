@@ -60,7 +60,7 @@ jobs:
       - run: fermut coverage
       - run: >
           fermut run src/ --tests tests/ --diff-only origin/main
-          --no-verify-baseline --json report.json --markdown report.md
+          --json report.json --markdown report.md
 ```
 
 Most projects run mutation testing on Linux only and keep Windows for the

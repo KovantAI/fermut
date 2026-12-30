@@ -34,7 +34,7 @@
       "minimum": 0
     },
     "new_survivors": {
-      "description": "Mutants surviving now that the baseline killed (regressions). Empty\nwhen either entry lacks recorded survivor ids.",
+      "description": "Mutants surviving now that weren't survivors in the baseline: killed\nthen, or not tested then (such as code no test covered). Empty when\neither entry lacks recorded survivor ids.",
       "type": "array",
       "items": {
         "type": "string"
@@ -55,7 +55,7 @@
       }
     },
     "regressed": {
-      "description": "True when the score dropped or a new survivor appeared vs the\nbaseline: consider reverting the last change.\nAlways `false` without a baseline.",
+      "description": "True when the score dropped or a new survivor appeared vs the\nbaseline: consider reverting the last change, unless `scored` rose\nbecause a test now covers new code.\nAlways `false` without a baseline.",
       "type": "boolean"
     },
     "score": {

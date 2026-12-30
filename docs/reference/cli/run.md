@@ -75,7 +75,7 @@ fermut run [PATH]... [flags...]
 
 | Flag                        | Default                          | Effect                                                              |
 |-----------------------------|----------------------------------|---------------------------------------------------------------------|
-| `--no-verify-baseline`      | baseline check on                | Skip the pre-flight check of the unmutated suite. By default fermut runs your full suite once and aborts if it isn't green (a red suite would inflate the score toward 100%). Skip only when you've already confirmed green (e.g. CI ran it). fermut still runs the suite for up to `(--timeout − 5) / factor` seconds (about 8 s at the defaults) to size [timeout budgets](#timeout-budgets); it never fails the run. |
+| `--no-verify-baseline`      | baseline check on                | Skip the pre-flight check of the unmutated suite. By default fermut runs your full suite once and aborts if it isn't green (a red suite would inflate the score toward 100%). When every mutant is answered from the cache or filtered out, the check doesn't run. Skip only when an earlier step fails on a failing test; `fermut coverage` doesn't ([baseline check in CI](../../guides/ci-quickstart.md#baseline-check-in-ci)). fermut still runs the suite for up to `(--timeout − 5) / factor` seconds (about 8 s at the defaults) to size [timeout budgets](#timeout-budgets); it never fails the run. |
 | `--baseline-timeout <SECS>` | `300`                            | Wall-clock cap for the baseline run. Separate from `--timeout` (which bounds a single mutant) because the baseline runs the whole suite. A suite that exceeds it is killed and the run aborts. Raise for large suites. |
 | `--baseline-secs <SECS>`    | none                             | Wall time of a green whole-suite run you already did. When fermut's baseline is skipped it sizes `--timeout-factor` timeouts in its place (fermut's own baseline wins when it runs). Used whenever the timeout factor is on (the default); ignored with `--timeout-factor 0` / `--no-timeout-factor`. A whole-suite `pytest --fermut` session passes its session time in `FERMUT_BASELINE_SECS`. |
 | `--timeout <s>`             | `30`                             | Per-mutant test timeout.                                            |
@@ -394,7 +394,7 @@ How it works:
 The budget covers the testing phase only. Baseline verification, mutant
 generation, and the `ty` pre-filter are separate fixed costs it does not
 bound — the same floor `--sample` has. Pair with `--no-verify-baseline` in
-CI (where the suite already ran) to keep the whole job under budget, and
+CI, if an earlier step there fails on a failing test, to keep the whole job under budget, and
 pass that run's time as `--baseline-secs`: without a baseline, the
 [timeout budget](#timeout-budgets) falls back to the flat `--timeout`.
 

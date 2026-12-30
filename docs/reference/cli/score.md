@@ -55,8 +55,9 @@ comparable on either side — the same best-effort rule the
 - **`delta`** — `score - baseline_score`. Absent from the JSON when there is
   no prior run (e.g. the first recorded run on a branch), and also when
   either run is not comparable: scoreless, or a `--max-time` partial run.
-- **`new_survivors`** — mutants surviving now that the baseline killed.
-  Regressions. Empty when either entry predates the survivor-id field.
+- **`new_survivors`** — mutants surviving now that weren't survivors in the
+  baseline: killed then, or not tested then (see
+  [Newly covered code](#newly-covered-code)). Empty when either entry predates the survivor-id field.
 - **`newly_killed`** — mutants the baseline reported as survivors that are
   now killed. The agent's progress this iteration.
 - **`newly_excluded`** — mutants the baseline reported as survivors that are
@@ -65,8 +66,8 @@ comparable on either side — the same best-effort rule the
   they are not progress. Older baselines are compared as before: a survivor
   that vanished counts as killed.
 - **`regressed`** — `true` when the score dropped more than 0.05 pts (the
-  float-noise floor) or a new survivor appeared. The "consider reverting
-  this iteration" flag. Always `false` without a baseline.
+  float-noise floor) or a new survivor appeared. Consider reverting this
+  iteration, unless it covered new code. Always `false` without a baseline.
 - **`survivor_ids_compared`** — present and `false` only when either entry
   lacks recorded survivor ids (e.g. a baseline that predates the field).
   Then `new_survivors` / `newly_killed` / `newly_excluded` are empty regardless of reality and
@@ -77,6 +78,16 @@ JSON entirely when there is no prior run, rather than emitted as `null`.
 `delta` alone is absent when a baseline exists but either run is scoreless
 or partial; `regressed` is then driven by survivor ids only, and
 `--fail-on-regression` cannot trip.
+
+### Newly covered code
+
+Mutants on lines no test runs are skipped and stay out of the score. A test
+that reaches those lines for the first time brings them in, and the ones it
+doesn't kill appear in `new_survivors`. The score can drop and `regressed` can
+be `true` although the test is an improvement.
+
+The sign is a higher `scored` than in the previous run. Then keep the test and
+add assertions for the new survivors instead of reverting.
 
 `--fail-on-regression <PTS>` exits non-zero only when `regressed` is `true`
 **and** the drop exceeds `PTS`, so a non-zero exit always implies

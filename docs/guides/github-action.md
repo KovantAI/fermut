@@ -472,7 +472,7 @@ and `fermut-version`):
 | `cache` | `true` | Cache verdicts, smart-ordering kill history and the coverage DB |
 | `cache-key-hash` / `cache-key-prefix` | auto / `fermut` | Cache key control |
 | `artifact-name` | `fermut-report` | Report artifact name |
-| `verify-baseline` | `false` | `true` runs the whole suite once, unmutated, first and fails the job on a red suite or one slower than `--baseline-timeout` (300 s by default). Off, fermut still runs the suite for up to about 8 s to size each mutant's timeout as min(30 s, 3 × its time + 5 s), and never fails the job on it: a short suite with hanging mutants gets the faster timeouts either way. |
+| `verify-baseline` | `false` | `true` runs the whole suite once, unmutated, first and fails the job on a red suite or one slower than `--baseline-timeout` (300 s by default). Off, fermut still runs the suite for up to about 8 s to size each mutant's timeout as min(30 s, 3 × its time + 5 s), and never fails the job on it: a short suite with hanging mutants gets the faster timeouts either way. Off, a red suite counts as kills and can pass the gate, so set `true` unless another required check runs the tests. |
 | `args` | — | Extra `fermut run` flags, e.g. `--ops arith-op-swap,compare-op-swap` |
 
 PR gate only: `base-ref` (default `origin/<PR base>`), `comment`

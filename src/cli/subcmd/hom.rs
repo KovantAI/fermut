@@ -4,7 +4,7 @@
 //! in real Python. An SSHOM `h` built from first-order mutants `f1,f2` is killed
 //! only by tests that kill *both*: `K(h) ≠ ∅ ∧ K(h) ⊆ K(f1) ∩ K(f2)`. One SSHOM
 //! can then replace both FOMs with no loss of detection — the "fewer-but-
-//! stronger" mechanism the HOM literature (all Java to date) reports.
+//! stronger" mechanism the HOM literature reports.
 //!
 //! Pipeline:
 //!   1. Load per-FOM kill-sets from a `fermut run --record-kill-sets` JSONL

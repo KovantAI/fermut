@@ -209,6 +209,7 @@ nav:
           - Adding an operator: reference/internals/adding-operators.md
       - Benchmarks: reference/benchmarks.md
       - mutmut parity: reference/parity.md
+      - Papers: reference/papers.md
       - Policies:
           - reference/policies/index.md
           - Governance: reference/policies/governance.md

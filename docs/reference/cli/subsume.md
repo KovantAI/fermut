@@ -75,14 +75,14 @@ dominator score: 38.0% (38 dominators / 38 dominators + 62 survivors)
 (pyjwt `jwt/api_jws.py`.)
 
 The relations hold for the recorded suite, not for all possible tests
-(Kurtz et al., *Mutant Subsumption Graphs*, ICSTW 2014). Re-record after
+([Kurtz et al., 2014](../papers.md#subsumption-and-dominator-score)). Re-record after
 tests change.
 
 ### Dominator score
 
-`D / (D + S)`: `D` killed dominator classes, `S` survivors. After Ammann,
-Delamaro & Offutt, *Establishing Theoretical Minimal Sets of Mutants* (ICST
-2014). The plain score counts every redundant, easily killed mutant. The
+`D / (D + S)`: `D` killed dominator classes, `S` survivors. Based on
+[Ammann et al. (2014) and Kurtz et al. (2016)](../papers.md#subsumption-and-dominator-score).
+The plain score counts every redundant, easily killed mutant. The
 dominator score counts each independent fault once, so it is lower and harder
 to inflate. Survivors have no kill-set to compare, so each counts as its own
 class, which can only lower the score.

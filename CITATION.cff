@@ -1,0 +1,16 @@
+cff-version: 1.2.0
+message: "If you use fermut in your research, please cite it with the version you ran."
+type: software
+title: fermut
+abstract: "Rust-powered, ty-aware mutation testing for Python"
+authors:
+  - name: "Kovant AB"
+repository-code: "https://github.com/KovantAI/fermut"
+url: "https://fermut.readthedocs.io/"
+license:
+  - MIT
+  - Apache-2.0
+keywords:
+  - mutation testing
+  - software testing
+  - Python

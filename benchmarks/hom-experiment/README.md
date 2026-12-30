@@ -1,16 +1,15 @@
 # Higher-order mutation testing in Python — do SSHOMs exist?
 
 First measurement (that we are aware of) of **strongly-subsuming higher-order
-mutants (SSHOMs)** in a real Python codebase. All prior HOM/SSHOM empirical work
-is on Java. This record exists so the numbers below are reproducible and
+mutants (SSHOMs)** in a real Python codebase. The prior SSHOM work we know of
+is on C and Java. This record exists so the numbers below are reproducible and
 auditable later.
 
 ## TL;DR
 
 SSHOMs **exist in every Python module tested** (pyjwt, more-itertools,
-markupsafe) — first such measurement we're aware of; all prior HOM/SSHOM
-empirical work is Java. Net FOM reduction ranges **16.5–47.4%** (same-function
-gate), reaching Java's 35–45% (Wong et al. ICST 2021) in dense-logic code. But
+markupsafe) — first such measurement we're aware of. Net FOM reduction ranges **16.5–47.4%** (same-function
+gate), above the ~22.3% Diniz et al. (ICST 2021) estimate in dense-logic code. But
 construction cost is **~8.5–12.3× the FOM run** in every case, so HOM is
 **load-negative** as a compute-reduction lever — the value is fault strength
 (function-local subtle 2-fault interactions = high-value test targets), not
@@ -46,8 +45,8 @@ Three modules across three repos, same-function gate, full (uncapped) pairing:
 1. **SSHOMs exist in every Python module tested** — this is not a Java-only
    phenomenon. (First such measurement we're aware of.)
 2. **Yield is strongly module-dependent.** Dense-logic utility code
-   (more-itertools, markupsafe) reaches 30–47% reduction — comparable to Java's
-   35–45% (Wong et al. 2021). Branchy validation code with independent guards
+   (more-itertools, markupsafe) reaches 30–47% reduction — above the
+   ~22.3% Diniz et al. (2021) estimate. Branchy validation code with independent guards
    (pyjwt api_jws) stays low at 16.5%, because its faults are individually
    detectable → mostly non-subsuming.
 3. **Cost is consistently load-negative: ~8.5–12.3× the FOM run** to save
@@ -55,7 +54,7 @@ Three modules across three repos, same-function gate, full (uncapped) pairing:
    for a mutation tester, even where reduction is high — the construction runs
    dwarf the saving.
 
-**Verdict: PIVOT.** SSHOMs transfer to Python and can match Java's reduction in
+**Verdict: PIVOT.** SSHOMs transfer to Python and can beat the published reduction in
 the right code, but the ~10× construction cost makes them load-negative
 everywhere. Their value is fault-strength — function-local subtle 2-fault
 interactions are high-value test-writing targets — not compute reduction.

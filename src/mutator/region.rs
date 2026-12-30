@@ -10,8 +10,9 @@
 //! A test can only kill a mutant by landing in a region where the mutant
 //! disagrees with the original. So mutant `d` subsumes `m` (every test that
 //! kills `d` kills `m`) when `diff(d) ⊆ diff(m)`. The **minimal set** for a
-//! site is the candidates no other candidate strictly subsumes: one mutant per
-//! region, each differing in exactly that region.
+//! site is the candidates no other candidate strictly subsumes, each differing
+//! in exactly one region. ROR has one per region. The logical candidates have
+//! none for FF of `and` (`a == b`) or TT of `or` (`a != b`).
 //!
 //! | orig | minimal set | subsumed |
 //! |---|---|---|
@@ -23,9 +24,11 @@
 //! | `a or b` | `a`, `b`, `True` | `and`, `False` |
 //!
 //! ROR: Kaminski, Ammann & Offutt, *Better Predicate Testing* (2011).
-//! Logical: Kaminski & Ammann's minimal logical-operator set. The table is not
-//! hard-coded: [`minimal_ror`] and [`minimal_logic`] derive it from the truth
-//! vectors, and a test checks the result against the table above.
+//! Logical: Just, Kapfhammer & Schweiggert, *Do Redundant Mutants Affect the
+//! Effectiveness and Efficiency of Mutation Analysis?* (ICST 2012), minus the
+//! two mutants above. The table is not hard-coded: [`minimal_ror`] and
+//! [`minimal_logic`] derive it from the truth vectors, and a test checks the
+//! result against the table above.
 //!
 //! The model assumes a total order and a boolean context. Python breaks both
 //! in places (sets are partially ordered, NaN compares false, numpy returns

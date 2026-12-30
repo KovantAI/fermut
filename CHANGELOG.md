@@ -73,6 +73,9 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
   can't read that and start their history over.
 
 ### Fixed
+- The Claude Code plugin's Stop hook runs when the only Python changes are in a
+  new, untracked folder, or in files whose names git quotes (spaces, non-ASCII).
+  It took those for no Python change and skipped the run.
 - The Claude Code plugin's guard also asks before an edit that drops mutants or
   lowers the gate in a `--config` file, whatever its name. It only knew
   `fermut.toml` and `pyproject.toml`. The Stop hook can use such a file too: set

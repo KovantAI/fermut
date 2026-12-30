@@ -145,10 +145,11 @@ fn gaming_reason(input: &PreToolInput) -> Option<String> {
     let is_config = || match name {
         "fermut.toml" => true,
         "pyproject.toml" => old.contains("tool.fermut") || new.contains("tool.fermut"),
-        // Only whole files: an Edit's fragment (`exclude = []`) fits any tool.
+        // Whole files only: an Edit's fragment (`exclude = []`) fits any tool.
+        // Before or after, so an edit that breaks or repairs the file counts.
         _ => {
-            is_config_text(&std::fs::read_to_string(path).unwrap_or_default())
-                || (input.tool_name == "Write" && is_config_text(&new))
+            let disk = std::fs::read_to_string(path).unwrap_or_default();
+            is_config_text(&disk) || is_config_text(&after_edit(input, disk))
         }
     };
     if guarded_lines(&old) != guarded_lines(&new) && is_config() {
@@ -158,6 +159,26 @@ fn gaming_reason(input: &PreToolInput) -> Option<String> {
         ));
     }
     None
+}
+
+/// The file's text once the tool call is applied to `disk`.
+fn after_edit(input: &PreToolInput, disk: String) -> String {
+    let ti = &input.tool_input;
+    let s = |v: &serde_json::Value, k: &str| v[k].as_str().unwrap_or("").to_string();
+    let apply = |text: String, e: &serde_json::Value| {
+        let all = e["replace_all"].as_bool().unwrap_or(false);
+        let count = if all { usize::MAX } else { 1 };
+        text.replacen(&s(e, "old_string"), &s(e, "new_string"), count)
+    };
+    match input.tool_name.as_str() {
+        "Write" => s(ti, "content"),
+        "MultiEdit" => ti["edits"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .fold(disk, apply),
+        _ => apply(disk, ti),
+    }
 }
 
 /// Whether `text` is a fermut config. A `--config` file can have any name and
@@ -320,18 +341,19 @@ fn stop_config(env: Option<std::ffi::OsString>, root: &Path) -> Option<PathBuf> 
         .or_else(|| env.filter(|v| !v.is_empty()).map(|v| root.join(v)))
 }
 
-/// Uncommitted changes (staged, unstaged or untracked) to a `.py` file.
+/// Uncommitted changes (staged, unstaged or untracked) to a `.py` file. By
+/// default git lists a new folder as `new/` only, and quotes unusual names.
 fn python_changed(cwd: &Path) -> bool {
     Command::new("git")
         .current_dir(cwd)
-        .args(["status", "--porcelain"])
+        .args(["status", "--porcelain", "-z", "--untracked-files=all"])
         .output()
         .ok()
         .filter(|o| o.status.success())
         .is_some_and(|o| {
             String::from_utf8_lossy(&o.stdout)
-                .lines()
-                .any(|l| l.trim_end().ends_with(".py"))
+                .split('\0')
+                .any(|entry| entry.ends_with(".py"))
         })
 }
 
@@ -472,6 +494,24 @@ mod tests {
         // Another tool's TOML, with a key fermut also guards.
         let ruff = "line-length = 100\nexclude = []\n";
         assert!(edit("ruff.toml", ruff, "exclude = []", "exclude = [\"a\"]").is_none());
+        // Broken on disk, valid after the edit; and the other way round.
+        let broken = "fail_under = 80\njobs = \n";
+        assert!(edit("pr.toml", broken, broken, "fail_under = 60\n").is_some());
+        assert!(edit("pr.toml", cfg, "fail_under = 80", "fail_under = ").is_some());
+        // An Edit that creates the file, and a MultiEdit.
+        let new = tmp.path().join("created.toml");
+        assert!(pre("Edit", serde_json::json!({"file_path": new, "old_string": "", "new_string": "fail_under = 10\n"})).is_some());
+        std::fs::write(&new, broken).unwrap();
+        let edits = serde_json::json!([
+            {"old_string": "jobs = \n", "new_string": ""},
+            {"old_string": "80", "new_string": "60"},
+            {"old_string": "fail_under = 60", "new_string": "fail_under = 50"},
+        ]);
+        assert!(pre(
+            "MultiEdit",
+            serde_json::json!({"file_path": new, "edits": edits})
+        )
+        .is_some());
 
         // A new file: only the written content can tell.
         let write = |content: &str| {
@@ -482,6 +522,27 @@ mod tests {
         };
         assert!(write("fail_under = 10\n").is_some());
         assert!(write(ruff).is_none());
+    }
+
+    #[test]
+    fn python_changed_sees_new_folders_and_quoted_names() {
+        let changed = |file: &str| {
+            let tmp = tempfile::tempdir().unwrap();
+            let init = Command::new("git")
+                .args(["init", "-q"])
+                .current_dir(tmp.path())
+                .status();
+            assert!(init.unwrap().success());
+            std::fs::write(tmp.path().join(".gitignore"), "ignored/\n").unwrap();
+            let path = tmp.path().join(file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, "x = 1\n").unwrap();
+            python_changed(tmp.path())
+        };
+        assert!(changed("new/deep/a.py"));
+        assert!(changed("my file.py"));
+        assert!(!changed("new/notes.md"));
+        assert!(!changed("ignored/a.py"));
     }
 
     #[test]

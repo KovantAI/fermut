@@ -96,7 +96,7 @@ works too:
   one item (`--ignore=tests/slow`) move to `pytest_args`. Other options
   (`-m unit`) and node ids (`test_x.py::test_y`) go under manual
   review: `tests` takes directories and files, options belong in
-  `pytest_args`. A `tests` list needs a fermut release newer than 0.11.0,
+  `pytest_args`. A `tests` list needs v0.12.0 or later,
   as do a `source_root` list and `include`.
 - **`runner` disappears in 3.x.** mutmut 3 runs only pytest and
   exposes its CLI via `pytest_add_cli_args*`. The
@@ -250,7 +250,7 @@ A side-by-side example:
 | `mutmut browse` (3.x)               | `fermut show` (list, then `fermut show N`), or `fermut dashboard` |
 | `mutmut apply <name>` (3.x)         | `fermut show <id> --apply`                      |
 | `mutmut tests-for-mutant <name>` (3.x) | `fermut explain <id>` (lists the covering tests) |
-| `mutmut print-time-estimates` (3.x) | `fermut list --estimate` (one total for all mutants; needs a fermut release newer than 0.11.0) |
+| `mutmut print-time-estimates` (3.x) | `fermut list --estimate` (one total for all mutants; needs v0.12.0 or later) |
 | `mutmut export-cicd-stats` (3.x)    | `fermut run --json out.json`, then read `.summary` ([CI stats](#ci-stats)) |
 | `mutmut run --max-children N` (3.x) | `fermut run --jobs N`                           |
 | `mutmut badge` (3.x)                | [`fermut badge`](../reference/cli/badge.md) (Shields endpoint JSON) |
@@ -395,7 +395,7 @@ fermut coverage
 fermut run
 ```
 
-Up to version 0.11.0, `fermut coverage` doesn't read `pytest_args` from the
+Up to v0.11.0, `fermut coverage` doesn't read `pytest_args` from the
 config: pass `--pytest-arg=--deselect=tests/test_serving.py` there too.
 
 **Results** on one Apple M4 Max (14 cores), 2026-11-12, fermut v0.7.0:

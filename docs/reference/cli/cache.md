@@ -17,10 +17,10 @@ fermut cache merge -o <OUTPUT> <INPUT>...
 | Subcommand | Effect |
 |------------|--------|
 | `stats`    | Cache size, entries by status, orphan count, and how the next run would serve each mutant: `hit`, `killer_hit`, `survivor_delta`, `miss` (with a count per cause) or `filtered`. Ends with the score [so far](#score-so-far). |
-| `report`   | The [whole-project report](#accumulated-report) earlier runs add up to, survivors included. Needs a release newer than 0.11.0. |
+| `report`   | The [whole-project report](#accumulated-report) earlier runs add up to, survivors included. Needs v0.12.0 or later. |
 | `why`      | One line per matching mutant: its lookup, the stored entry's status, and the cause. `<SELECTOR>` is a key, id, glob or substring, as in `run --mutant`. |
 | `merge`    | Combine cache files, say one per CI shard, into `<OUTPUT>`. Takes no run flags. See [Merging caches](#merging-caches). |
-| `prune`    | Drop orphan entries: keys no current mutant has because their file was deleted, or the file no longer yields that mutant. Entries for files this run doesn't mutate (other packages, `exclude`d) are kept. `--stale-days` also drops old [stale entries](#stale-entries) (needs a release newer than 0.11.0). `--dry-run` only lists what would go. |
+| `prune`    | Drop orphan entries: keys no current mutant has because their file was deleted, or the file no longer yields that mutant. Entries for files this run doesn't mutate (other packages, `exclude`d) are kept. `--stale-days` also drops old [stale entries](#stale-entries) (needs v0.12.0 or later). `--dry-run` only lists what would go. |
 
 Miss causes:
 
@@ -54,7 +54,7 @@ fermut cache prune src --stale-days 30
 
 Only entries the next run would ignore (a `miss`) are dropped. A verdict that
 still holds is kept, however old. An entry's age counts from when it was last
-written or confirmed by a re-run; entries without a date, from fermut 0.11.0 or
+written or confirmed by a re-run; entries without a date, from v0.11.0 or
 older, count as oldest. `--stale-days 0` drops every stale entry.
 
 Pass the flags your runs use: with a different `--timeout`, say, every entry
@@ -121,7 +121,7 @@ with the same settings.
 
 `fermut cache merge -o OUT IN...` writes one cache holding every input's
 entries. A key found in several inputs keeps the **newest** entry, whatever
-the order of the inputs; entries written by fermut 0.11.0 or older have no
+the order of the inputs; entries written by v0.11.0 or older have no
 date and lose to any that do. On a tie the last input's entry stays. Each input's `cache.journal` is folded in, so
 the verdicts of a run that was killed before it saved come along. With
 [`FERMUT_CACHE_KEY`](../environment-variables.md) set, an entry that fails

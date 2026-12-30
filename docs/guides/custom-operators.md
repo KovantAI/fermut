@@ -1,7 +1,7 @@
 # Custom operators
 
 Add mutations that fermut doesn't have: write a Python function, name it in the
-config. No Rust and no rebuild. Needs a fermut release newer than 0.11.0.
+config. No Rust and no rebuild. Needs v0.12.0 or later.
 
 Use one for mistakes that are specific to your code: a dropped timeout, a
 skipped permission check, a query without its tenant filter.

@@ -8,6 +8,8 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-30
+
 ### Added
 - Custom operators: a Python function that yields replacements for `ast` nodes,
   listed in the config as `[custom_ops]` `name = "module:function"`, adds its
@@ -1209,7 +1211,8 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
 
 Baseline release. Earlier history is recorded in the git log and release notes.
 
-[Unreleased]: https://github.com/KovantAI/fermut/compare/v0.11.0...HEAD
+[Unreleased]: https://github.com/KovantAI/fermut/compare/v0.12.0...HEAD
+[0.12.0]: https://github.com/KovantAI/fermut/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/KovantAI/fermut/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/KovantAI/fermut/compare/v0.9.3...v0.10.0
 [0.9.3]: https://github.com/KovantAI/fermut/compare/v0.9.2...v0.9.3

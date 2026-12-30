@@ -43,7 +43,7 @@ the files fermut ships and keeps any files you added to the skill directory.
 ```console
 $ fermut install-skills
   fermut-mutation-testing: installed
-fermut 0.11.0 skills in /path/to/project/.claude/skills. Claude Code picks up project and user skills live; if they don't show up, start a new session.
+fermut 0.12.0 skills in /path/to/project/.claude/skills. Claude Code picks up project and user skills live; if they don't show up, start a new session.
 ```
 
 ### Option 2: the Claude Code plugin
@@ -120,7 +120,7 @@ How it behaves:
   and the cache means the next stop picks up where this one left off.
 - It uses the config fermut finds on its own. To use another file, set
   `FERMUT_STOP_HOOK_CONFIG` to its path, relative to the project root
-  (`"ci/pr.toml"`). Needs a fermut release newer than 0.11.0.
+  (`"ci/pr.toml"`). Needs v0.12.0 or later.
 - It runs with `--no-history`, so it doesn't add entries to your trend log.
 - If the run fails (red baseline, broken config), Claude isn't blocked; you
   see a one-line message instead.

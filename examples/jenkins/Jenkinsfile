@@ -18,7 +18,7 @@ pipeline {
       steps {
         // A project venv: the agent isn't root, and fermut picks up ./.venv.
         // Add your project's test dependencies here.
-        sh 'python -m venv .venv && .venv/bin/pip install fermut==0.11.0 pytest pytest-cov -e .'
+        sh 'python -m venv .venv && .venv/bin/pip install fermut==0.12.0 pytest pytest-cov -e .'
       }
     }
     stage('Coverage') {

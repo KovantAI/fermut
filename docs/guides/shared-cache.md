@@ -54,7 +54,7 @@ Two things make step 1 work after a failure:
 
 ## Nightly gradual run
 
-`--gradual` and `fermut cache report` need a fermut release newer than 0.11.0.
+`--gradual` and `fermut cache report` need v0.12.0 or later.
 
 When a full sweep doesn't fit in one night,
 [`--gradual`](../reference/cli/run.md#gradual-runs-gradual) spreads it over

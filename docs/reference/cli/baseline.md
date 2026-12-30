@@ -31,7 +31,9 @@ that DB, and `--no-coverage` turns the filter off.
 2. **[`coverage`](coverage.md)** builds or refreshes `.coverage` and reads
    line coverage from it.
 3. A sampled mutation pass (fixed seed, so two baselines on the same tree
-   agree) over covered code.
+   agree) over covered code. When the default sample scores fewer than 30
+   mutants, too few for a grade, `baseline` tests every covered mutant
+   instead. An explicit `--sample` is kept.
 4. One entry appended to the history log, flagged `baseline: true`, so
    [`trend`](trend.md) and [`dashboard`](dashboard.md) can mark it as run zero.
 
@@ -67,7 +69,7 @@ fermut baseline
 | `score_interval`     | `{low, high}`: 95% confidence interval for the score `--full` would give. Omitted when the pass left no mutant out. See [Reading a sampled score](../../guides/filters.md#reading-a-sampled-score). |
 | `quality_gap`        | `100 - mutation_score`: covered behavior no test would notice changing.                           |
 | `untested_risk`      | `100 - line_coverage`: lines no test executes at all. Omitted without a line-coverage reading.    |
-| `grade`              | `strong` (≥ 80), `ok` (≥ 60), `weak` (≥ 40), `smoke` (< 40), or `na` when nothing was scored.     |
+| `grade`              | `strong` (≥ 80), `ok` (≥ 60), `weak` (≥ 40), `smoke` (< 40), or `na` when nothing was scored or an explicit `--sample` scored fewer than 30 mutants. |
 | `killed`, `survived` | Mutant counts from the pass.                                                                      |
 | `sampled`, `sample_fraction` | Whether the score is a sampled estimate, and the fraction tested.                         |
 | `worst_files`        | `[{file, survivors}]`, worst first: where to spend test-writing effort.                           |

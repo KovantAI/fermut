@@ -10,10 +10,10 @@
 //! - `prompt` — pure functions building system + user messages from a
 //!   `Mutant` and project context. No I/O.
 //! - `cache` — persistent JSON cache keyed by (mutant.id, file sha256,
-//!   prompt sha256). Same shape as the result cache.
+//!   model, prompt). Same shape as the result cache.
 //!
 //! Auth: `ANTHROPIC_API_KEY` env var (or `FERMUT_ANTHROPIC_API_KEY` as an
-//! alias for env scoping). Default model: `claude-sonnet-4-6`.
+//! alias for env scoping). Default model: `claude-sonnet-5-6`.
 
 pub mod cache;
 pub mod client;
@@ -120,7 +120,7 @@ pub enum TriageMode {
 }
 
 /// Default Anthropic model used when neither config nor `--model` overrides.
-pub const DEFAULT_MODEL: &str = "claude-sonnet-4-6";
+pub const DEFAULT_MODEL: &str = "claude-sonnet-5-6";
 
 /// Loop-invariant LLM call configuration shared by `fermut explain --llm` and
 /// `fermut suggest`: which model, whether to bypass the cache, and where the
@@ -134,8 +134,9 @@ pub struct LlmCallOpts {
     pub cache_path: std::path::PathBuf,
 }
 
-/// Default max tokens for completions. Tests are small; this is plenty.
-pub const DEFAULT_MAX_TOKENS: u32 = 2048;
+/// Default max tokens for completions. Tests are small, but the default model
+/// always thinks and its thinking counts against this cap.
+pub const DEFAULT_MAX_TOKENS: u32 = 16_000;
 
 #[cfg(test)]
 mod tests {

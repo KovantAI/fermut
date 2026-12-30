@@ -585,7 +585,7 @@ fn call_llm_serves_a_cache_hit_without_a_client() {
     // At most 2 sample tests, one per file.
     assert_eq!(ctx.sample_tests.len(), 2);
     let req = build_explain_prompt(&m, &ctx, "model-x");
-    let key = cache_key(&m.id, &file_sha256(&m.file).unwrap(), &req.user);
+    let key = cache_key(&m.id, &file_sha256(&m.file).unwrap(), &req.model, &req.user);
     let cache_path = tmp.path().join("llm-cache.json");
     let mut cache = LlmCache::default();
     cache.insert(key, "why\n```python\ndef test_k(): ...\n```\n".into());

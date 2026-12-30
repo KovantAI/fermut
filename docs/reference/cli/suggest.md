@@ -24,7 +24,7 @@ fermut suggest [REPORT] [SELECTOR] [--all-survivors] [--format human|json] \
 | `--tests <dir>`         | Tests directory mined for style samples + `--apply` discovery. Omitted → `tests/` when that directory exists, else none (no samples; `--apply` then needs `--out`). |
 | `--context N`           | Source lines per side of the mutant line included in the prompt. Default `8`.                                         |
 | `--sample-count K`      | How many existing test files to include in the prompt for style reference. Default `2`.                               |
-| `--model M`             | Anthropic model id. Default `claude-sonnet-4-6` (applied by the handler when omitted on the CLI; clap itself has no default). |
+| `--model M`             | Anthropic model id. Default `claude-sonnet-5-6` (applied by the handler when omitted on the CLI; clap itself has no default). |
 | `--no-cache`            | Disable the LLM response cache at `.fermut/llm-cache.json`.                                                            |
 | `--cache-path PATH`     | Override the LLM cache file location.                                                                                  |
 | `--triage off\|skip\|audit` | Ask an LLM equivalence judge about each survivor first (one extra, cached call). `skip`: no test for one judged equivalent; the judge's explanation of a difference steers the rest. `audit`: judge and report, but generate for all. Same modes as [`autofix --triage`](autofix.md#triage). Default `off`. |
@@ -33,7 +33,7 @@ fermut suggest [REPORT] [SELECTOR] [--all-survivors] [--format human|json] \
 
 ```json
 {
-  "model": "claude-sonnet-4-6",
+  "model": "claude-sonnet-5-6",
   "entries": [
     {
       "mutant":         { "id": "...", "file": "...", "line": 14, "operator": "boundary-shift", "original": "<=", "replacement": "<" },
@@ -88,7 +88,7 @@ entries still run. The command still exits `0`.
 
 ## Caching
 
-Responses are keyed by `(mutant.id, sha256(file), prompt)` and stored
+Responses are keyed by `(mutant.id, sha256(file), model, prompt)` and stored
 in `.fermut/llm-cache.json`. Re-running `suggest` on the same survivor
 with the same source returns the cached test without hitting the API.
 Modify any of those inputs and the cache misses naturally — same

@@ -156,13 +156,15 @@ pub fn extract_first_code_block(s: &str) -> Option<String> {
     }
 }
 
-/// Cache key derived from prompt + mutant + file hash. Hex-encoded sha256.
-pub fn cache_key(mutant_id: &str, file_sha: &str, prompt: &str) -> String {
+/// Cache key derived from model + prompt + mutant + file hash. Hex-encoded sha256.
+pub fn cache_key(mutant_id: &str, file_sha: &str, model: &str, prompt: &str) -> String {
     use sha2::{Digest, Sha256};
     let mut h = Sha256::new();
     h.update(mutant_id.as_bytes());
     h.update(b"|");
     h.update(file_sha.as_bytes());
+    h.update(b"|");
+    h.update(model.as_bytes());
     h.update(b"|");
     h.update(prompt.as_bytes());
     let out = h.finalize();
@@ -301,14 +303,15 @@ mod tests {
 
     #[test]
     fn cache_key_changes_with_any_input() {
-        let a = cache_key("m1", "sha-a", "prompt-a");
-        let b = cache_key("m1", "sha-a", "prompt-b");
-        let c = cache_key("m1", "sha-b", "prompt-a");
-        let d = cache_key("m2", "sha-a", "prompt-a");
+        let a = cache_key("m1", "sha-a", "model-a", "prompt-a");
+        let b = cache_key("m1", "sha-a", "model-a", "prompt-b");
+        let c = cache_key("m1", "sha-b", "model-a", "prompt-a");
+        let d = cache_key("m2", "sha-a", "model-a", "prompt-a");
         for pair in [(&a, &b), (&a, &c), (&a, &d), (&b, &c), (&b, &d), (&c, &d)] {
             assert_ne!(pair.0, pair.1);
         }
+        assert_ne!(a, cache_key("m1", "sha-a", "model-b", "prompt-a"));
         // Stable across calls with same inputs.
-        assert_eq!(a, cache_key("m1", "sha-a", "prompt-a"));
+        assert_eq!(a, cache_key("m1", "sha-a", "model-a", "prompt-a"));
     }
 }

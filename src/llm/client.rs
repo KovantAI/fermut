@@ -19,7 +19,8 @@ const API_VERSION: &str = "2023-06-01";
 /// this a hung TLS handshake or a stuck stream blocks the worker thread
 /// forever, freezing `fermut suggest --parallel N` for every other mutant
 /// behind it.
-const HTTP_TIMEOUT: Duration = Duration::from_secs(120);
+/// Long enough for a non-streamed answer that uses all of `DEFAULT_MAX_TOKENS`.
+const HTTP_TIMEOUT: Duration = Duration::from_secs(300);
 const HTTP_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Explicit cap on the response body we buffer. ureq 3 defaults to 10MB and
@@ -165,6 +166,8 @@ struct WireMessage<'a> {
 #[derive(Deserialize)]
 struct WireResponse {
     content: Vec<WireBlock>,
+    #[serde(default)]
+    stop_reason: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -274,9 +277,23 @@ fn read_capped_string(body: &mut ureq::Body, limit: u64) -> Result<String, ureq:
 /// Flatten the wire response into assistant text: concatenate every `text`
 /// block in order, ignore non-text blocks (e.g. `tool_use`), and treat an
 /// all-whitespace result as an error so a caller never acts on a blank
-/// suggestion. Pure so the folding + empty guard are unit-tested without a
+/// suggestion. A refused or cut-off answer is an error too: callers cache what
+/// this returns, and half a test is worthless. Pure so the folding + empty guard are unit-tested without a
 /// network round-trip.
 fn extract_text(parsed: WireResponse) -> Result<String> {
+    match parsed.stop_reason.as_deref() {
+        Some("refusal") => {
+            return Err(anyhow!(
+                "the model declined this request (stop_reason: refusal); try another --model"
+            ))
+        }
+        Some("max_tokens") => {
+            return Err(anyhow!(
+                "the model's answer was cut off at the token limit (stop_reason: max_tokens)"
+            ))
+        }
+        _ => {}
+    }
     let text = parsed
         .content
         .into_iter()
@@ -482,6 +499,7 @@ mod tests {
                 block("tool_use", "IGNORE_ME"),
                 block("text", "world"),
             ],
+            stop_reason: Some("end_turn".into()),
         };
         assert_eq!(extract_text(resp).unwrap(), "hello world");
     }
@@ -490,6 +508,7 @@ mod tests {
     fn extract_text_errors_when_only_non_text_blocks() {
         let resp = WireResponse {
             content: vec![block("tool_use", "{}"), block("thinking", "...")],
+            stop_reason: None,
         };
         assert!(extract_text(resp).is_err());
     }
@@ -498,8 +517,21 @@ mod tests {
     fn extract_text_errors_on_whitespace_only() {
         let resp = WireResponse {
             content: vec![block("text", "   \n\t")],
+            stop_reason: None,
         };
         assert!(extract_text(resp).is_err());
+    }
+
+    #[test]
+    fn extract_text_rejects_refused_and_cut_off_answers() {
+        for reason in ["refusal", "max_tokens"] {
+            let resp = WireResponse {
+                content: vec![block("text", "def test_x():")],
+                stop_reason: Some(reason.into()),
+            };
+            let err = extract_text(resp).unwrap_err().to_string();
+            assert!(err.contains(reason), "{err}");
+        }
     }
 
     // --- Fix 1: the timeout policy gives the response its own budget, with no

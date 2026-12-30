@@ -642,7 +642,7 @@ pub(crate) struct AutofixArgs {
     #[arg(long)]
     pub(crate) out: Option<std::path::PathBuf>,
 
-    /// Anthropic model id. Defaults to `claude-sonnet-4-6`.
+    /// Anthropic model id. Defaults to `claude-sonnet-5-6`.
     #[arg(long)]
     pub(crate) model: Option<String>,
 

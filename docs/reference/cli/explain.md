@@ -18,7 +18,7 @@ fermut explain <report.json | SELECTOR> [SELECTOR] [--format human|json] [--cont
 | `--tests <dir>`           | Tests directory to grep for the enclosing symbol. `--tests` with no value, or no flag at all, uses `tests/` when it exists. |
 | `--coverage <file>`       | Coverage data with per-test contexts — either coverage.py's native `.coverage` SQLite DB or a `coverage.json` export (the format is sniffed). When present, shows whether any test executed the mutant line. Without the flag, `.coverage` at the project root is auto-discovered; a bare `--coverage` means `coverage.json`. |
 | `--llm`                   | Append an LLM-generated prose explanation + killing test below the heuristic block. Requires `ANTHROPIC_API_KEY`. |
-| `--model M`               | Anthropic model id. Default `claude-sonnet-4-6` (applied by the handler when omitted on the CLI; clap itself has no default). |
+| `--model M`               | Anthropic model id. Default `claude-sonnet-5-6` (applied by the handler when omitted on the CLI; clap itself has no default). |
 | `--no-cache`              | Skip the `.fermut/llm-cache.json` lookup and write.                                                              |
 | `--cache-path PATH`       | Override the LLM cache location.                                                                                 |
 
@@ -34,7 +34,7 @@ fermut explain <report.json | SELECTOR> [SELECTOR] [--format human|json] [--cont
   "coverage":       { "covered": true, "tests": ["tests/test_calc.py::test_existing"], "note": "..." },
   "test_matches":   { "symbol": "in_range", "matches": [{ "file": "tests/test_calc.py", "line": 5 }] },
   "skeleton":       { "name": "test_in_range_boundary", "code": "def test_in_range_boundary():\n    ...\n" },
-  "llm":            { "model": "claude-sonnet-4-6", "cached": false, "response": "...", "extracted_code": "def test_x():\n    ..." }
+  "llm":            { "model": "claude-sonnet-5-6", "cached": false, "response": "...", "extracted_code": "def test_x():\n    ..." }
 }
 ```
 

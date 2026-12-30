@@ -76,7 +76,7 @@ different drivers:
 
 So `autofix` and `suggest` are deliberately **not** MCP tools. Exposing them
 would make the agent pay for a *second, weaker* model call — fermut's
-`claude-sonnet-4-6` with a narrow prompt — when the agent's own model has
+`claude-sonnet-5-6` with a narrow prompt — when the agent's own model has
 the whole repository loaded and writes a better test for free. The agent
 already reproduces autofix's two halves: generation (its own model) and
 verification (`fermut_run` re-runs the mutant and the suite). Same outcome —

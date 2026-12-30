@@ -14,7 +14,7 @@ for GitLab CI and Jenkins.
 
 `fermut run` exits `1` when the gate fails (a survivor, or a score under
 `--fail-under`) and `3` when the run itself errors out (bad config, red
-baseline, git failure); see [exit codes](../reference/cli/run.md).
+baseline, git failure); see [exit codes](../reference/cli/run.md#exit-codes).
 `trend --fail-on-regression` follows the same split. `merge` has no score
 gate: every merge failure, including a tripped `--max-errored`, exits `3`
 ([merge](../reference/cli/merge.md)). A shared CI template

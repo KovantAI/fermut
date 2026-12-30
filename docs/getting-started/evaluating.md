@@ -137,10 +137,12 @@ A survivor is either a missing test or an **equivalent mutant**: a change
 no test can detect because the behavior didn't change. Equivalent mutants
 are the noise in mutation testing.
 
-- **fermut's own rate is not measured yet.** Published studies put
-  equivalent mutants at about 1.5–7.5% of all mutants (1.6% for PyTation and
-  5.7% for Cosmic Ray on Python, 5.7–7.4% for Java and C). As a share of
-  *survivors* it's higher, since most mutants get killed.
+- **fermut's own rate is not measured yet.** On Python, published rates are
+  1.6% of all mutants for PyTation and 5.7% for Cosmic Ray. For Java and C,
+  comparing compiled code alone finds 5.7% and 7.4%, and misses about half or
+  more of the equivalent ones. As a share of *survivors* it's higher, since
+  most mutants get killed: about 45% in one study of seven Java programs.
+  Sources: [Papers](../reference/papers.md#equivalent-mutants).
 - **fermut removes some automatically.** Mutants whose bytecode matches
   the original are marked `equivalent` and left out of the score; the
   default `minimal` operator profile and the `ty` filter (which drops

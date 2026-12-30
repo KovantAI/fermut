@@ -41,7 +41,8 @@ the three mutants are killed by almost any test. A suite that never tries
 `a > b` still kills all three and scores 100%. `minimal` keeps one mutant per
 kind of input, so that gap shows up as a surviving `!=`.
 
-The minimal sets (Kaminski, Ammann & Offutt, 2011):
+The minimal sets, from
+[Kaminski et al. (2011) for comparisons and Just et al. (2012) for `and` / `or`](../papers.md#minimal-operator-sets):
 
 | original  | `minimal` mutants      |
 |-----------|------------------------|
@@ -51,6 +52,10 @@ The minimal sets (Kaminski, Ammann & Offutt, 2011):
 | `a >= b`  | `>`, `==`, `True`      |
 | `a and b` | `a`, `b`, `False`      |
 | `a or b`  | `a`, `b`, `True`       |
+
+For `and` / `or`, Just et al. list a fourth mutant that fermut doesn't make:
+`a == b` for `and`, `a != b` for `or`. So no mutant checks that a suite tries
+`a and b` with both false, or `a or b` with both true.
 
 Expect the score to drop where a suite skips one of the kinds of input. That
 drop is real: the old score counted mutants that any test kills.

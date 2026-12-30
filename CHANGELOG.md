@@ -11,8 +11,12 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
 ### Added
 - An [Upgrading](docs/guides/upgrading.md) guide: per minor release, what to
   change and which scores or caches move.
+- A [Papers](docs/reference/papers.md) page with links for the research the docs
+  cite, and a `CITATION.cff` for citing fermut.
 
 ### Fixed
+- The docs gave 5.7–7.4% as the equivalent-mutant rate for Java and C. That is
+  only what comparing compiled code finds; the real rate is higher.
 - The Markdown report and PR comment counted timeouts as survivors in the label
   of the mutant list ("5 survivor(s)" for 1 survivor and 4 timeouts). They are
   now counted apart, and every timed-out mutant in the list says so.

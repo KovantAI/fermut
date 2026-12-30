@@ -23,6 +23,8 @@ every key, every operator.
 - **[Parity](parity.md)** — detection parity vs mutmut: catalogue
   coverage (~99% of mutmut's mutation lines) and detection-loss on the
   mutations both tools run (5 of 3,019, 3 reproduced), across four repos. Methodology + reproduction.
+- **[Papers](papers.md)** — the research the docs cite, and how to cite
+  fermut.
 - **[Policies](policies/index.md)** — versioning, MSRV, supported
   Python, distribution channels, security.
 - **[License](license.md)** — MIT OR Apache-2.0.

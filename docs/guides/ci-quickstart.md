@@ -136,8 +136,9 @@ all on a PR without `.py`, `pyproject.toml` or `fermut.toml` changes, and
 a failing gate is always red.
 
 If you get **`errored` outcomes** in the comment instead of
-killed/survived, your tests probably have side effects on the source
-tree. See [troubleshooting / errored outcomes](../reference/troubleshooting/errored-outcomes.md).
+killed/survived, the usual cause is an order-dependent or flaky test, or
+coverage naming tests pytest no longer collects. See
+[Errored outcomes](../reference/troubleshooting/errored-outcomes.md).
 
 ## Onboarding without a gate first
 

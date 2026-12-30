@@ -112,14 +112,14 @@ string (not a hash) so caching works across runs.
 
 ## `mutant.id` { #mutant-id }
 
-Stable identifier for a single mutant. Grammar:
+Identifier for a single mutant within a run. Grammar:
 `<file>@<byte-offset>:<operator>:<original>-><replacement>`, e.g.
 `/home/me/proj/src/calculator.py@216:boundary-shift:<=-><`. Used as the cache key, the
-dedup key for sharded runs, and the JSON output's primary key. Stable
-across runs as long as the source file hasn't changed. Note `<file>` is
-the path fermut was invoked with — typically **absolute**, so ids are not
-portable across machines or checkouts; don't persist them as cross-machine
-keys (key on `file` + `line` + `operator` instead).
+dedup key for sharded runs, and the JSON output's primary key. It changes
+when an edit above the mutant moves its byte offset, and `<file>` is
+**absolute**, so ids don't match across machines or checkouts. Don't store
+them: use the project-relative `key` that `fermut show` and `fermut next`
+print (see [JSON output](../reference/json.md#mutant)).
 
 ## mutmut
 

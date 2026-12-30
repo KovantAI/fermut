@@ -174,7 +174,9 @@ moment: a `shutil.copytree` of the project fails with `shutil.Error` when a
 file vanishes between listing and copying.
 
 fermut can't vouch for such a kill by re-running the tests with no mutant
-active: they pass there, which looks like the mutant's doing. So every kill
+active: they pass there, which looks like the mutant's doing. So once
+anything has been created, changed or deleted in the shared copy, even if it
+is gone again (its directory's modification time tells), every kill
 from a fork also has to happen again, failing the same tests, when those
 tests re-run in the same order with the mutant still active. One that
 doesn't runs the normal way (reason `kill didn't reproduce`), and fermut
@@ -184,8 +186,11 @@ warns once with the test, its error and what the re-run did:
 --schemata: tests/test_export.py::test_copy failed with a mutant active; failures: shutil.Error: [...] (1), and re-run with it the same tests passed; such kills run normally. Forks share one copy of the project: a test that writes files into it, even briefly, can break tests running at the same time in other forks (use tmp_path for files tests write)
 ```
 
-The re-run is one extra fork per kill, usually a single test under `-x`; on
-pyjwt it didn't change the wall time. On a test fixture built to clash
+A suite that never writes into its tree skips the re-run. For the others it is
+one extra fork per kill, usually a single test under `-x`. fermut looks only
+at the project tree: two forks that clash over something outside it, such as a
+fixed path in `/tmp` or a port, can still make a false kill, as two workers
+can with `--no-schemata`. On a test fixture built to clash
 (one test writing and deleting files in the tree, 40 tests copying it), it
 took schemata runs from 1–3 false kills each to none in three runs, against
 `--no-schemata`. When clashes are that frequent the re-run can clash too and

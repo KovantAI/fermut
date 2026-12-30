@@ -14,6 +14,11 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
 - A [Papers](docs/reference/papers.md) page with links for the research the docs
   cite, and a `CITATION.cff` for citing fermut.
 
+### Changed
+- Schemata re-runs a kill to check that it happens again only once something
+  has been written into the project tree during the run, even briefly. A suite
+  that never writes there no longer pays for an extra fork per kill.
+
 ### Fixed
 - The docs gave 5.7–7.4% as the equivalent-mutant rate for Java and C. That is
   only what comparing compiled code finds; the real rate is higher.

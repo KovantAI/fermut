@@ -268,6 +268,7 @@ fn fake_schema(dir: &std::path::Path, script: &str) -> Schema {
     Schema {
         pristine: RwLock::new(Pristine::take(&mirror.root, &mirror.project_root)),
         drifted: AtomicBool::new(false),
+        touched: AtomicBool::new(false),
         drift_off: AtomicBool::new(false),
         restores: AtomicU32::new(0),
         empty_pauses: AtomicU32::new(0),
@@ -1183,26 +1184,31 @@ done"#
     (runner, mutant)
 }
 
-/// A kill the no-mutant run clears must happen again with the mutant
-/// still active; one that doesn't (a test broken by another fork
-/// writing into the shared tree, #349) goes to the spawn path.
+/// Once a file came and went in the shared tree, a kill the no-mutant run
+/// clears must happen again with the mutant still active; one that doesn't
+/// (a test broken by another fork's file, #349) goes to the spawn path. In a
+/// tree nothing touched, the kill stands without a re-run.
 #[test]
 fn a_kill_that_does_not_reproduce_goes_to_the_spawn_path() {
-    // (re-run reply, spawned, tests marked flaky)
-    for (again, spawned, flaky) in [
+    // (tree touched, re-run reply, spawned, tests marked flaky)
+    for (touched, again, spawned, flaky) in [
         (
+            true,
             r#"{"status":256,"failed":["t.py::a"],"ran":["t.py::a"]}"#,
             0,
             false,
         ),
-        (r#"{"status":0,"ran":["t.py::a"]}"#, 1, true),
+        (true, r#"{"status":0,"ran":["t.py::a"]}"#, 1, true),
+        (false, r#"{"status":0,"ran":["t.py::a"]}"#, 0, false),
         (
+            true,
             r#"{"status":256,"failed":["t.py::b"],"ran":["t.py::b"]}"#,
             1,
             true,
         ),
         // The re-run itself broke: no evidence the test flakes.
         (
+            true,
             r#"{"status":256,"error":"boom","ran":["t.py::a"]}"#,
             1,
             false,
@@ -1211,18 +1217,25 @@ fn a_kill_that_does_not_reproduce_goes_to_the_spawn_path() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().canonicalize().unwrap();
         let seen = dir.join("seen");
+        // The mirror's root, when the template is to touch it.
+        let root = dir.join("root");
         let script = format!(
             r#"echo '{{"ready":true}}'
 while read req; do
+  if [ -e '{root}' ]; then f="$(cat '{root}')/scratch"; touch "$f"; rm "$f"; fi
   idof "$req"; reply '{{"pid":0}}'
   case "$req" in
     *'"idx":5'*) if [ -e '{seen}' ]; then reply '{again}'; else touch '{seen}'; reply '{{"status":256,"failed":["t.py::a"],"ran":["t.py::a"]}}'; fi ;;
     *) reply '{{"status":0}}' ;;
   esac
 done"#,
-            seen = seen.display()
+            seen = seen.display(),
+            root = root.display()
         );
         let mut schema = fake_schema(&dir, &script);
+        if touched {
+            std::fs::write(&root, schema.mirror.root.to_str().unwrap()).unwrap();
+        }
         let mutant = some_mutant();
         schema.index.insert(mutant.id.clone(), 5);
         let runner = fake_runner(&dir);
@@ -1233,7 +1246,7 @@ done"#,
         assert_eq!(
             runner.spawned.load(Ordering::Relaxed),
             spawned,
-            "again={again}"
+            "touched={touched} again={again}"
         );
         if spawned == 0 {
             assert_eq!(o.unwrap().status_label(), "killed");

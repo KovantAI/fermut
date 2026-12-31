@@ -1079,8 +1079,7 @@ def test_rstest_runs_on_its_vendored_pytest(tmp_path, monkeypatch):
     vendor = tmp_path / "rstest_worker" / "_vendor"
     vendor.mkdir(parents=True)
     (tmp_path / "rstest_worker" / "__init__.py").write_text("")
-    monkeypatch.syspath_prepend(str(tmp_path))
-    monkeypatch.setattr(sys, "path", list(sys.path))
+    monkeypatch.setattr(sys, "path", [str(tmp_path), *sys.path])
     schema.use_rstest_pytest()
     schema.use_rstest_pytest()
     assert sys.path[0] == str(vendor)
@@ -1316,11 +1315,18 @@ def django_project(tmp_path):
     return tmp_path
 
 
+needs_prewarm = pytest.mark.skipif(
+    int(pytest.__version__.split(".")[0]) < 7,
+    reason="pytest 6 keeps its setup state differently: each fork builds the DB",
+)
+
+
 def migrations_run(root):
     log = root / "migrated.log"
     return log.read_text().split() if log.exists() else []
 
 
+@needs_prewarm
 def test_in_memory_django_db_is_migrated_once_before_forking(django_project):
     server = Server(django_project, django_project / "schema.json")
     assert server.recv()["ready"] is True
@@ -1342,6 +1348,7 @@ def test_file_django_db_is_left_to_each_fork(django_project, monkeypatch):
     assert len(migrations_run(django_project)) == 2, "one per fork, as before"
 
 
+@needs_prewarm
 def test_a_failing_django_db_setup_refuses_the_template(django_project):
     migration = django_project / "app/migrations/0001_initial.py"
     migration.write_text(

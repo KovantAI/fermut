@@ -5,6 +5,7 @@ import sys
 import pytest
 from pytest_fermut import plugin
 
+PYTEST_VERSION = tuple(int(p) for p in pytest.__version__.split(".")[:2])
 HAS_PYTEST_COV = importlib.util.find_spec("pytest_cov") is not None
 
 
@@ -223,6 +224,7 @@ def test_one_of_several_testpaths_is_narrowed(pytester, fake_fermut, run_pytest)
     assert fake_fermut.run_call()["selected"] is None
 
 
+@pytest.mark.skipif(PYTEST_VERSION < (7, 3), reason="testpaths takes globs from 7.3")
 def test_recursive_testpaths_glob_is_the_whole_suite(pytester, fake_fermut, run_pytest):
     # pytest expands testpaths with recursive=True; so must the plugin.
     pytester.makeini("[pytest]\ntestpaths = src/**/tests\n")

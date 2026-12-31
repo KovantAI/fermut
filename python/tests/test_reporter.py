@@ -125,6 +125,8 @@ FILTERS_BEFORE_PLUGINS = tuple(int(p) for p in pytest.__version__.split(".")[:2]
     9,
     2,
 )
+# pytest 6 lets a broken filter's exception escape: a traceback and exit 1.
+CONFIG_ERROR_EXIT = 4 if PYTEST_MAJOR >= 7 else 1
 
 
 def test_config_error_from_project_code_is_flagged(pytester, report):
@@ -136,7 +138,7 @@ def test_config_error_from_project_code_is_flagged(pytester, report):
     pytester.makeini("[pytest]\nfilterwarnings = ignore::proj.W\n")
     pytester.makepyfile(test_a="def test_x():\n    pass\n")
     ret, events = report()
-    assert ret == 4
+    assert ret == CONFIG_ERROR_EXIT
     if FILTERS_BEFORE_PLUGINS:
         assert events == []
         return
@@ -147,7 +149,7 @@ def test_config_error_from_project_code_is_flagged(pytester, report):
 def test_config_error_outside_project_is_not_flagged(pytester, report):
     pytester.makepyfile(test_a="def test_x():\n    pass\n")
     ret, events = report("-W", "ignore::NoSuchWarningClass")
-    assert ret == 4
+    assert ret == CONFIG_ERROR_EXIT
     if FILTERS_BEFORE_PLUGINS:
         assert events == []
         return
@@ -279,9 +281,10 @@ def test_collect_context_credits_child_processes_to_their_test(
 
 
 def _long_str_ids_or_skip():
-    from _pytest.python import IdMaker
+    import _pytest.python
 
-    if not hasattr(IdMaker, "_apply_long_str_strategy"):
+    id_maker = getattr(_pytest.python, "IdMaker", None)  # none before pytest 7.1
+    if not hasattr(id_maker, "_apply_long_str_strategy"):
         pytest.skip("pytest < 9.2: parametrize ids don't depend on length")
 
 

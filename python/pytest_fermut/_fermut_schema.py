@@ -1087,7 +1087,7 @@ def prewarm_django(session):
         # run's first test.
         state.stack[session] = ([session.teardown], None)
         request = first._request
-    except Exception:  # noqa: BLE001 - another pytest/Django: children build it
+    except Exception:  # noqa: BLE001 - pytest 6, another Django: children build it
         return None
     try:
         request.getfixturevalue("django_db_setup")

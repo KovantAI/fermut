@@ -259,8 +259,8 @@ modes.
 Under schemata all forks share one mirror, and they share it while tests
 run: a file one test writes and deletes again can break a test in another
 fork that reads the tree at that moment (a `copytree` of the project, a
-directory listing). fermut re-runs every kill from a fork with the mutant
-still active and runs the normal way any kill that doesn't fail the same
+directory listing). Once anything has touched the mirror, fermut re-runs every
+kill from a fork with the mutant still active and runs the normal way any kill that doesn't fail the same
 tests again, warning with the test and its error
 ([Tests running side by side](../reference/cli/run-schemata.md#side-by-side)).
 A clash that repeats still counts as a kill, so `--no-schemata` is the safe

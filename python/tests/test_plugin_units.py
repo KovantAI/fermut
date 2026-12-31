@@ -1,5 +1,6 @@
 import json
 import os
+import runpy
 import stat
 import sys
 import textwrap
@@ -354,6 +355,13 @@ def test_missing_binary_message(green_suite, fake_fermut, run_pytest, monkeypatc
     )
 
 
+def test_loads_on_pytest_without_a_stash(monkeypatch):
+    # pytest imports the entry point in every run, so on pytest 6 an API from
+    # 7.0 at import time breaks suites that never pass --fermut.
+    monkeypatch.delattr(pytest, "StashKey", raising=False)
+    assert "pytest_configure" in runpy.run_path(plugin.__file__)
+
+
 def test_red_suite_note_is_yellow(pytester, fake_fermut, run_pytest):
     pytester.makepyfile(test_bad="def test_bad():\n    assert False\n")
     result = run_pytest(pytester, "--fermut", "--color=yes")
@@ -372,7 +380,7 @@ def test_session_markup_and_report_state(
         import pytest_fermut.plugin as plugin
 
         def pytest_unconfigure(config):
-            state = config.stash.get(plugin._STATE, None)
+            state = getattr(config, plugin._STATE, None)
             print("REPORT-KILLED", state.report["summary"]["killed"])
         """
     )

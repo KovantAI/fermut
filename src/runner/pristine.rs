@@ -44,6 +44,7 @@ static CLEAN_RUN: LazyLock<Mutex<HashMap<PathBuf, Arc<HashSet<PathBuf>>>>> =
 /// taken, for every later snapshot of `project_root`.
 pub(crate) fn record_clean_run(project_root: &Path, before: &Pristine) {
     let added = scan(&before.root)
+        .entries
         .into_keys()
         .filter(|p| !before.entries.contains_key(p))
         .collect();
@@ -60,6 +61,8 @@ fn clean_run(project_root: &Path) -> Arc<HashSet<PathBuf>> {
 pub(crate) struct Pristine {
     root: PathBuf,
     entries: HashMap<PathBuf, Stamp>,
+    /// See [`Scan::dirs`]; as built, never refreshed by [`Self::restore`].
+    dirs: HashMap<PathBuf, Option<SystemTime>>,
     /// Paths a passing run of this project adds (see [`record_clean_run`]):
     /// not drift while the build didn't have them.
     clean: Arc<HashSet<PathBuf>>,
@@ -69,9 +72,11 @@ impl Pristine {
     /// Snapshot the tree under `root`, a mirror of `project_root`. Taken once
     /// the mirror is complete (precompiled, schematized).
     pub(crate) fn take(root: &Path, project_root: &Path) -> Self {
+        let Scan { entries, dirs } = scan(root);
         Self {
             root: root.to_path_buf(),
-            entries: scan(root),
+            entries,
+            dirs,
             clean: clean_run(project_root),
         }
     }
@@ -80,7 +85,15 @@ impl Pristine {
     /// or mtime since the snapshot, sorted (a parent before its children).
     /// Paths a passing run adds don't count.
     pub(crate) fn drift(&self) -> Vec<PathBuf> {
-        let now = scan(&self.root);
+        self.drift_and_touched().0
+    }
+
+    /// [`Self::drift`], and whether anything was ever created, deleted or
+    /// renamed in the tree since the snapshot, even if it is gone again: that
+    /// moves its directory's mtime. Unlike drift, this counts paths a passing
+    /// run adds.
+    pub(crate) fn drift_and_touched(&self) -> (Vec<PathBuf>, bool) {
+        let Scan { entries: now, dirs } = scan(&self.root);
         let mut out: Vec<PathBuf> = now
             .iter()
             .filter(|(p, s)| self.entries.get(*p) != Some(s))
@@ -94,7 +107,8 @@ impl Pristine {
             )
             .collect();
         out.sort();
-        out
+        let touched = !out.is_empty() || dirs != self.dirs;
+        (out, touched)
     }
 
     /// Put every drifted path back the way the build left it, copying files
@@ -156,11 +170,23 @@ fn stamp(p: &Path) -> Stamp {
     }
 }
 
+struct Scan {
+    entries: HashMap<PathBuf, Stamp>,
+    /// The mtime of every directory, the root (`""`) and the pruned ones
+    /// (not looked into) included.
+    dirs: HashMap<PathBuf, Option<SystemTime>>,
+}
+
+fn mtime(p: &Path) -> Option<SystemTime> {
+    std::fs::symlink_metadata(p).and_then(|m| m.modified()).ok()
+}
+
 /// Every path under `root` but bytecode caches and the tool dirs runs create
 /// (`.pytest_cache`, `.hypothesis`; see `is_pruned_dir_name`), which the build
 /// leaves out and no test reads back.
-fn scan(root: &Path) -> HashMap<PathBuf, Stamp> {
+fn scan(root: &Path) -> Scan {
     let mut out = HashMap::new();
+    let mut dirs = HashMap::from([(PathBuf::new(), mtime(root))]);
     let mut stack = vec![root.to_path_buf()];
     while let Some(dir) = stack.pop() {
         let Ok(entries) = std::fs::read_dir(&dir) else {
@@ -168,8 +194,10 @@ fn scan(root: &Path) -> HashMap<PathBuf, Stamp> {
         };
         for entry in entries.flatten() {
             let path = entry.path();
+            let rel = path.strip_prefix(root).unwrap().to_path_buf();
             let s = stamp(&path);
             if s == Stamp::Dir {
+                dirs.insert(rel.clone(), mtime(&path));
                 if entry
                     .file_name()
                     .to_str()
@@ -177,12 +205,12 @@ fn scan(root: &Path) -> HashMap<PathBuf, Stamp> {
                 {
                     continue;
                 }
-                stack.push(path.clone());
+                stack.push(path);
             }
-            out.insert(path.strip_prefix(root).unwrap().to_path_buf(), s);
+            out.insert(rel, s);
         }
     }
-    out
+    Scan { entries: out, dirs }
 }
 
 #[cfg(test)]
@@ -319,6 +347,30 @@ mod tests {
         let q = Pristine::take(other.path(), &other.path().join("unrecorded"));
         app_start(other.path());
         assert!(q.drift().contains(&rel("instance")), "{:?}", q.drift());
+    }
+
+    /// #349: a file written and deleted again isn't drift, but a test in
+    /// another fork may have seen it.
+    #[test]
+    fn a_file_gone_again_still_touched_the_tree() {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(tmp.path().join("pkg/__pycache__")).unwrap();
+        // An old mtime: the file system's clock may tick slower than the test.
+        let old = SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000);
+        let age = || {
+            for d in ["pkg/__pycache__", "pkg", ""] {
+                let dir = std::fs::File::open(tmp.path().join(d)).unwrap();
+                dir.set_modified(old).unwrap();
+            }
+        };
+        for at in ["scratch.json", "pkg/scratch.json", "pkg/__pycache__/m.pyc"] {
+            age();
+            let p = Pristine::take(tmp.path(), tmp.path());
+            assert_eq!(p.drift_and_touched(), (vec![], false));
+            std::fs::write(tmp.path().join(at), "x").unwrap();
+            std::fs::remove_file(tmp.path().join(at)).unwrap();
+            assert_eq!(p.drift_and_touched(), (vec![], true), "{at}");
+        }
     }
 
     #[test]

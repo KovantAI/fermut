@@ -280,6 +280,10 @@ struct Schema {
     pristine: RwLock<Pristine>,
     /// Drift seen and not yet put back.
     drifted: AtomicBool,
+    /// Something in the mirror was created, changed or deleted since the
+    /// build, even if it is gone again. Never cleared: from then on every
+    /// kill is re-run (see [`SchemaRunner::reproduces`]).
+    touched: AtomicBool,
     /// Drift that can't be put back: no more serving.
     drift_off: AtomicBool,
     restores: AtomicU32,
@@ -437,6 +441,7 @@ impl<R: SchemaInner> SchemaRunner<R> {
         Ok(Schema {
             pristine: RwLock::new(Pristine::take(&mirror.root, &mirror.project_root)),
             drifted: AtomicBool::new(false),
+            touched: AtomicBool::new(false),
             drift_off: AtomicBool::new(false),
             restores: AtomicU32::new(0),
             empty_pauses: AtomicU32::new(0),
@@ -565,7 +570,10 @@ impl<R: SchemaInner> SchemaRunner<R> {
                 served.unconfirmed =
                     drifted(schema) || !self.confirm(schema, template, &served.ran);
                 // Kills only: re-running a hang costs another full timeout.
-                if !served.unconfirmed && served.status.is_some() {
+                if !served.unconfirmed
+                    && served.status.is_some()
+                    && schema.touched.load(Ordering::Acquire)
+                {
                     served.unreproduced = !self.reproduces(template, idx, &served);
                 }
             }
@@ -608,7 +616,9 @@ impl<R: SchemaInner> SchemaRunner<R> {
     /// that briefly writes a file into it can break a `copytree` in
     /// another), and the no-mutant confirmation can't tell that apart from
     /// the mutant's doing. Under `-x` the killing test is usually the
-    /// first, so this costs one short fork per kill.
+    /// first, so this costs one short fork per kill; only asked once
+    /// something has touched the tree ([`Schema::touched`]), as a suite that
+    /// never writes there can't clash this way.
     fn reproduces(&self, template: &Template, idx: u64, served: &Served) -> bool {
         let again = template.request(idx, Some(&served.ran), false, self.inner.timeout());
         // The same tests must fail: a mutant's kill is deterministic, while
@@ -897,7 +907,11 @@ fn drifted(schema: &Schema) -> bool {
         .pristine
         .read()
         .unwrap_or_else(PoisonError::into_inner);
-    if pristine.drift().is_empty() {
+    let (drift, touched) = pristine.drift_and_touched();
+    if touched {
+        schema.touched.store(true, Ordering::Release);
+    }
+    if drift.is_empty() {
         return false;
     }
     schema.drifted.store(true, Ordering::Release);

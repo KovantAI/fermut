@@ -20,6 +20,8 @@ See [VERSIONING.md](VERSIONING.md) for the crate's stability and MSRV policy.
   that never writes there no longer pays for an extra fork per kill.
 
 ### Fixed
+- Installing fermut next to pytest 6 broke every pytest run in that environment
+  (`module 'pytest' has no attribute 'StashKey'`), with or without `--fermut`.
 - The docs gave 5.7–7.4% as the equivalent-mutant rate for Java and C. That is
   only what comparing compiled code finds; the real rate is higher.
 - The Markdown report and PR comment counted timeouts as survivors in the label

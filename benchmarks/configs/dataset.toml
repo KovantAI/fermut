@@ -220,6 +220,8 @@ test_cmd = "pytest tests"
 loop_edit_file = "elasticsearch_dsl/search.py"
 
 [dypybench-pdoc]
+# `python -m pytest`, as fermut runs it: test_smoke has one test per importable
+# module, and bare `pytest` adds the venv's bin/ to sys.path (activate_this).
 url = "https://github.com/mitmproxy/pdoc.git"
 ref = "0550275026e2cf998545cdf472555a85e5909466"
 python = "3.11"
@@ -227,7 +229,7 @@ exclude_newer = "2023-01-19"
 src_path = "pdoc"
 test_path = "test"
 install_cmd = "uv pip install -e . -r requirements-dev.txt 'setuptools<81' pytest pytest-cov"
-test_cmd = "pytest test '--deselect=test/test_snapshot.py::test_snapshots[html-demopackage_dir]'"
+test_cmd = "python -m pytest test '--deselect=test/test_snapshot.py::test_snapshots[html-demopackage_dir]'"
 pytest_extra_args = [
   "--deselect=test/test_snapshot.py::test_snapshots[html-demopackage_dir]",
 ]

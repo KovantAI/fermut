@@ -40,7 +40,9 @@ BASELINE_SECS_ENV = "FERMUT_BASELINE_SECS"
 # `fermut run` exit code for a run that broke (1 is a failed gate).
 FERMUT_RUNTIME_ERROR = 3
 
-_STATE = pytest.StashKey["_FermutState"]()
+# Attribute on `config`, not `config.stash`: this module loads in every pytest
+# run of the environment, and pytest before 7.0 has no stash.
+_STATE = "_fermut_state"
 
 
 def pytest_addoption(parser):
@@ -139,8 +141,9 @@ def pytest_configure(config):
             "--fermut: the fermut binary was not found. Install fermut in this "
             "environment (e.g. `uv add --dev fermut`) or set FERMUT_BIN."
         )
-    config.stash[_STATE] = _FermutState(binary)
-    config.pluginmanager.register(_TestTime(config.stash[_STATE]))
+    state = _FermutState(binary)
+    setattr(config, _STATE, state)
+    config.pluginmanager.register(_TestTime(state))
 
 
 # Options that select a subset of the collected tests. Any of them set means
@@ -200,7 +203,7 @@ class _TestTime:
 
 
 def pytest_collection_finish(session):
-    state = session.config.stash.get(_STATE, None)
+    state = getattr(session.config, _STATE, None)
     if state is None or not _narrowed(session.config):
         return
     root = _rootdir(session.config)
@@ -211,7 +214,7 @@ def pytest_collection_finish(session):
 def pytest_xdist_node_collection_finished(node, ids):
     # Under xdist the controller collects nothing; each worker reports the
     # ids it collected (after -k/-m). They are all the same list.
-    state = node.config.stash.get(_STATE, None)
+    state = getattr(node.config, _STATE, None)
     if state is None or state.selected or not _narrowed(node.config):
         return
     root = _rootdir(node.config)
@@ -361,7 +364,7 @@ def _summarize(state, report, root, show):
 
 @pytest.hookimpl(trylast=True)
 def pytest_sessionfinish(session, exitstatus):
-    state = session.config.stash.get(_STATE, None)
+    state = getattr(session.config, _STATE, None)
     if state is None:
         return
     config = session.config
@@ -426,7 +429,7 @@ def pytest_sessionfinish(session, exitstatus):
 
 
 def pytest_terminal_summary(terminalreporter, exitstatus, config):
-    state = config.stash.get(_STATE, None)
+    state = getattr(config, _STATE, None)
     if state is None or not state.lines:
         return
     terminalreporter.write_sep("=", "fermut")

@@ -126,6 +126,35 @@ def _stable_long_str_ids():
 _stable_long_str_ids()
 
 
+def _select_ids_with_colons():
+    """Let pytest 6 select a test whose parametrize id holds ``::``.
+
+    It splits the argument on every ``::``, the id's included (requests:
+    ``test_errors[http://fe80::5054...]``), finds nothing and exits 4.
+    pytest 7 leaves the bracketed part whole; do the same here.
+    """
+    if int(pytest.__version__.split(".")[0]) >= 7:
+        return
+    import _pytest.main
+
+    original = getattr(_pytest.main, "resolve_collection_argument", None)
+    if original is None:  # pytest < 6.1
+        return
+
+    def resolve(invocation_path, arg, **kwargs):
+        path, sep, names = str(arg).partition("::")
+        names, bracket, param = names.partition("[")
+        fspath, parts = original(invocation_path, path + sep + names, **kwargs)
+        if bracket:
+            parts[-1] += bracket + param
+        return fspath, parts
+
+    _pytest.main.resolve_collection_argument = resolve
+
+
+_select_ids_with_colons()
+
+
 def _emit(event):
     global _fh
     if not _path:

@@ -815,6 +815,11 @@ impl PytestRunner {
             |mirror| {
                 let mut cmd = self.framework_command();
                 cmd.arg("--tb=short").arg("-q").arg("-x");
+                // Reports nothing here (no result file), but ids resolve as in
+                // the mutant's run.
+                if self.plugin {
+                    cmd.arg("-p").arg(REPORTER_MODULE);
+                }
                 if let Some(seed) = self.hypothesis_seed {
                     cmd.arg(format!("--hypothesis-seed={seed}"));
                 }
@@ -823,6 +828,9 @@ impl PytestRunner {
                 let ids: Vec<String> = ids.iter().map(|id| mirror.id_into_mirror(id)).collect();
                 let _args_file = pass_args(&mut cmd, &ids, argv_room())?;
                 configure_mirror_cmd(&mut cmd, mirror, self.private_home)?;
+                if self.plugin {
+                    cmd.env("PYTHONPATH", plugin_pythonpath(mirror)?);
+                }
                 let log = tempfile::NamedTempFile::new().context("creating kill check log")?;
                 cmd.stdout(log.as_file().try_clone()?)
                     .stderr(log.as_file().try_clone()?);

@@ -341,3 +341,28 @@ def test_long_param_ids_keep_the_value_when_only_the_copy_crosses_100(
 def test_long_param_ids_untouched_outside_fermuts_copy(pytester, monkeypatch):
     _long_str_ids_or_skip()
     assert _collected(pytester, monkeypatch, None, 110) == ["test_a.py::test_p[path0]"]
+
+
+@pytest.mark.parametrize("cls", ["", "TestC::"])
+def test_an_id_with_colons_selects_that_test_alone(pytester, report, cls):
+    # pytest 6 splits the id on `::` too and exits 4 without the reporter.
+    pytester.makepyfile(
+        test_a="""
+        import pytest
+
+        each = pytest.mark.parametrize("u", ["http://fe80::1[x]", "other"])
+
+        @each
+        def test_p(u):
+            pass
+
+        class TestC:
+            @each
+            def test_p(self, u):
+                pass
+        """
+    )
+    nodeid = f"test_a.py::{cls}test_p[http://fe80::1[x]]"
+    ret, events = report(nodeid)
+    assert ret == 0
+    assert [e["nodeid"] for e in events if e["ev"] == "begin"] == [nodeid]

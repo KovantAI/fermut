@@ -465,6 +465,34 @@ fn a_kill_the_tests_cause_without_the_mutant_is_an_error() {
     assert_eq!(sets, killed);
 }
 
+/// The kill check loads the reporter too: it is what makes some ids
+/// selectable, and an id pytest can't find (exit 4) confirms any kill.
+#[cfg(unix)]
+#[test]
+fn the_kill_check_loads_the_reporter() {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = tempfile::tempdir().unwrap();
+    let proj = tmp.path().join("proj");
+    std::fs::create_dir_all(proj.join("tests")).unwrap();
+    std::fs::write(proj.join("pyproject.toml"), "").unwrap();
+    let py = tmp.path().join("python");
+    std::fs::write(
+        &py,
+        "#!/bin/sh\necho \"args: $*\"\nls \"${PYTHONPATH##*:}\"\nexit 1\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&py, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let mut r = runner(false, breadth_ctx(&proj));
+    r.tests = vec![proj.join("tests")];
+    r.python = Some(py);
+    r.plugin = true;
+    let out = r
+        .no_mutant_failure(&["tests/t.py::a".to_string()])
+        .expect("exit 1 is a failure");
+    assert!(out.contains("-p _fermut_reporter"), "{out}");
+    assert!(out.contains("_fermut_reporter.py"), "{out}");
+}
+
 /// `--keep-output` puts an errored run's captured stdout and logged
 /// stderr on the outcome; without it the output is dropped.
 #[cfg(unix)]
